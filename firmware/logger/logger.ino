@@ -117,7 +117,17 @@ static const uint8_t DET_RESET_AFTER_FAILS = NASIM_DET_RESET_AFTER_FAILS;
 // search. A row left at zero means "no probe for this column": the column stays empty;
 // for T1..T5 the row also carries ST_TROM_UNMAPPED and the detectors do not run. A probe
 // that is unplugged leaves only its own column empty.
-static const uint8_t T_ROM[PVLOG_N_T][8] = {{0}, {0}, {0}, {0}, {0}, {0}, {0}};
+// T1..T5 filled 2026-11-18 (bench bring-up, hand-warming test; labels on the cables T1..T5).
+// Bench mapping only: the positions on the back sheet are set when the sensors are mounted.
+static const uint8_t T_ROM[PVLOG_N_T][8] = {
+    {0x28, 0x89, 0x59, 0xD5, 0x00, 0x00, 0x00, 0x84},  // T1
+    {0x28, 0xE7, 0x85, 0xD2, 0x00, 0x00, 0x00, 0xAD},  // T2
+    {0x28, 0x7C, 0x4D, 0xD6, 0x00, 0x00, 0x00, 0xF6},  // T3
+    {0x28, 0x0F, 0xA6, 0xD2, 0x00, 0x00, 0x00, 0x93},  // T4
+    {0x28, 0x3F, 0x12, 0xD3, 0x00, 0x00, 0x00, 0xA1},  // T5
+    {0},                                               // T6 (not fitted)
+    {0},                                               // T7 (not fitted)
+};
 
 // Loop watchdog (always on since 2026-11-21): if loop() does not come round for this long
 // the chip resets and logging starts again by itself. 30 s = three row periods, and well
