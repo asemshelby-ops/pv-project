@@ -60,11 +60,16 @@ def write_logger_files(days, out, extra_columns=True, version=None):
     if version is None:
         version = LOGGER_CSV_VERSION if extra_columns else 0
     t = _utc(pd.to_datetime(days["date"] + " " + days["time"]))
+    # Columns a caller may bring in `days` (the control-loop simulation, control/sim.py:
+    # its detector output, load mode, battery and control columns); defaults otherwise.
+    optional = dict(p="", alarm=0, load_mode="none", bat_V=BAT_V, ctrl_mode="off", event_id="",
+                    arm="")
     d = days.assign(date=t.strftime("%Y-%m-%d"), time=t.strftime("%H:%M:%S"),
-                    wind="NaN", p="", alarm=0, D="NaN", load_mode="none", sweep_id=0,
+                    wind="NaN", D="NaN", sweep_id=0,
                     uptime_ms=((t - t[0]).total_seconds() * 1000 + 5000).astype("int64"),
                     status=0, T6="", T7="", pyr_mV=days["irradiance"].round().astype("int64"),
-                    cycle_ms=912, bat_V=BAT_V, ctrl_mode="off", event_id="", arm="",
+                    cycle_ms=912,
+                    **{k: v for k, v in optional.items() if k not in days.columns},
                     **{c: 0 for c in V2 if c not in ("T6", "T7", "pyr_mV", "cycle_ms")})
     columns = (HEADER + (EXTRA if version >= 1 else []) + (V2 if version >= 2 else [])
                + (V3 if version >= 3 else []) + (V4 if version >= 4 else [])

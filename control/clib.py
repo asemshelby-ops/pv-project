@@ -9,11 +9,24 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "firmware/libraries/PvDaq/src"
-C_FILES = ["pv_ctrl_logic.c"]
+C_FILES = ["pv_ctrl_logic.c", "pv_pump_logic.c"]
 
 u8, u32, i32, f32 = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_int32, ctypes.c_float
 _LIB = None
 MAX_ARMS = 8
+
+
+class PumpCfg(ctypes.Structure):        # mirrors pump_cfg_t (pv_pump_logic.h)
+    _fields_ = [("ramp_ms", u32), ("max_step_ms", u32), ("d_min", f32),
+                ("i_trip_a", f32), ("i_trip_n", u32),
+                ("i_dry_a", f32), ("prime_ms", u32), ("dry_ms", u32),
+                ("ina_fail_limit", u32)]
+
+
+class PumpState(ctypes.Structure):      # mirrors pump_t
+    _fields_ = [("cfg", PumpCfg), ("state", u32), ("trip_reason", u32), ("d", f32),
+                ("d_req", f32), ("i_last", f32), ("t_last_ms", u32), ("t_start_ms", u32),
+                ("over_n", u32), ("fail_n", u32), ("dry_active", u32), ("dry_since_ms", u32)]
 
 
 class Event(ctypes.Structure):          # mirrors ctrl_event_t
@@ -106,6 +119,14 @@ def lib():
     for f in (so.ctrl_arms_error_text, so.ctrl_auto_refusal, so.ctrl_end_text, so.ctrl_skip_text):
         f.restype = ctypes.c_char_p
     so.ctrl_end_text.argtypes = so.ctrl_skip_text.argtypes = [u32]
+    Q = ctypes.POINTER(PumpState)
+    so.pump_init.argtypes = [Q, ctypes.POINTER(PumpCfg), u32]
+    so.pump_request.argtypes = [Q, f32]
+    so.pump_service.argtypes, so.pump_service.restype = [Q, u32], f32
+    so.pump_reading.argtypes = [Q, u32, f32, ctypes.c_int]
+    so.pump_clear.argtypes = [Q]
+    so.pump_sizeof.restype = u32
+    assert so.pump_sizeof() == ctypes.sizeof(PumpState)
     so.ctrl_events_header.restype = ctypes.c_char_p
     so.ctrl_event_line.argtypes = [E, ctypes.c_char_p, ctypes.c_char_p, f32, ctypes.c_char_p,
                                    ctypes.c_int]
@@ -220,3 +241,40 @@ def event_line(ev, utc="", load_mode="resistor", pulses_per_l=0.0, so=None):
 
 def events_header(so=None):
     return (so or lib()).ctrl_events_header().decode()
+
+
+PUMP_TRIP = 3
+# pv_config.h pump block (all [ASSUMPTION]); i_dry_a / d_min are changed by the simulation.
+PUMP_DEFAULTS = dict(ramp_ms=1000, max_step_ms=20, d_min=0.50, i_trip_a=1.5, i_trip_n=3,
+                     i_dry_a=0.20, prime_ms=10000, dry_ms=3000, ina_fail_limit=3)
+
+
+class Pump:
+    """pv_pump_logic.c: soft start, over-current / dry-run / sensor-loss trips (the same code
+    as the board). The simulation feeds it the current the twin's pump would draw."""
+
+    def __init__(self, now_ms=0, so=None, **cfg):
+        self.so = so or lib()
+        self.cfg = PumpCfg(**{**PUMP_DEFAULTS, **cfg})
+        self.P = PumpState()
+        self.so.pump_init(ctypes.byref(self.P), ctypes.byref(self.cfg), now_ms % 2 ** 32)
+
+    def request(self, duty):
+        self.so.pump_request(ctypes.byref(self.P), duty)
+
+    def service(self, now_ms):
+        return self.so.pump_service(ctypes.byref(self.P), now_ms % 2 ** 32)
+
+    def reading(self, now_ms, amps, ok=True):
+        self.so.pump_reading(ctypes.byref(self.P), now_ms % 2 ** 32, amps, int(ok))
+
+    def off(self, now_ms):
+        self.request(0.0)
+        return self.service(now_ms)
+
+    def clear(self):
+        self.so.pump_clear(ctypes.byref(self.P))
+
+    @property
+    def tripped(self):
+        return self.P.state == PUMP_TRIP
