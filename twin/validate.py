@@ -36,7 +36,8 @@ from twin import SIM_NOTICE, electrical, fit, params
 
 MIN_G = 50.0            # W/m2: rows below are not scored
 MIN_POWER_W = 1.0       # logged power below this = no load connected
-HOLD_MODES = {"hold", "none"}   # load_mode values whose `power` is compared
+HOLD_MODES = {"hold", "none"}   # load_mode values whose `power` is compared. Not "controller"
+                                # or "resistor" (2026-11-21): power then is not P_mp
 
 
 def frame_from_days(days):

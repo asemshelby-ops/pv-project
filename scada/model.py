@@ -28,8 +28,10 @@ FORMAT_V2 = FORMAT_NEW + list(LOGGER_V2_COLUMNS)
 FORMAT_V3 = FORMAT_V2 + list(LOGGER_V3_COLUMNS)   # CSV v3 (2026-11-21): + bat_V, not a tag yet
 FORMATS = {len(f): f for f in (FORMAT_SCHEMA, FORMAT_OLD, FORMAT_NEW, FORMAT_V2, FORMAT_V3)}
 
-LOAD_MODES = {  # the `load_mode` column (docs/paper/07 sec. 7)
-    "none": "no load fitted",
+LOAD_MODES = {  # the `load_mode` column (controller/resistor since 2026-11-21; the rest: docs/paper/07)
+    "controller": "daily: module -> PWM charge controller + 12 V battery + lamp (LOAD C)",
+    "resistor": "spray-test days: module -> fixed ~3 ohm resistor (LOAD R)",
+    "none": "no load fitted (files before 2026-11-21 evening)",
     "off": "load fitted, both branches off (open circuit)",
     "hold": "holding the operating point of the last sweep",
     "sweep": "I-V sweep running (not expected in 10 s rows)",
@@ -82,9 +84,9 @@ def _tags():
             "csv:alarm", "One bit per on-board detector; values add up. Decoded into the "
             "ALM.* tags.", "detector"),
         Tag("D", "analog", "-", 0, 1, 3, "csv:D",
-            "Always 'NaN' since 2026-11-21 (fixed resistor load, no PWM); kept for the CSV format.", "load"),
+            "Always 'NaN' since 2026-11-21: the logger controls no load; kept for the CSV format.", "load"),
         Tag("load_mode", "enum", "/".join(LOAD_MODES), None, None, None, "csv:load_mode",
-            "Always 'none' since 2026-11-21 (fixed resistor load); other values belong to the dropped PWM load.", "load"),
+            "What the module feeds: 'controller' (daily) or 'resistor' (spray-test days), set by LOAD C / LOAD R; off/hold/sweep/trip belong to the dropped PWM load.", "load"),
         Tag("sweep_id", "counter", "-", None, None, 0, "csv:sweep_id",
             "Always 0 since 2026-11-21 (no I-V sweeps with the fixed resistor).",
             "load"),

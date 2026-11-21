@@ -2,8 +2,10 @@
 // the fields of a failed one empty, and write one CSV row to the microSD card and to
 // Serial. Columns: the schema of CLAUDE.md + wind (data/schema.py COLUMNS), then p (the
 // NASIM-GBT probability; no wind, double precision) and alarm, then five columns:
-// D, load_mode, sweep_id (always NaN, none, 0: no load control; the module feeds a fixed
-// resistor since 2026-11-21, kept so the CSV format stays the same), uptime_ms, status.
+// D, load_mode, sweep_id, uptime_ms, status. D and sweep_id are always NaN and 0 (the logger
+// controls no load). load_mode says what the module feeds (decision 2026-11-21): "controller"
+// (daily: PWM charge controller + battery + lamp) or "resistor" (spray-test days: fixed
+// ~3 ohm), set by the serial command LOAD C | LOAD R and kept in NVS across reboots.
 // alarm holds one bit per on-board detector (data/schema.py ALARM_BITS): 1 = NASIM-GBT,
 // 2 = threshold rule, 4 = CUSUM; values add up, 0 = no alarm. All three see the same rows.
 // CSV v2 (2026-11-21) appends, after status: T6, T7, pyr_mV, sens_fail, one fail counter
@@ -55,6 +57,7 @@
 #include <pv_flow.h>
 #include <pv_log_logic.h>
 #include <pv_pump.h>
+#include <Preferences.h>
 #include <pv_status.h>
 #include <pv_store_logic.h>
 
@@ -163,6 +166,14 @@ volatile uint32_t mark_ms = 0;    // last button press (ISR), 0 = none pending
 // millis() at the moment the RTC second changes: UTC second anchor_s began at anchor_ms.
 uint32_t anchor_s = 0;            // 0 = no anchor (RTC missing or not set)
 uint32_t anchor_ms = 0;
+
+// ---- PV load mode (LOAD C | LOAD R; decision 2026-11-21) ----------------------------------------
+// What the module feeds, typed by hand when the MC4 plug is moved: 'C' = PWM charge controller
+// (daily), 'R' = fixed ~3 ohm resistor (spray-test days). Kept in NVS (namespace "pvdaq", key
+// "load_mode"), so it survives a reboot or a watchdog reset; 'C' when nothing was saved.
+Preferences nvs;
+char load_mode = 'C';
+const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; }
 
 // ---- helpers ------------------------------------------------------------------------------
 void IRAM_ATTR onMarker() {
@@ -471,8 +482,9 @@ void sample(uint32_t n) {
     }
   }
 
-  // What the sensors did not measure: the detector outputs. D, load_mode and sweep_id keep
-  // their defaults (NaN, none, 0): no load control.
+  // What the sensors did not measure: the detector outputs and the load mode. D and sweep_id
+  // keep their defaults (NaN, 0): the logger controls no load.
+  row.load_mode = loadModeText(load_mode);
   row.p = p;
   row.alarm = alarm;
 #if HAS_ANEMOMETER
@@ -699,11 +711,34 @@ void romsCommand() {
   at(AT_IDLE);
 }
 
-// One typed line. ROMS in every build; PUMP only with ENABLE_PUMP 1.
+// LOAD C | LOAD R: say where the module's MC4 plug now is; LOAD alone prints the mode.
+void loadCommand(const char *c) {
+  while (*c == ' ') c++;
+  if (!*c) {
+    Serial.printf("# load mode: %s (LOAD C = controller, LOAD R = resistor)\n", loadModeText(load_mode));
+    return;
+  }
+  const char want = (!strcmp(c, "C")) ? 'C' : (!strcmp(c, "R")) ? 'R' : 0;
+  if (!want) {
+    Serial.println("# load: LOAD C (charge controller) | LOAD R (fixed resistor) | LOAD");
+    return;
+  }
+  char text[96];
+  const bool saved = nvs.putChar("load_mode", want) == 1;
+  snprintf(text, sizeof(text), "%s -> %s (command)%s", loadModeText(load_mode), loadModeText(want),
+           saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
+  load_mode = want;
+  pvlog_event(&plog, "load_mode", text);
+  Serial.printf("# load mode: %s\n", text);
+}
+
+// One typed line. ROMS and LOAD in every build; PUMP only with ENABLE_PUMP 1.
 void command(const char *c) {
   if (!strcmp(c, "ROMS")) romsCommand();
+  else if (!strncmp(c, "LOAD", 4)) loadCommand(c + 4);
   else if (ENABLE_PUMP && !strncmp(c, "PUMP", 4)) pumpCommand(c + 4);
-  else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan)%s\n",
+  else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan) | LOAD C | "
+                     "LOAD R | LOAD%s\n",
                      ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
@@ -782,6 +817,16 @@ void setup() {
   cfg.scan_every = ROM_SCAN_EVERY;
   pvlog_init(&plog, &cfg);
   bootEvent();
+  // The load mode saved before the reset ('C' if none): one event per boot says which.
+  {
+    const bool nvs_ok = nvs.begin("pvdaq", false);
+    const char m = nvs_ok ? nvs.getChar("load_mode", 'C') : 'C';
+    load_mode = (m == 'R') ? 'R' : 'C';
+    char text[80];
+    snprintf(text, sizeof(text), "%s (%s)", loadModeText(load_mode),
+             nvs_ok ? "saved mode, or the default" : "NVS not usable: default");
+    pvlog_event(&plog, "load_mode", text);
+  }
   gbt_init(&det, nasim_score_nowind, /*use_wind=*/0, /*hybrid=*/1, NASIM_P_THRESHOLD,
            NASIM_PERSIST);
   thr_init(&det_thr, THR_RISE_C);

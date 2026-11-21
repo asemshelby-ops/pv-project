@@ -44,6 +44,8 @@ def write_logger_files(days, out, extra_columns=True, version=None):
     "# nasim-logger-csv v3", then 42 columns: v2 + bat_V); 2 = CSV v2 (41 columns); 1 = the
     21 columns written from 2026-11-12; 0 = the 16 columns before that. Default: 3, or 0
     with extra_columns=False (the older way to ask for it).
+    load_mode stays "none" (not "controller" as the logger writes since 2026-11-21): the
+    synthetic power is the module's maximum power, which neither real load gives.
     The columns after `alarm` are what the logger writes with no load fitted and nothing
     wrong: NaN, none, 0, uptime of one boot 5 s before the first row, status 0; in v2 also
     T6 and T7 empty (not fitted), pyr_mV = irradiance (1 mV = 1 W/m2), every counter 0 and
