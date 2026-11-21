@@ -17,7 +17,8 @@ from data.schema import (FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS, LOGGER_V2_C
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIT = {name: 1 << bit for name, bit in STATUS_BITS.items()}
-CLEAN = {"rows_without_time": 0, "rows_time_rebuilt": 0, "rows_malformed": 0}
+CLEAN = {"rows_without_time": 0, "rows_duplicate": 0, "rows_time_rebuilt": 0,
+         "rows_malformed": 0}
 LOGIC_C = ROOT / "firmware/libraries/PvDaq/src/pv_log_logic.c"
 
 
@@ -315,3 +316,59 @@ def test_board_and_analysis_share_one_reset_constant():
     ino = (ROOT / "firmware/logger/logger.ino").read_text()
     assert "DET_RESET_AFTER_FAILS = NASIM_DET_RESET_AFTER_FAILS;" in ino
     assert "GAP_S" not in (ROOT / "analysis/ingest.py").read_text()
+
+
+# --- rows the flash ring buffer wrote twice (ported from claude/vigilant-ride 440bcd3) ------------
+
+def _repeat_block(folder, first, last):
+    """Write data rows first..last of the first day file a second time, right after `last`:
+    what a power cut between "segment copied" and "segment deleted" could leave on the card."""
+    f = sorted(folder.glob("2*.csv"))[0]
+    lines = f.read_text().splitlines()
+    h = _header_at(lines)
+    block = lines[h + 1 + first:h + 2 + last]
+    f.write_text("\n".join(lines[:h + 2 + last] + block + lines[h + 2 + last:]) + "\n")
+    return len(block)
+
+
+def test_rows_written_twice_by_the_ring_buffer_are_dropped_and_counted(days, tmp_path):
+    fake_logger.write_logger_files(days, tmp_path)
+    ref = ingest.read_logger(tmp_path)
+    for row in range(100, 160):
+        _edit(tmp_path, row, status=BIT["SD_BUFFERED"])
+    n = _repeat_block(tmp_path, 100, 159)
+    df = ingest.read_logger(tmp_path)
+    assert n == 60 and len(df) == len(ref)
+    assert (df["t_utc"] == ref["t_utc"]).all() and df["t_utc"].is_unique
+    assert (df["segment"] == ref["segment"]).all()               # no false restart of the board
+    assert df.attrs["rows_duplicate"] == 60
+    assert ref.attrs["rows_duplicate"] == 0
+
+
+def test_a_repeated_block_without_rtc_time_is_not_reported_as_lost(days, tmp_path):
+    import warnings as w
+    fake_logger.write_logger_files(days, tmp_path)
+    ref = ingest.read_logger(tmp_path)
+    for row in range(100, 160):
+        _edit(tmp_path, row, date="", time="", status=BIT["RTC_INVALID"] | BIT["SD_BUFFERED"])
+    _repeat_block(tmp_path, 100, 159)
+    with w.catch_warnings():
+        w.simplefilter("error")                                  # "rows have no usable time"
+        df = ingest.read_logger(tmp_path)
+    assert len(df) == len(ref) and (df["t_utc"] == ref["t_utc"]).all()
+    assert df.attrs["rows_duplicate"] == 60 and df.attrs["rows_without_time"] == 0
+
+
+def test_two_different_rows_with_one_timestamp_keep_the_first_and_are_counted(days, tmp_path):
+    fake_logger.write_logger_files(days, tmp_path)
+    ref = ingest.read_logger(tmp_path)
+    f = sorted(tmp_path.glob("2*.csv"))[0]
+    lines = f.read_text().splitlines()
+    h = _header_at(lines)
+    t1 = lines[h].split(",").index("T1")
+    cells = lines[h + 1 + 50].split(",")
+    cells[t1] = "99.0000"                                        # same time, another T1
+    f.write_text("\n".join(lines[:h + 2 + 50] + [",".join(cells)] + lines[h + 2 + 50:]) + "\n")
+    df = ingest.read_logger(tmp_path)
+    assert len(df) == len(ref) and df["T1"].iloc[50] == ref["T1"].iloc[50]
+    assert df.attrs["rows_duplicate"] == 1

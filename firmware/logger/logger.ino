@@ -36,7 +36,17 @@
 // last day file used since boot, or /nodate.csv if there was none.
 // Build: python firmware/build_all.py logger   (adds the include paths to export/c).
 //
-// SAFETY: the pump output is held LOW. Both load outputs are held LOW while HAS_LOAD is 0;
+// With the pump (ENABLE_PUMP 1 in pv_config.h; PvDaq/src/pv_pump.h): the serial commands
+// PUMP <percent> | PUMP OFF | PUMP RESET drive it for the bucket test, with soft start and
+// the over-current / dry-run cut-off from the pump's INA226. /pump_log.csv = starts, stops
+// and trips; /PPYYYYMMDD.csv = one row per 10 s row in which the pump ran or water flowed.
+// With the flow sensor (HAS_FLOW 1; PvDaq/src/pv_flow.h): pulses on GPIO35 are counted by
+// the PCNT hardware and written to the same /PPYYYYMMDD.csv (flow_pulses, flow_Lmin).
+// These two files go straight to the card (no LittleFS ring): bench and spray-test use.
+//
+// SAFETY: the pump output is held LOW while ENABLE_PUMP is 0; with ENABLE_PUMP 1 it starts
+// LOW, only a typed command turns it on, and nothing in this sketch pumps by itself (no
+// alarm, no temperature). Both load outputs are held LOW while HAS_LOAD is 0;
 // with HAS_LOAD 1 they start LOW and go LOW again on every fault (PvDaq/src/pv_load_logic.h).
 // The alarms are only logged; NASIM is trained and the baselines are tuned on SYNTHETIC
 // data: all must be redone on real data before they drive anything. The load never acts
@@ -45,8 +55,10 @@
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <pv_flashring.h>
+#include <pv_flow.h>
 #include <pv_load.h>
 #include <pv_log_logic.h>
+#include <pv_pump.h>
 #include <pv_status.h>
 #include <pv_store_logic.h>
 
@@ -126,10 +138,11 @@ pvstore_t store;                  // card first, LittleFS ring behind it (pv_sto
 // live in RTC memory, which a watchdog or software reset does not clear (a power cut
 // does), so the boot after a watchdog reset can say which call did not come back.
 enum Stage : uint32_t { AT_SETUP, AT_IDLE, AT_RTC, AT_PYR20, AT_BME280, AT_PAHUB, AT_INA226,
-                        AT_DS18B20, AT_DETECTORS, AT_STORE, AT_RTC_EDGE, AT_LOAD, AT_COUNT };
+                        AT_DS18B20, AT_DETECTORS, AT_STORE, AT_RTC_EDGE, AT_LOAD, AT_PUMP,
+                        AT_COUNT };
 const char *const STAGE_NAME[AT_COUNT] = {"setup", "between rows", "DS3231", "PYR20", "BME280",
                                           "PaHub", "INA226", "DS18B20", "detectors",
-                                          "card / LittleFS", "RTC second edge", "load"};
+                                          "card / LittleFS", "RTC second edge", "load", "pump"};
 static const uint32_t CRUMB_MAGIC = 0x4E415349;  // "NASI": the words below were written by us
 RTC_NOINIT_ATTR uint32_t crumb_magic;
 RTC_NOINIT_ATTR uint32_t crumb_stage;
@@ -146,6 +159,12 @@ int det_doy = -1;                 // day the state of the three detectors belong
 uint8_t det_fails = 0;            // rows skipped by the detector in a row
 
 PvLoad load(panel);               // serviced only with HAS_LOAD 1
+PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // talked to only with ENABLE_PUMP 1
+PvPump pump(pump_ina);            // serviced only with ENABLE_PUMP 1
+bool pump_ran = false;            // the pump was on at some time since the last 10 s row
+PvFlow flow;                      // read only with HAS_FLOW 1
+const char *PUMP_HEADER =
+    "date,time,uptime_ms,pump_duty,pump_V,pump_I,pump_P,pump_state,flow_pulses,flow_Lmin";
 float last_g = NAN;               // irradiance of the last row: input of the load's light rules
 double last_T[5] = {NAN, NAN, NAN, NAN, NAN};  // T1..T5 of the last row: stored with each sweep
 uint32_t row_sweep_id = 0;        // sweep_id column: id of the last finished sweep, 0 = none
@@ -186,6 +205,15 @@ bool romIsZero(const uint8_t *r) {
 bool readable(const PvDevice &d) { return d.ok() || d.status() == PvStatus::ReadError; }
 
 float heatsinkTemp();
+// What must go on while the logger waits for something (a DS18B20 conversion, the RTC edge).
+void background() {
+  if (HAS_LOAD) load.service(last_g, heatsinkTemp());
+  if (ENABLE_PUMP) {
+    pump.service();
+    pump_ran |= pump.P.d > 0.0f;
+  }
+}
+void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms);
 
 // ---- the driver table of pv_log_logic.c: each function is one bounded driver call -------------
 // Longest time each can take is listed in docs/paper/13-logger-robustness.md, section 2.
@@ -252,8 +280,14 @@ int ioInaRead(void *, float *v, float *i, float *p) {
 int ioDsConvert(void *) {
   at(AT_DS18B20);
   if (HAS_LOAD && conv_running) {  // conversion started ~800 ms ago in loadLoop()
-    while (millis() - conv_ms < PvDs18b20::CONVERSION_MS + 10) load.service(last_g, heatsinkTemp());
+    while (millis() - conv_ms < PvDs18b20::CONVERSION_MS + 10) background();
     conv_running = false;
+    return 1;
+  }
+  if (ENABLE_PUMP && probes.count && probes.startConversion()) {
+    // the same conversion, but the pump's protection keeps running while it lasts
+    const uint32_t t0 = millis();
+    while (millis() - t0 < PvDs18b20::CONVERSION_MS + 10) background();
     return 1;
   }
   return probes.convert();  // blocks until the probes are done, 750 ms at most
@@ -396,6 +430,9 @@ void sample(uint32_t n) {
   // again here, at this row. uptime_ms is taken with the timestamp.
   pvlog_row_t row;
   pvlog_read(&plog, &PIO, &row);
+  // The pump unit is started again like the others, but never while the pump runs:
+  // begin() resets the chip, and the protection reads it.
+  if (ENABLE_PUMP && !pump_ina.ok() && hub.ok() && pump.P.d <= 0.0f) pump_ina.begin();
   if (HAS_LOAD) heatsink_c = romIsZero(HEATSINK_ROM) ? NAN : probes.readRom(HEATSINK_ROM);
   watchI2C(row.sens_fail);
 
@@ -484,6 +521,10 @@ void sample(uint32_t n) {
   Serial.println(line);
   if (where != last_where || n == 0) printStatus();  // the card went, or came back
   last_where = where;
+  if (ENABLE_PUMP || HAS_FLOW) {
+    at(AT_PUMP);
+    pumpRow(have_time, t, row.uptime_ms);
+  }
   at(AT_IDLE);
 }
 
@@ -497,7 +538,7 @@ void syncRtcEdge() {
   const uint32_t s0 = rtc.time().unixtime();
   const uint32_t start = millis();
   while (millis() - start < 1100) {
-    if (HAS_LOAD) load.service(last_g, heatsinkTemp());  // the hold loop goes on meanwhile
+    background();  // the hold loop and the pump protection go on meanwhile
     if (!rtc.read()) return;
     const uint32_t s = rtc.time().unixtime();
     if (s != s0) {
@@ -550,8 +591,8 @@ void logMarker() {
 // NaN = no valid reading -> the logic trips. The probe is read by its ROM with every row.
 float heatsinkTemp() { return heatsink_c; }
 
-// Mode changes, trips, commands: to Serial and to /load_log.csv.
-void loadLog(const char *text) {
+// One event line (mode change, trip, command) to Serial and to an event file on the card.
+void eventLog(const char *file, const char *tag, const char *text) {
   char line[176];
   uint32_t unix_s;
   unsigned milli;
@@ -563,8 +604,99 @@ void loadLog(const char *text) {
   } else {
     snprintf(line, sizeof(line), ",,%lu,%s", (unsigned long)ms, text);
   }
-  Serial.printf("# load: %s\n", line);
-  if (sd.ok()) sd.appendLine("/load_log.csv", line, "date,time,uptime_ms,event");
+  Serial.printf("# %s: %s\n", tag, line);
+  if (sd.ok()) sd.appendLine(file, line, "date,time,uptime_ms,event");  // side file, not a row
+}
+
+void loadLog(const char *text) { eventLog("/load_log.csv", "load", text); }
+void pumpLog(const char *text) { eventLog("/pump_log.csv", "pump", text); }
+
+// ---- pump (called only with ENABLE_PUMP 1) -------------------------------------------------------
+// PUMP <percent>   run at this PWM duty (soft start); below PUMP_D_MIN is refused
+// PUMP OFF         stop now
+// PUMP RESET       clear a trip, after the cause was looked at
+// PUMP             print the state
+void pumpCommand(const char *c) {
+  while (*c == ' ') c++;
+  char text[96];
+  if (!*c) {
+    Serial.printf("# pump: %s, duty %.0f %%, %.2f V, %.3f A, trip: %s; INA226 %s\n",
+                  pump_state_text(pump.P.state), 100.0 * pump.P.d, pump.busV, pump.currentA,
+                  pump_trip_text(pump.P.trip_reason), pump_ina.statusText());
+  } else if (!strcmp(c, "OFF")) {
+    pump.off();
+    pumpLog("command PUMP OFF");
+  } else if (!strcmp(c, "RESET")) {
+    pump.clear();
+    pumpLog("command PUMP RESET");
+  } else if (isdigit((unsigned char)*c)) {
+    const float d = constrain(atol(c), 0L, 100L) / 100.0f;
+    if (pump.P.state == PUMP_TRIP) {
+      Serial.println("# pump: tripped. Find the cause, then PUMP RESET");
+    } else if (d > 0.0f && d < PUMP_D_MIN) {
+      Serial.printf("# pump: refused, below the lowest running duty (%.0f %%)\n", 100.0 * PUMP_D_MIN);
+    } else {
+      pump.request(d);
+      snprintf(text, sizeof(text), "command PUMP %.0f %%", 100.0 * d);
+      pumpLog(text);
+    }
+  } else {
+    Serial.println("# commands: PUMP <percent> | PUMP OFF | PUMP RESET | PUMP");
+  }
+}
+
+// One pass of the pump: the protection logic, and a log line when its state changed.
+void pumpLoop() {
+  static uint32_t state = PUMP_IDLE;
+  background();
+  const pump_t &P = pump.P;
+  if (P.state == state) return;
+  char text[112];
+  if (P.state == PUMP_TRIP) {
+    snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET",
+             pump_trip_text(P.trip_reason), P.i_last);
+    pumpLog(text);
+  } else if (P.state != PUMP_RUN || state != PUMP_RAMP) {  // ramp -> run is not worth a line
+    snprintf(text, sizeof(text), "%s -> %s (request %.0f %%)", pump_state_text(state),
+             pump_state_text(P.state), 100.0 * P.d_req);
+    pumpLog(text);
+  }
+  state = P.state;
+}
+
+// One line in /PPYYYYMMDD.csv for a 10 s row in which the pump ran or water flowed: the duty
+// at the row, the last current reading of the protection (mean supply current, 16
+// averages), and the flow pulses counted since the row before. Raw values; pump fields are
+// empty with ENABLE_PUMP 0, flow fields with HAS_FLOW 0, flow_Lmin while FLOW_PULSES_PER_L is 0.
+void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms) {
+  const bool have_flow = HAS_FLOW && (flow.ok() || flow.begin()) && flow.read();
+  if (!pump_ran && !(have_flow && flow.pulses)) return;
+  pump_ran = pump.P.d > 0.0f;
+  char pp_file[40] = "/PPnodate.csv";  // sized for the widest values the compiler can see
+  String row;
+  row.reserve(96);
+  if (have_time) {
+    char dt[40];
+    snprintf(pp_file, sizeof(pp_file), "/PP%04u%02u%02u.csv", t.year(), t.month(), t.day());
+    snprintf(dt, sizeof(dt), "%04u-%02u-%02u,%02u:%02u:%02u", t.year(), t.month(), t.day(),
+             t.hour(), t.minute(), t.second());
+    row += dt;
+  } else {
+    row += ',';
+  }
+  row += ',';
+  row += uptime_ms;
+  addField(row, ENABLE_PUMP ? pump.P.d : NAN, 4);
+  addField(row, pump.busV, 4);
+  addField(row, pump.currentA, 4);
+  addField(row, pump.powerW, 4);
+  row += ',';
+  if (ENABLE_PUMP) row += pump_state_text(pump.P.state);
+  row += ',';
+  if (have_flow) row += flow.pulses;
+  addField(row, have_flow ? flow.litresPerMin : NAN, 3);
+  Serial.printf("# pump row: %s\n", row.c_str());
+  if (sd.ok()) sd.appendLine(pp_file, row.c_str(), PUMP_HEADER);  // side file, not a row
 }
 
 // Closes the finished sweep and appends it to the card: every point to /SWYYYYMMDD.csv and
@@ -677,11 +809,14 @@ void romsCommand() {
   at(AT_IDLE);
 }
 
-// One typed line. ROMS in every build; the load's commands only with HAS_LOAD 1.
+// One typed line. ROMS in every build; PUMP only with ENABLE_PUMP 1; the load's commands
+// only with HAS_LOAD 1.
 void command(const char *c) {
   if (!strcmp(c, "ROMS")) romsCommand();
+  else if (ENABLE_PUMP && !strncmp(c, "PUMP", 4)) pumpCommand(c + 4);
   else if (HAS_LOAD) loadCommand(c);
-  else Serial.println("# commands: ROMS (the T_ROM block to paste, from a bus scan)");
+  else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan)%s\n",
+                     ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
 void readCommands() {
@@ -843,6 +978,18 @@ void setup() {
     if (!load.begin()) Serial.println("# load: LEDC attach FAILED: both branches are held off");
     Serial.println("# load: active. Commands: GAMMA <minutes> | LOAD OFF | LOAD ON");
   }
+  if (ENABLE_PUMP) {
+    if (hub.ok()) pump_ina.begin();
+    if (!pump.begin()) Serial.println("# pump: LEDC attach FAILED: the pump is held off");
+    Serial.printf("# pump: enabled, off. INA226 pump = %s. Commands: PUMP <percent> | PUMP OFF | "
+                  "PUMP RESET | PUMP\n", pump_ina.statusText());
+  }
+  if (HAS_FLOW) {
+    flow.begin();
+    Serial.printf("# flow sensor on GPIO%d: %s%s%s; %s\n", pins::FLOW_PULSE, flow.statusText(),
+                  flow.detail()[0] ? ", " : "", flow.detail(),
+                  FLOW_PULSES_PER_L > 0 ? "calibrated" : "NOT calibrated: raw pulses only");
+  }
   if (!HAS_LOAD) Serial.println("# type ROMS for the T_ROM block to paste (bus scan, temperatures)");
   Serial.printf("# watchdog on the loop task: %lu ms; LittleFS ring: %s, %lu lines waiting\n",
                 (unsigned long)LOOP_WDT_MS, flash_ring.ok() ? "ready" : "NOT USABLE",
@@ -857,6 +1004,11 @@ void loop() {
   static uint32_t n = 0;
   if (mark_ms) logMarker();
   if (!HAS_LOAD) readCommands();            // with the load: in loadLoop(), as before
+  if (ENABLE_PUMP) {
+    at(AT_PUMP);
+    pumpLoop();                             // soft start and protection, every pass
+    at(AT_IDLE);
+  }
   if (HAS_LOAD) at(AT_LOAD);
   if (HAS_LOAD) loadLoop(next);
   if ((int32_t)(millis() - next) < 0) return;

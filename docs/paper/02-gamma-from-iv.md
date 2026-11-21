@@ -4,6 +4,12 @@ Status: method design, 2026-11-11. Needs the PWM load and sweep firmware
 (`07-load-firmware-spec.md`). No value of γ exists yet for our module; the seller listing
 gives none, and none may be assumed.
 
+**2026-11-21: the PWM load was dropped and no I-V sweeps will exist**, so Methods A and B
+below cannot be run as written; they are kept as the reference design and become the plan
+again if an I-V tracer is borrowed. The module feeds a fixed ≈ 3 Ω resistor (supervisor's
+3 Nov instruction; no battery, no controller, no lamp). **γ for the paper: literature value
+with a stated range and a sensitivity analysis, §9.** Method C is kept only as a note.
+
 **Standard.** IEC 60891:2021 (Edition 3.0) defines the procedures for temperature and
 irradiance corrections of measured I-V curves and the procedures to determine the factors
 used in those corrections (IEC webstore abstract, checked 2026-11-11). The full text is
@@ -140,6 +146,50 @@ and air mass are nearly the same, while the afternoon module is warmer.
 - `GAMMA_RUN` mode: sweep every 15 s for a set duration (firmware spec §3).
 - PYR20 read immediately before and after each sweep (firmware spec §4).
 - Sweep repeatability and cable resistance (bench steps B2, B8).
+
+## 9. γ for the paper (decision 2026-11-21): literature range + sensitivity; I-V tracer if borrowed
+
+Nothing here has been measured. Our module's γ is unknown (the seller listing gives none)
+and no value may be presented as ours.
+
+**Primary: literature value with a stated range.** For mono-crystalline silicon the paper
+uses γ from published outdoor data: one year of data from two mono-Si plants in southern
+Greece gave power temperature coefficients of **0.30–0.45 %/°C in absolute value**, the
+lower values for the ventilated free-standing array (Kaldellis, Kapsali, Kavadias 2014,
+ref. [12] of `08-literature-review.md`; read at abstract level `[A]`). `[OPEN]` read that
+paper in full and add one or two independent sources (another outdoor study, and the
+datasheets of comparable 36-cell mono modules, cited as "typical datasheet values", never
+as ours) before the range is final.
+- Central value: **−0.40 %/°C**, the illustrative value used throughout the project's
+  estimates, inside the range — written as "assumed", never as measured.
+- **Sensitivity range for the paper: −0.30 to −0.50 %/°C** `[REC]` (the literature range
+  above, widened on the steep side to −0.50, the bound the twin's ranking already uses,
+  `docs/twin/ranking.md`).
+
+**Sensitivity analysis — what the paper reports.**
+- Power cost of a spike: ΔP = |γ| · P_mp,est · ΔT_cell is linear in γ, so it is given at the
+  central value with the two bounds beside it (e.g. a 3 °C spike costs 0.9–1.5 % of P_mp
+  across −0.30…−0.50 %/°C `[EST]`).
+- Flow-rate control (`firmware/BRINGUP.md` §13, test 3): the net energy of each burst
+  (gain − pump energy) and the best duty and duration are computed at both bounds. A
+  conclusion that holds at both bounds is stated; one whose sign flips inside the range is
+  reported as depending on γ, with the break-even γ.
+- Spike detection (frequency, size, cause, delay) does not use γ at all.
+
+**Improved, if an I-V tracer (or electronic load) can be borrowed for 2–3 clear days:**
+run Method A (§2–§5) on our module and report our own γ with its uncertainty; the
+literature range then becomes the comparison. Asked of the supervisor in
+`docs/paper/14-load-options-for-supervisor.md`.
+
+**Note — Method C (not used).** γ from the power the module delivers into its load over
+many days. With an MPPT controller it would have needed proof of tracking and removal of
+curtailed rows (proposal of 2026-11-21, cancelled with the controller). With the fixed
+resistor it does not work: the slope of power against cell temperature equals γ only where
+the resistor sits on the maximum-power point. Twin model, **simulation with placeholder
+parameters** (model γ ≈ −0.46 %/°C): with 3.0 Ω the slope is −0.45 %/°C at 950 W/m², but
+−0.53 at 1000, −0.35 at 900, −0.10 at 800 and ≈ 0 at 700 W/m², where the module is held on
+the flat, current-limited part of its curve. The logged power is therefore used only as a
+cross-check near the matching irradiance, never to estimate γ.
 
 ## Sources (accessed 2026-11-11)
 

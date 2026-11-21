@@ -437,3 +437,125 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
 | A T column empty, status has 32 | That row of `T_ROM` is not filled in yet (step 5) |
 | A T column empty, `sens_fail` has its bit (1, 2, 4, ... 64) | That probe gives no reading: connector, cable, or a ROM typed wrongly (compare with `/rom_scan.txt`) |
 | `# event: ...,unknown_rom,...` | A probe is on the bus whose ROM is in no `T_ROM` row: it is not logged |
+
+## 11. Pump and flow sensor — `logger_pump` build (hardware not bought yet; compiled, never run)
+
+Cooling is back in the paper (supervisor, 2026-11-14) and the second INA226 stays on the pump.
+`ENABLE_PUMP` and `HAS_FLOW` are still 0 in `pv_config.h` until the pump is bought and the bucket
+test has replaced the assumed thresholds: the logger as flashed today never drives
+GPIO32 and does not count on GPIO35. The code exists so the bucket test can start the day the
+pump arrives: `python firmware/build_all.py logger_pump`, upload from
+`out/firmware_build/logger_pump`.
+
+Wiring (PINMAP.md): pump INA226 unit in PaHub port "1", in the pump's supply line; GPIO32 →
+100 Ω → gate of a logic-level N-MOSFET, 10 kΩ gate pull-down, flyback diode across the pump,
+fuse in the pump line; flow sensor pulse output → GPIO35 with a pull-up to 3.3 V or a divider
+(the pin has no internal pull).
+
+| Command | Does |
+|---|---|
+| `PUMP 60` | soft start to 60 % duty (1 s from 0 to 100 %); below `PUMP_D_MIN` (50 %) is refused |
+| `PUMP OFF` | stop now |
+| `PUMP` | state, duty, last V and I, trip reason |
+| `PUMP RESET` | clear a trip — after looking for the cause |
+
+The pump is cut off, and stays off until `PUMP RESET`, when its INA226 reads: more than
+`PUMP_I_TRIP_A` three times in a row (over-current); less than `PUMP_I_DRY_A` for 3 s once
+10 s have passed since the start (dry run); or nothing three times in a row. **Every one of
+these numbers is an assumption** (`pv_config.h`, pump block): the first job of the bucket
+test is to replace them — current at each duty with water, while still drawing air, and the
+lowest duty that starts the pump. Expect false dry-run trips until then.
+Files: `/pump_log.csv` (commands, starts, stops, trips), `/PPYYYYMMDD.csv` (per 10 s row in
+which the pump ran or water flowed: duty, V, I, P, state, `flow_pulses`, `flow_Lmin`).
+`flow_Lmin` stays empty until `FLOW_PULSES_PER_L` is measured (pulses counted ÷ litres caught).
+Nothing in the firmware starts the pump by itself.
+
+**YF-S401 output, measure first (2 min, multimeter).** Its vendor sheet gives only the levels
+(> 4.5 V high, < 0.5 V low at 5 V), not the output type. Power the sensor from 5 V, signal
+wire connected to nothing, rotor still (blow gently until the reading is the high one):
+
+| Signal wire to GND reads | Then add 10 kΩ from signal to GND | Meaning | Wiring to GPIO35 |
+|---|---|---|---|
+| ≈ 0 V or drifting, never a steady high | — | open collector, no pull-up inside | 10 kΩ pull-up to **3.3 V**, no divider |
+| ≈ 5 V | stays > 4.5 V | driven output | divider 10 kΩ (top) / 20 kΩ (to GND): 3.3 V at the pin |
+| ≈ 5 V | drops to V | pull-up inside: R = 10 kΩ × (5 − V) / V | pin sees 5 V × 20k / (R + 30k) through the 10k/20k divider: must be 2.6–3.3 V, i.e. R below ≈ 8 kΩ; otherwise change the divider |
+
+Do not add a 10 kΩ pull-up to 5 V in front of the 10k/20k divider: the high level at the pin
+would be 5 V × 20/40 = 2.5 V, at the ESP32's input threshold (0.75 × 3.3 V = 2.475 V).
+
+## 12. Fixed resistor load — install and first check (decision 2026-11-21, replaces the charge-controller go/no-go)
+
+The supervisor's 3 Nov instruction stands again: **no battery, no charge controller, no lamp.**
+The module feeds a fixed power resistor and nothing else. No GPIO, no firmware change:
+`HAS_LOAD` stays 0, rows carry `load_mode = none`; the daily log sheet records
+"fixed resistor, R_total = … Ω".
+
+**Parts.** Two 1.5 Ω, 100 W aluminium-housed resistors in series (≈ 3.0 Ω, total rating
+≥ 200 W) bolted with thermal paste to an aluminium plate; MC4 extension cable (kept from the
+teammates' list); 10 A blade fuse (holder already bought; the listing's max series fuse is
+10 A). Dissipation at the listing's I_mp ≈ 5.5 A: ≈ 45 W per resistor, ≈ 90 W in all `[EST]`.
+The 100 W rating of such a resistor holds only on the heatsink and at the ambient its
+datasheet states: **read the derating curve and heatsink size of the resistors actually
+bought before mounting** `[OPEN]`.
+
+**Wiring.** Module → MC4 cable → fuse → INA226 (PaHub port "0", panel channel) → resistor →
+back to the module's negative. Current ≤ I_sc ≈ 5.9 A, bus voltage ≤ V_oc ≈ 21.5 V if the
+resistor branch opens: both inside the unit's ± 10 A / 0–30 V.
+
+**Placement.** In shade, **≥ 1.5 m from the module and from the BME280, downwind** of both
+(its warm plume must not reach the air-temperature sensor or the module), nothing flammable
+under or beside it, plate vertical with fins/edges free for air.
+
+| Step | Do | Accept |
+|---|---|---|
+| 1 | Bench: measure each resistor and the pair with the meter's leads shorted first (subtract the lead reading) | pair within the resistors' tolerance of 3.0 Ω; write R_total |
+| 2 | Install as above; fuse in; logger running | INA226 current positive and steady |
+| 3 | Clear noon, 10 min: compare logged `voltage` with a multimeter **at the module's terminals** | the difference is the module-side cable and fuse drop (≈ 0.2 V at 5.5 A `[EST]`); write it, it is a correction to logged power (`docs/paper/01`) |
+| 4 | Same: logged `voltage` ÷ `current` | ≈ R_total (plus the cable after the INA226) |
+| 5 | After 1 h at noon: plate temperature (a spare DS18B20 on the plate, or a contact thermometer) | below the limit in the resistor datasheet with margin `[OPEN until read]` |
+| 6 | Pull the fuse for 10 s, press the marker | logged `current` = 0 and `voltage` ≈ V_oc: write V_oc. Do not leave it open: an open-circuit module runs ≈ 4 °C hotter `[EST]` |
+
+**For the analysis (not coded):** a row with `current` ≈ 0 while G > ≈ 200 W/m² means the
+load is open (fuse, connector): those rows and the next ≈ 30 min are excluded from spike
+counts, because the module heats by about one spike's worth for an electrical reason.
+
+**What this load does to the measurement (simulation, twin model with placeholder
+parameters, not our module):** a fixed 3.0 Ω sits on the maximum-power point only near
+≈ 950 W/m² on a hot module; at 500 W/m² it takes ≈ 0.56–0.65 of P_mp. So measured power is
+not P_mp, and γ is **not** measured with this load (`docs/paper/02` §9).
+
+## 13. Pump duty tests — flow-rate control (plan 2026-11-21; pump not bought)
+
+Paper focus: spike detection on the ESP32 + flow-rate control — pump PWM duty and burst
+duration against net energy (cooling gain minus pump energy). Three tests, in this order.
+Wiring, commands and protection: §11. **Note:** `PUMP_D_MIN` is 0.50 in `pv_config.h`
+(`[ASSUMPTION]`), so `PUMP 30` is refused: build the bucket-test firmware with it lowered
+to 0.30, and expect stalls and false dry-run trips at low duty until test 1 has replaced
+the assumed thresholds.
+
+**Test 1 — bucket (no module needed).** Real nozzles on their pipe, spraying into a bucket.
+At **30, 50, 70 and 100 % duty**, three 1-min runs each `[ASSUMPTION]`: flow = litres caught ÷
+time (and YF-S401 pulses → `FLOW_PULSES_PER_L`); pump V, I, P from the pump INA226 (port
+"1"); pressure at the nozzle pipe if a gauge is available; does the spray still cover the
+glass width. Then the lowest duty that starts the pump from rest. Output: one table, duty →
+flow, power, coverage; it also replaces the pump-curve placeholder of the twin
+(`twin/data/pump_curve_R385_measured.csv`).
+
+**Test 2 — flow step on the module.** Clear day, ± 2 h of solar noon, module cleaned in the
+morning (the first spray also washes: clean first, so washing and cooling stay separate),
+PYR20 out of the spray, tank water temperature logged. Module at a steady temperature
+(< ≈ 0.3 °C change in 10 min `[ASSUMPTION]`) → marker → one burst at duty *d* for *t* s →
+wait until the temperature is steady again (≈ 5 τ ≈ 30 min, τ ≈ 6.3 min `[LIT]`) → next.
+Grid: d = the duties of test 1 that cover the glass, t = 15 / 30 / 60 s `[ASSUMPTION]`; order
+shuffled, each pair twice. Record per burst: temperature drop of T1..T5 (mean), time back to
+steady, G and its change, T_water, tank weight before/after (evaporation + drift loss).
+About 6 bursts per noon → **≈ 3–4 clear days** `[EST]`.
+
+**Test 3 — the duty with the highest net gain (analysis, no new hardware).** For each burst:
+E_gain = ∫ |γ| · P_mp,est · ΔT(t) dt over the recovery, with P_mp,est = 100 W × G/1000 ×
+[1 + γ (T_cell − 25)] (seller listing, unverified) and ΔT(t) the measured drop below the
+no-spray course; E_pump = ∫ P_pump dt from the pump INA226; E_net = E_gain − E_pump.
+γ is the literature range (`docs/paper/02` §9): compute E_net at both ends and report the
+best (d, t) for each end — a result whose sign flips inside the range is reported as such.
+Measured power on the fixed resistor is used only as a cross-check, near ≈ 950 W/m²
+(simulation, above).
