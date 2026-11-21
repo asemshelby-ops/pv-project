@@ -161,10 +161,10 @@ lower values for the ventilated free-standing array (Kaldellis, Kapsali, Kavadia
 ref. [12] of `08-literature-review.md`; read at abstract level `[A]`). `[OPEN]` read that
 paper in full and add one or two independent sources (another outdoor study, and the
 datasheets of comparable 36-cell mono modules, cited as "typical datasheet values", never
-as ours) before the range is final.
+as ours) before the paper is written (at least two primary sources read in full).
 - Central value: **−0.40 %/°C**, the illustrative value used throughout the project's
   estimates, inside the range — written as "assumed", never as measured.
-- **Sensitivity range for the paper: −0.30 to −0.50 %/°C** `[REC]` (the literature range
+- **Sensitivity range for the paper: −0.30 to −0.50 %/°C** `[DECIDED, MAIN 2026-11-21]` (the literature range
   above, widened on the steep side to −0.50, the bound the twin's ranking already uses,
   `docs/twin/ranking.md`).
 

@@ -1,6 +1,6 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-11-21 (late), by the Workshop chat: daily load = charge controller + battery + lamp; bat_V; LOAD C/R.
+**Updated:** 2026-11-22, by the Workshop chat: γ range decided (MAIN, 2026-11-21). Before: daily load = charge controller + battery + lamp; bat_V; LOAD C/R.
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
 in this repository** (including the repo's `PROJECT_STATE.md`, which is an old copy).
@@ -36,12 +36,12 @@ Whoever finishes a task updates this file before ending it.
   the fixed ≈ 3 Ω resistor (2 × 1.5 Ω 100 W in series on an aluminium plate, shade, ≥ 1.5 m,
   downwind; `BRINGUP.md` §12), then back. Rows: `load_mode = resistor` (`LOAD R`).
   **Still cancelled:** the PWM measurement load, LAMP_RELAY, a third INA226.
-- **γ = literature value + sensitivity:** central −0.40 %/°C (assumed), range −0.30 to
-  −0.50 %/°C (`docs/paper/02` §9; `config.GAMMA_LIT`, `GAMMA_LIT_RANGE`). The supervisor
+- **γ = literature value + sensitivity** (decision MAIN, 2026-11-21): central −0.40 %/°C
+  (assumed, never "measured"), sensitivity range −0.30 to −0.50 %/°C (`docs/paper/02` §9;
+  `config.GAMMA_LIT`, `GAMMA_LIT_RANGE`). The supervisor
   **declined** the I-V tracer loan: no measured γ. The power cost of a spike is γ·ΔT_cell,
   never read from logged power (the resistor is on the MPP only near ≈ 950 W/m², simulation).
-  *Note for MAIN:* PROJECT_STATE §0.3 writes the literature range as ≈ −0.35 to −0.45; the repo
-  uses the 0.30–0.45 source range widened to −0.50 for the sensitivity. Pick one.
+  `[OPEN]` read at least two primary γ sources in full before the paper is written (§6).
 - **Rig:** BANINUAN 100 W (listing: Vmp 18 V, Imp 5.55 A, Voc 21.5 V, Isc 5.88 A), stand fixed
   at ≈ 20° facing south. Front-surface spray from **a hose capped at its end, fixed along the
   module's top edge, with drilled holes** (supervisor, 2026-11-21; the misting-nozzle kit is
@@ -132,11 +132,13 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 **Decisions / actions:**
 - Supervisor: confirm the paper focus (detection + flow-rate control); OK for the resistor on
   spray-test days
-- Asim: confirm the Victron controller and H4 lamps were not ordered; tell the team load = fixed resistor
+- Asim: tell the team the new load plan (daily controller + battery + lamp; resistor on spray days)
 - Choose the site; then buy Stage 1 parts locally
 - `paper/main.tex`: 6 places still describe the PWM load / measured γ (marked `\todo`); rewrite
   after MAIN agrees the text
-- γ literature range wording: §0.3 vs `docs/paper/02` §9 (see §2)
+- γ `[OPEN]`: read at least two primary γ sources in full (Kaldellis et al. 2014 + one
+  independent outdoor study; datasheets of comparable 36-cell mono modules only as "typical
+  values") before the paper is written; the decided range stays unless they contradict it
 
 ## 7. Last task (2026-11-21, Workshop): `integration` set-up
 
@@ -162,3 +164,9 @@ Three commits on `integration`: (1) `bat_V` every row, CSV v3, `charge_limited` 
 spray-test days only, new §15 daily mode, perforated-hose spray in §13/§14, this file,
 CLAUDE.md, PINMAP. Checked: ESP32 builds 11/11 OK (logger 549 278 B flash = 41 %, 35 600 B RAM
 = 10 %); PC tests 511 passed, 1 skipped. Nothing run on a board.
+
+## 10. Last task (2026-11-22, Workshop): γ range decided
+
+MAIN decision (2026-11-21): γ central −0.40 %/°C, sensitivity −0.30 to −0.50 %/°C (the repo's
+values; no code change). §2 and §6 of this file and `docs/paper/02` §9 updated; the mismatch
+note is closed; new open item: read two primary γ sources in full before the paper.
