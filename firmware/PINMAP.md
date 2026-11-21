@@ -44,7 +44,7 @@ Spare pins (kept free on purpose):
 ```
 ESP32 (21/22) ── [level shifter if the M5 side idles near 5 V — measure first] ── PaHub V2.1 (0x70)
    │                                                                              ├─ port "0" = ch0: INA226-10A, panel (0x41)
-   │                                                                              └─ port "1" = ch1: INA226-10A, pump  (0x41), read only with ENABLE_PUMP 1
+   │                                                                              └─ port "1" = ch1: INA226-10A, pump/battery (0x41), in the battery + line: bus V = bat_V every row; current = pump protection (ENABLE_PUMP 1)
    ├─ DS3231 RTC (0x68) + its AT24C32 EEPROM (0x57)
    └─ BME280 (0x76 or 0x77, set by SDO on the breakout)
 ```

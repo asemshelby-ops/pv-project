@@ -27,19 +27,21 @@ Full status, reasons and sources: ./PROJECT_STATE.md
   ENABLE_PUMP stays 0 in the firmware only until the pump is bought and the bucket test
   has replaced the assumed protection thresholds. Still deferred: anemometer
   (HAS_ANEMOMETER 0, wind = NaN).
-- LOAD (2026-11-21, final, back to the supervisor's 3 Nov note): NO battery, NO charge
-  controller, NO lamp. Fixed power resistor ~3 ohm = two 1.5 ohm 100 W aluminium-housed
-  resistors in series (total rating >= 200 W) on an aluminium plate, in shade, >= 1.5 m
-  from the module and the BME280, downwind, away from anything flammable. Wiring: module
-  -> MC4 cable -> fuse -> INA226 (panel channel) -> resistor. No GPIO, no firmware:
-  The PWM load code was removed on branch integration (2026-11-21); GPIO33 and 14 are
-  reserved for Stage 2 (held LOW at boot); PaHub port 2 free.
-  CANCELLED: MPPT controller, battery, lamp, LAMP_RELAY, third INA226. The teammates'
-  list (Victron PWM controller + 9 Ah AGM + H4 halogen lamps) was rejected: PWM pins the
-  module near battery voltage and hides the temperature effect; it contradicts the
-  3 Nov note; 120 W of lamps exceed the module. Only its MC4 extension cable is kept.
-  The fixed resistor is on the MPP only near ~950 W/m2 (twin simulation), so logged
-  power is NOT P_mp and gives no gamma. Install check: firmware/BRINGUP.md section 12.
+- LOAD (2026-11-21 late, supervisor; replaces the "fixed resistor only" note of the same day):
+  DAILY = PWM charge controller + 12 V 9 Ah AGM battery + 12 V lamp (always on, >= 1.5 m
+  from the module); the battery feeds the logger (5 V buck) and later the pump. Wiring order
+  battery -> module -> lamp; panel INA226 on the module's + wire between module and
+  controller; battery fuse next to the battery; module minus NOT tied to battery minus
+  (firmware/BRINGUP.md section 15). SPRAY-TEST DAYS ONLY (pending his OK): the module's MC4
+  moves to the fixed ~3 ohm resistor (two 1.5 ohm 100 W in series on an aluminium plate,
+  shade, >= 1.5 m, downwind; BRINGUP section 12). The logger is told with LOAD C / LOAD R
+  (kept in NVS) and writes load_mode = controller / resistor on every row; bat_V (CSV v3)
+  is the battery voltage from the pump/battery INA226 (PaHub port 1); the analysis flags
+  charge_limited rows (battery full: the controller cuts the module's current and the
+  module heats). Logged power is NOT P_mp with either load and gives no gamma.
+  Still cancelled: the PWM measurement load (code removed), LAMP_RELAY, a third INA226.
+  GPIO33 and 14 are reserved for Stage 2 (held LOW at boot). Spray: a capped hose with
+  drilled holes along the module's top edge (misting-nozzle kit rejected).
 - GAMMA (2026-11-21): literature value for mono c-Si with a stated range (0.30-0.45 %/degC
   abs., Kaldellis et al. 2014, abstract level; central -0.40 assumed) and a sensitivity
   analysis over -0.30..-0.50 %/degC in the paper (config.GAMMA_LIT, GAMMA_LIT_RANGE; the

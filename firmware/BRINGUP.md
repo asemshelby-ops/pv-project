@@ -48,9 +48,11 @@ the 10 kΩ gate pull-down before connecting the pump MOSFET.
 Build switches in `pv_config.h`: `ENABLE_PUMP 0` and `HAS_FLOW 0` — the pump and the flow
 sensor are not driven or counted until the bucket test (§11; build-checked as `logger_pump`);
 `HAS_ANEMOMETER 0` — no anemometer in this phase, so the logger writes `NaN` in the wind
-column. The PV load is a fixed ≈ 3 Ω resistor with no GPIO (§12): the PWM measurement load
-and its code were removed on 2026-11-21, and the rows carry `D,load_mode,sweep_id` =
-`NaN,none,0`.
+column. The PV load (decision 2026-11-21, supervisor): **daily** a PWM charge controller with
+the 12 V 9 Ah battery and a 12 V lamp (§15); **on spray-test days only** (pending his OK) the
+fixed ≈ 3 Ω resistor (§12). The logger controls neither: you tell it which with `LOAD C` /
+`LOAD R`, and every row carries it in `load_mode` (`controller` / `resistor`). `D` and
+`sweep_id` stay `NaN` and `0` (the PWM measurement load was removed on 2026-11-21).
 
 ### Pinned build environment (every `sketch.yaml`)
 
@@ -155,8 +157,8 @@ altitude and the weather; compare with a nearby weather station).
 |---|---|
 | ESP32 → PaHub input port | HY2.0-4P: black GND, red 5 V, yellow SDA → GPIO21, white SCL → GPIO22 (through the level shifter if step 1 said so) |
 | PaHub port "0" (= chip channel 0) | INA226-10A **panel** unit |
-| PaHub port "1" (= chip channel 1) | INA226-10A **pump** unit — deferred: the test reads it only when `ENABLE_PUMP` is 1 |
-| Panel unit current path | In the + lead **between the module and the load capacitor** (CLAUDE.md) |
+| PaHub port "1" (= chip channel 1) | INA226-10A **pump / battery** unit, in the battery + line that feeds the buck and the pump: the logger reads its bus voltage at every row as `bat_V`; its current is the pump protection's input with `ENABLE_PUMP` 1 |
+| Panel unit current path | In the module's + wire **between the module and the charge controller's PV + terminal** (daily, §15), or between the module and the resistor (spray days, §12) |
 
 First test with a bench supply and a resistor (for example 12 V across a power resistor),
 not with the panel.
@@ -212,8 +214,10 @@ logger is installed outdoors. If one fails: do not deploy; the fix is to remove 
 report it.
 
 Range: ±10 A and 0–30 V bus (M5 docs). The 100 W module's Voc is 21.5 V and Isc 5.88 A,
-inside the range. With the fixed ≈ 3 Ω resistor (§12) there is no capacitor and no PWM
-pulse: the unit sees only the module's DC current, at most I_sc.
+inside the range. The unit sees only the module's current, at most I_sc, with the controller
+(§15) or the resistor (§12). With a PWM controller that current is chopped when the battery
+is full; the unit's conversion averages it (`[EST]`: the controller's PWM frequency is not
+known — read the manual).
 
 ## 5. DS18B20 ×5 (+ water/tank) — `tests/ds18b20`
 
@@ -377,9 +381,9 @@ Correct output on Serial:
 # boot ROM scan, UTC 2026-11-05 06:59:48: 7 DS18B20 on the bus, T_ROM has 7 of 7 rows
 # 0,28-xx-xx-xx-xx-00-00-xx,crc ok,genuine pattern,T1
 # ... (one line per sensor; the same lines go to /rom_scan.txt)
-# nasim-logger-csv v2
-date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,wind,p,alarm,D,load_mode,sweep_id,uptime_ms,status,T6,T7,pyr_mV,sens_fail,f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,ring_rows,ring_dropped,cycle_ms
-2026-11-05,07:00:00,41.1250,...,812,18.0120,4.8810,87.9134,NaN,,0,NaN,none,0,12345,0,40.0625,39.8750,809,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# nasim-logger-csv v3
+date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,wind,p,alarm,D,load_mode,sweep_id,uptime_ms,status,T6,T7,pyr_mV,sens_fail,f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,ring_rows,ring_dropped,cycle_ms,bat_V
+2026-11-05,07:00:00,41.1250,...,812,13.9120,4.8810,67.9049,NaN,,0,NaN,controller,0,12345,0,40.0625,39.8750,809,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12.954
 # status: DS3231=ok; BME280=ok; PaHub=ok; INA226 panel=ok; DS18B20=ok; PYR20 Modbus=ok; PYR20 analog=ok (presence cannot be detected on an analog pin); microSD=ok;
 ```
 
@@ -402,7 +406,12 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
 - `wind` is `NaN` (not measured) while `HAS_ANEMOMETER` is 0; an empty field elsewhere means a failed read.
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
   first rows after every boot, start with the line `# nasim-logger-csv v2` and the header.
-- `D,load_mode,sweep_id` are always `NaN,none,0` (fixed resistor load, no load control);
+- `D` and `sweep_id` are always `NaN` and `0`; `load_mode` is `controller` or `resistor` (what
+  `LOAD C` / `LOAD R` last set; kept across reboots; each change is an event in `/events.csv`);
+- `bat_V` (last column, CSV v3): the battery voltage from the pump/battery INA226, every row;
+  empty = no reading. The analysis flags rows where it stays ≥ 13.7 V for more than two rows
+  (`charge_limited`, `config.CHARGE_LIMIT_V`): a full battery, the controller cuts the
+  module's current and the module heats;
   `uptime_ms` is `millis()`; `status` is a bit field (table in
   `docs/paper/07-load-firmware-spec.md` §7). `32` = a T1..T5 row of `T_ROM` is not filled
   in (that column is empty); `0` = clean.
@@ -480,12 +489,17 @@ wire connected to nothing, rotor still (blow gently until the reading is the hig
 Do not add a 10 kΩ pull-up to 5 V in front of the 10k/20k divider: the high level at the pin
 would be 5 V × 20/40 = 2.5 V, at the ESP32's input threshold (0.75 × 3.3 V = 2.475 V).
 
-## 12. Fixed resistor load — install and first check (decision 2026-11-21, replaces the charge-controller go/no-go)
+## 12. Fixed resistor load — spray-test days only (pending the supervisor's OK)
 
-The supervisor's 3 Nov instruction stands again: **no battery, no charge controller, no lamp.**
-The module feeds a fixed power resistor and nothing else. No GPIO, no firmware:
-rows carry `load_mode = none`; the daily log sheet records
-"fixed resistor, R_total = … Ω".
+**Changed 2026-11-21 (supervisor):** the daily load is the charge controller with battery and
+lamp (§15). The resistor is used **only on spray-test days**, if the supervisor agrees: the
+module's MC4 plug is moved from the controller to the resistor for the test, then back.
+No GPIO, no firmware. Switching, in this order: press the marker → unplug the module's MC4
+from the controller line → plug it into the resistor line → type `LOAD R` → note the time on
+the log sheet ("fixed resistor, R_total = … Ω"). Back: marker → MC4 to the controller →
+`LOAD C`. The battery stays on the controller all the time (the lamp and the logger keep
+running from it; on a spray day it also feeds the pump, and the module does not recharge it —
+check the battery before the test).
 
 **Parts.** Two 1.5 Ω, 100 W aluminium-housed resistors in series (≈ 3.0 Ω, total rating
 ≥ 200 W) bolted with thermal paste to an aluminium plate; MC4 extension cable (kept from the
@@ -553,6 +567,11 @@ best (d, t) for each end — a result whose sign flips inside the range is repor
 Measured power on the fixed resistor is used only as a cross-check, near ≈ 950 W/m²
 (simulation, above).
 
+**Spray method (decision 2026-11-21, supervisor):** a garden hose, capped at its end, fixed
+along the module's top edge, with holes drilled along it facing the glass. The misting-nozzle
+kit is rejected. Hole diameter, spacing and the hose's position are `[OPEN]`: choose them so
+the bucket test (§14) shows the water reaching the whole glass width at the duties used.
+
 ## 14. Bucket test — `logger_bucket` build (pump curve, lowest duty, flow calibration)
 
 Bench only, never installed outdoors. Purpose: measured values for `PUMP_D_MIN`,
@@ -565,8 +584,9 @@ other builds: the over-current trip (`PUMP_I_TRIP_A`), the sensor-loss stop, the
 dry-run times and the soft start are the same. The fuse stays in the pump line.
 
 **Set-up.** Pump from the 9 Ah battery (or a 12 V supply) through the 2 A fuse; pump INA226
-in PaHub port "1", in the pump's + line; YF-S401 in the line between pump and nozzles, wired
-as the §11 measurement found; the real nozzles on their pipe, aimed into a bucket; RO water in
+in PaHub port "1", in the battery + line; YF-S401 in the line between the pump and the hose,
+wired as the §11 measurement found; the real perforated hose (§13, spray method) laid over a
+tray or gutter that drains into the bucket, so every drop is caught; RO water in
 the supply tank, inlet well under the surface. A kitchen scale (write its model and
 resolution), a stopwatch, RTC set, card in, serial monitor at 115200.
 
@@ -576,14 +596,15 @@ resolution), a stopwatch, RTC set, card in, serial monitor at 115200.
 
 | # | Do | Write down |
 |---|---|---|
-| 1 | Weigh the empty bucket, put it under the nozzles | m0 (g) |
+| 1 | Weigh the empty bucket, put it under the tray outlet | m0 (g) |
 | 2 | Press the marker; type `PUMP 30` (then 50, 70, 100); start the stopwatch | start time (Serial `# pump:` line) |
-| 3 | During the run type `PUMP` twice (around 60 s and 110 s) | the printed V and A; whether the spray covers the glass width |
+| 3 | During the run type `PUMP` twice (around 60 s and 110 s) | the printed V and A; whether water leaves every hole along the hose (= the glass width) |
 | 4 | At 120 s type `PUMP OFF`, press the marker, wait 20 s for the drips | stop time |
 | 5 | Weigh the bucket | m1 (g); any `TRIP` line on Serial |
 
 **Lowest duty with water.** After the four steps: `PUMP 25`, then 20, then 15, 30 s each.
-Note the lowest duty at which water still comes out of the nozzles. Then check that it also
+Note the lowest duty at which water still comes out of **every** hole along the hose (and,
+separately, the lowest at which any water comes out). Then check that it also
 **starts from rest** at that duty: `PUMP OFF`, wait 5 s, `PUMP <that duty>`. The build
 refuses anything below 15 %.
 
@@ -626,3 +647,48 @@ does not fit. The vendor's "1 L = 5880 pulses" is for comparison only, never use
   `pump_I` (at 100 %), e.g. about 1.5–2 × `[REC]`. The blocked-outlet current is still not
   measured.
 - Update `docs/STATUS.md` (open items) with the measured values.
+
+## 15. Daily mode — PWM charge controller, 12 V 9 Ah battery, 12 V lamp (decision 2026-11-21)
+
+The supervisor's decision of 2026-11-21: every day the module charges the 12 V 9 Ah AGM battery
+through a PWM charge controller, and a 12 V lamp on the controller's load output stays on. The
+battery also feeds the logger (through the 5 V buck) and, later, the pump. Rows carry
+`load_mode = controller` (`LOAD C`, the default) and `bat_V`.
+
+**Connect in this order** (and disconnect in the reverse order: lamp, module, battery):
+1. **Battery → controller.** A fuse on the battery's + wire, **close to the battery** (rating
+   `[OPEN]`: from the controller manual and the wire size; it must carry lamp + logger + pump).
+2. **Module → controller.** The panel INA226 (PaHub port "0") in the module's **+ wire**,
+   between the module and the controller's PV + terminal (current ≤ I_sc ≈ 5.9 A).
+3. **Lamp → controller load output.** Lamp **≥ 1.5 m from the module** (and away from the
+   BME280: it is a heat source), always on.
+
+**Do not tie the module's minus to the battery's minus** (or to the logger ground). Many PWM
+controllers switch the negative side; a wire between the two minus terminals bypasses that
+switch `[REC — check in the controller's manual whether it is common-positive or
+common-negative]`. The logger's ground is the battery minus only, through the buck.
+
+**Battery voltage.** The pump/battery INA226 (PaHub port "1") sits in the battery + line after
+the battery fuse, feeding the buck and the pump. The logger writes its bus voltage as `bat_V`
+at every row. Bench check: `bat_V` agrees with a multimeter on the battery terminals within
+≈ 0.05 V `[ASSUMPTION]`; check also which point the unit measures its bus voltage against
+`[OPEN: M5 docs]`.
+
+**Charge limit.** When the battery is full the controller cuts the module's current and the
+module heats for an electrical reason (a false spike). `config.CHARGE_LIMIT_V` = 13.7 V is an
+`[ASSUMPTION]`: set it from the controller manual (its absorption / float voltage), so
+`charge_limited` marks those rows. A lamp that is too small lets the battery sit full and the
+flag covers the afternoon; one that is too big empties the battery at night. Lamp power
+`[OPEN]`.
+
+**Night energy — check before the first night `[EST]`:** a lamp that is always on also runs
+all night. A 10 W lamp draws ≈ 0.8 A, ≈ 10 Ah over a 12 h night; an AGM battery should not be
+taken much below half its 9 Ah `[REC: check the battery's datasheet]`. So a lamp of even a few
+watts can flatten it overnight. The controller's load output usually switches the lamp off at
+low voltage (LVD — check the manual), but the logger is on the battery itself, through the
+buck: once the battery is that low the logger loses power too. Decide with the supervisor:
+lamp power, and whether the lamp may follow the controller's LVD or a timer at night.
+
+**First check (10 min):** type `LOAD` → `controller`; rows show `load_mode = controller` and a
+plausible `bat_V`; `/events.csv` has a `load_mode` line at the boot. Type `LOAD R`, then
+`LOAD C`: two events, and the rows follow. Reset the ESP32: the mode is kept.

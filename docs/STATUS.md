@@ -1,6 +1,6 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-11-21, by the Workshop chat, after adding the bucket-test build.
+**Updated:** 2026-11-21 (late), by the Workshop chat: daily load = charge controller + battery + lamp; bat_V; LOAD C/R.
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
 in this repository** (including the repo's `PROJECT_STATE.md`, which is an old copy).
@@ -27,11 +27,15 @@ Whoever finishes a task updates this file before ending it.
   and spray duration against net energy). Tests: bucket test at 30/50/70/100 % duty; flow
   steps on the module; the duty with the largest net gain (`firmware/BRINGUP.md` §13).
   `[PENDING — supervisor]` confirm this paper focus.
-- **PV load = fixed ≈ 3 Ω resistor:** 2 × 1.5 Ω 100 W aluminium-housed in series on an aluminium
-  plate, in shade, ≥ 1.5 m from the module and the BME280, downwind. Module → MC4 → fuse →
-  INA226 (PaHub port 0) → resistor. No GPIO, no firmware (`BRINGUP.md` §12).
-  **Cancelled:** PWM measurement load, MPPT/PWM charge controller, battery as the load, lamps,
-  LAMP_RELAY, third INA226. The 9 Ah AGM battery is only for the bucket test / logger backup.
+- **PV load, daily (supervisor, 2026-11-21):** PWM charge controller + 12 V 9 Ah AGM battery +
+  12 V lamp, the lamp always on and ≥ 1.5 m from the module. The battery feeds the logger
+  (5 V buck) and later the pump. Wiring order battery → module → lamp; panel INA226 on the
+  module's + wire between module and controller; battery fuse next to the battery; module
+  minus NOT tied to battery minus (`BRINGUP.md` §15). Rows: `load_mode = controller`.
+- **PV load, spray-test days only (pending the supervisor's OK):** the module's MC4 moves to
+  the fixed ≈ 3 Ω resistor (2 × 1.5 Ω 100 W in series on an aluminium plate, shade, ≥ 1.5 m,
+  downwind; `BRINGUP.md` §12), then back. Rows: `load_mode = resistor` (`LOAD R`).
+  **Still cancelled:** the PWM measurement load, LAMP_RELAY, a third INA226.
 - **γ = literature value + sensitivity:** central −0.40 %/°C (assumed), range −0.30 to
   −0.50 %/°C (`docs/paper/02` §9; `config.GAMMA_LIT`, `GAMMA_LIT_RANGE`). The supervisor
   **declined** the I-V tracer loan: no measured γ. The power cost of a spike is γ·ΔT_cell,
@@ -39,7 +43,9 @@ Whoever finishes a task updates this file before ending it.
   *Note for MAIN:* PROJECT_STATE §0.3 writes the literature range as ≈ −0.35 to −0.45; the repo
   uses the 0.30–0.45 source range widened to −0.50 for the sensitivity. Pick one.
 - **Rig:** BANINUAN 100 W (listing: Vmp 18 V, Imp 5.55 A, Voc 21.5 V, Isc 5.88 A), stand fixed
-  at ≈ 20° facing south. Front-surface spray, 12 V R385-type pump, YF-S401 flow sensor, RO water.
+  at ≈ 20° facing south. Front-surface spray from **a hose capped at its end, fixed along the
+  module's top edge, with drilled holes** (supervisor, 2026-11-21; the misting-nozzle kit is
+  rejected), 12 V R385-type pump, YF-S401 flow sensor, RO water.
   **Site not chosen** (sun all day, water, socket, ideally Wi-Fi); nothing is ordered until it is.
 - **Logger board:** perfboard first (logging by end of November); custom PCB optional in December
   (KiCad rev 0.2 placed, not routed). 12 V 5 A adapter; fuses 4 A / 2 A / 1 A slow; 1N5822;
@@ -49,7 +55,7 @@ Whoever finishes a task updates this file before ending it.
 
 | GPIO | Use | Notes |
 |---|---|---|
-| 21 / 22 | I2C SDA / SCL | 0x57 EEPROM, 0x68 DS3231, 0x70 PaHub, 0x76 BME280; INA226 0x41 per PaHub port (0 panel, 1 pump) |
+| 21 / 22 | I2C SDA / SCL | 0x57 EEPROM, 0x68 DS3231, 0x70 PaHub, 0x76 BME280; INA226 0x41 per PaHub port (0 panel, 1 pump/battery → `bat_V`) |
 | 4 | 1-Wire, DS18B20 ×7 (T1..T7) | 4.7 kΩ pull-up; columns by ROM (`T_ROM`, not filled in yet) |
 | 18 / 19 / 23 / 13 | SD SCK / MISO / MOSI / CS | |
 | 25 / 26 | RS485 TX / RX (PYR20 Modbus) | |
@@ -70,6 +76,11 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 - Added from `claude/vigilant-ride`: pump soft start + over-current / dry-run / sensor-loss trips
   (`pv_pump*`), flow sensor (`pv_flow*`), ingest de-duplication.
 - Removed: the PWM load code (`pv_load*`, `tests/load_bench`, every `HAS_LOAD` path).
+- **CSV v3** (2026-11-21): `bat_V` appended (battery V from the pump/battery INA226, every row).
+  Analysis: `charge_limited` = 1 where `bat_V` ≥ `config.CHARGE_LIMIT_V` (13.7 V
+  `[ASSUMPTION]`) for more than 2 rows in a row.
+- **`LOAD C` | `LOAD R`** serial command: what the module feeds, kept in NVS across reboots,
+  an event per change and per boot, written in `load_mode` on every row (default controller).
 - Switches: `ENABLE_PUMP 0`, `HAS_FLOW 0`, `HAS_ANEMOMETER 0`. Builds: `logger` (as flashed),
   `logger_pump` (pump + flow on), `logger_bucket` (`-DBUCKET_TEST=1`: pump + flow on,
   `PUMP_D_MIN` 0.15, `PUMP_I_DRY_A` 0.05 A, every other protection unchanged; bench only).
@@ -110,8 +121,17 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
   ring capacity (≈ 11 h `[EST]`)
 - Resistor plate temperature and the derating curve of the resistors bought
 
+**Daily mode (BRINGUP §15):**
+- **Night energy risk:** a lamp that is always on can flatten the 9 Ah battery overnight, and
+  the logger runs from the same battery. Decide lamp power and whether it may follow the
+  controller's low-voltage cut-off or a timer at night (supervisor).
+- `CHARGE_LIMIT_V` from the controller manual (absorption/float voltage); battery fuse rating;
+  whether the controller is common-positive or common-negative; the `bat_V` reference point.
+- Spray hose: hole diameter, spacing, position (bucket test §14 checks the coverage).
+
 **Decisions / actions:**
-- Supervisor: confirm the paper focus (detection + flow-rate control)
+- Supervisor: confirm the paper focus (detection + flow-rate control); OK for the resistor on
+  spray-test days
 - Asim: confirm the Victron controller and H4 lamps were not ordered; tell the team load = fixed resistor
 - Choose the site; then buy Stage 1 parts locally
 - `paper/main.tex`: 6 places still describe the PWM load / measured γ (marked `\todo`); rewrite
@@ -134,3 +154,11 @@ logger_pump 554 965 B / 35 776 B); PC tests 505 passed, 1 skipped. Built and tes
 unchanged (pump and flow off, 0.50 / 0.20 A), pinned by a PC test. Procedure: BRINGUP §14.
 Also fixed on the laptop: an interrupted branch switch had left old files on disk; restored
 to `integration` (the old copies are in `git stash`, nothing unique in them).
+
+## 9. Last task (2026-11-21 late, Workshop): daily load, bat_V, LOAD C/R
+
+Three commits on `integration`: (1) `bat_V` every row, CSV v3, `charge_limited` in the analysis;
+(2) `LOAD C` | `LOAD R` (NVS, events, `load_mode` column); (3) docs — BRINGUP §12 recast as
+spray-test days only, new §15 daily mode, perforated-hose spray in §13/§14, this file,
+CLAUDE.md, PINMAP. Checked: ESP32 builds 11/11 OK (logger 549 278 B flash = 41 %, 35 600 B RAM
+= 10 %); PC tests 511 passed, 1 skipped. Nothing run on a board.
