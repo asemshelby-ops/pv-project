@@ -4,6 +4,20 @@
 #include <stdint.h>
 
 // ---- Build switches (decisions 2026-11-10) --------------------------------------------
+#ifndef BUCKET_TEST
+#define BUCKET_TEST 0      // 1 = the bucket-test build ("logger_bucket", BRINGUP section 14),
+#endif                     // bench use only, never in the field: it switches the pump and the
+                           // flow sensor on and lowers ONLY PUMP_D_MIN (0.15) and PUMP_I_DRY_A
+                           // (0.05 A) so the low duties can be measured. Every other protection
+                           // (over-current trip, sensor-loss stop, priming and dry times, the
+                           // fuse in the pump line) is the same as in every other build.
+#if BUCKET_TEST
+#if defined(ENABLE_PUMP) || defined(HAS_FLOW)
+#error "BUCKET_TEST 1 sets ENABLE_PUMP and HAS_FLOW itself: do not pass them as well"
+#endif
+#define ENABLE_PUMP 1
+#define HAS_FLOW 1
+#endif
 #ifndef ENABLE_PUMP
 #define ENABLE_PUMP 0      // 0 until the bucket test has replaced the assumed thresholds
                            // below (cooling is back in the paper since 2026-11-14, but the
@@ -89,12 +103,22 @@ static_assert((uint64_t)PWM_FREQ_HZ << PWM_RES_BITS <= 80000000ULL,
 // duty at which it starts, and the current with the outlet blocked for a moment.
 constexpr uint32_t PUMP_RAMP_MS = 1000;        // [ASSUMPTION] soft start, duty 0 -> 1
 constexpr uint32_t PUMP_RAMP_MAX_STEP_MS = 20; // a busy loop advances the ramp by 2 % at most
+// Lowest running duty and dry-run current: the bucket-test build lowers these two only, so
+// the low duties can be tried. Replace the normal values with the measured ones (BRINGUP 14).
+#if BUCKET_TEST
+constexpr float PUMP_D_MIN = 0.15f;            // bucket test only: lets PUMP 15..45 be tried
+#else
 constexpr float PUMP_D_MIN = 0.50f;            // [ASSUMPTION] lowest running duty; the twin's
                                                // placeholder (6 V of 12 V, seller listing)
+#endif
 constexpr float PUMP_I_TRIP_A = 1.5f;          // [ASSUMPTION] about twice the listed 0.7 A
 constexpr uint32_t PUMP_I_TRIP_N = 3;          // readings in a row (~35 ms each)
+#if BUCKET_TEST
+constexpr float PUMP_I_DRY_A = 0.05f;          // bucket test only: low duties draw little
+#else
 constexpr float PUMP_I_DRY_A = 0.20f;          // [ASSUMPTION] below the listed 0.5 A; the
                                                // dry-running current is NOT known
+#endif
 constexpr uint32_t PUMP_PRIME_MS = 10000;      // [ASSUMPTION] time allowed to draw water
 constexpr uint32_t PUMP_DRY_MS = 3000;         // [ASSUMPTION] low current this long = dry
 constexpr uint32_t PUMP_INA_FAIL_LIMIT = 3;    // failed readings in a row that stop the pump
@@ -102,7 +126,7 @@ constexpr uint32_t PUMP_INA_FAIL_LIMIT = 3;    // failed readings in a row that 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures
                                                // differ). 0 = log raw pulses only. Fill in
-                                               // from a bucket calibration (pulses / litres)
+                                               // from the bucket test (BRINGUP 14: pulses / litres)
 constexpr uint32_t FLOW_GLITCH_NS = 10000;     // PCNT ignores pulses shorter than 10 us; the
                                                // ESP32 filter cannot go above ~12.7 us
                                                // (1023 cycles of the 80 MHz clock)

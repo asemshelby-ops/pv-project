@@ -241,3 +241,22 @@ def test_the_pump_stays_off_by_default_and_never_starts_by_itself():
     ino = (SRC.parents[2] / "logger/logger.ino").read_text(encoding="utf-8")
     assert ino.count("pump.request(") == 1                # only the typed PUMP command
     assert ino.split("void setup() {")[1].lstrip().startswith("pvOutputsOff();")
+
+
+def test_the_bucket_test_build_changes_only_the_two_low_duty_values():
+    """BUCKET_TEST 1 (logger_bucket): pump and flow on, PUMP_D_MIN 0.15, PUMP_I_DRY_A 0.05;
+    the normal build keeps 0.50 / 0.20 with pump and flow off; nothing else differs."""
+    import re
+    config = (SRC / "pv_config.h").read_text()
+    assert "#ifndef BUCKET_TEST\n#define BUCKET_TEST 0" in config
+    switch = config.index("#if BUCKET_TEST\n#if defined(ENABLE_PUMP)")       # the switch block
+    assert config.index("#define ENABLE_PUMP 1\n#define HAS_FLOW 1\n#endif") > switch
+    pairs = re.findall(r"#if BUCKET_TEST\n(constexpr .*?)\n#else\n(constexpr .*?)\n", config)
+    got = {re.search(r"(PUMP_\w+)", b).group(1): (re.search(r"= ([\d.]+)f", b).group(1),
+                                                   re.search(r"= ([\d.]+)f", n).group(1))
+           for b, n in pairs}
+    assert got == {"PUMP_D_MIN": ("0.15", "0.50"), "PUMP_I_DRY_A": ("0.05", "0.20")}
+    assert "#ifndef ENABLE_PUMP\n#define ENABLE_PUMP 0" in config        # normal build: off
+    assert "#ifndef HAS_FLOW\n#define HAS_FLOW 0" in config
+    build = (SRC.parents[3] / "firmware/build_all.py").read_text()
+    assert '"logger_bucket", " -DBUCKET_TEST=1"' in build

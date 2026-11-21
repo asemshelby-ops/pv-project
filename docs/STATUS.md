@@ -1,6 +1,6 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-11-21, by the Workshop chat, at the end of the `integration` set-up (steps 1–6).
+**Updated:** 2026-11-21, by the Workshop chat, after adding the bucket-test build.
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
 in this repository** (including the repo's `PROJECT_STATE.md`, which is an old copy).
@@ -70,7 +70,12 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 - Added from `claude/vigilant-ride`: pump soft start + over-current / dry-run / sensor-loss trips
   (`pv_pump*`), flow sensor (`pv_flow*`), ingest de-duplication.
 - Removed: the PWM load code (`pv_load*`, `tests/load_bench`, every `HAS_LOAD` path).
-- Switches: `ENABLE_PUMP 0`, `HAS_FLOW 0`, `HAS_ANEMOMETER 0`. Builds: `logger`, `logger_pump`.
+- Switches: `ENABLE_PUMP 0`, `HAS_FLOW 0`, `HAS_ANEMOMETER 0`. Builds: `logger` (as flashed),
+  `logger_pump` (pump + flow on), `logger_bucket` (`-DBUCKET_TEST=1`: pump + flow on,
+  `PUMP_D_MIN` 0.15, `PUMP_I_DRY_A` 0.05 A, every other protection unchanged; bench only).
+- Bucket test procedure: `firmware/BRINGUP.md` §14 (30/50/70/100 % × 2 min, weighed; lowest
+  duty; pump_I from `/PP*.csv`; pulses per litre). Its results set `PUMP_D_MIN`,
+  `PUMP_I_DRY_A` and `FLOW_PULSES_PER_L` in the normal build.
 - **Nothing has run on the board.** All pump thresholds are `[ASSUMPTION]` (see §6).
 - Bench procedure for the robustness test: `docs/paper/13-logger-robustness.md` §9
   (`ROMS` → paste `T_ROM` → reflash → the steps). There is no `BENCH_LOGGER.md` on this branch.
@@ -96,10 +101,11 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 **Measure (placeholders in the code or the PCB):**
 - ESP32 header-row spacing (`claude/pcb/pcb.py` ROW_SPACING = 25.4 mm placeholder)
 - M5 Grove I2C idle voltage (level shifter or not)
-- Pump: current at each duty with water and while drawing air, lowest starting duty, blocked
-  outlet → replaces `PUMP_D_MIN` 0.50, `PUMP_I_TRIP_A` 1.5 A, `PUMP_I_DRY_A` 0.20 A,
-  `PUMP_PRIME_MS` 10 s, `PUMP_DRY_MS` 3 s, `PUMP_RAMP_MS` 1 s (all `[ASSUMPTION]`)
-- YF-S401 output type (BRINGUP §11 table) and `FLOW_PULSES_PER_L` (0 = raw pulses only)
+- Pump (bucket test, BRINGUP §14): current at each duty with water and while drawing air,
+  lowest starting duty → replaces `PUMP_D_MIN` 0.50 and `PUMP_I_DRY_A` 0.20 A; checks
+  `PUMP_I_TRIP_A` 1.5 A. Still assumed after it: `PUMP_PRIME_MS` 10 s, `PUMP_DRY_MS` 3 s,
+  `PUMP_RAMP_MS` 1 s, blocked-outlet current.
+- YF-S401 output type (BRINGUP §11 table) and `FLOW_PULSES_PER_L` (0 = raw pulses only; BRINGUP §14)
 - `T_ROM` rows (ROMS on the bench); `LOOP_WDT_MS` 30 s against the slowest real pass; LittleFS
   ring capacity (≈ 11 h `[EST]`)
 - Resistor plate temperature and the derating curve of the resistors bought
@@ -120,3 +126,11 @@ de-duplication, fixed-resistor docs · step 3 change of direction · step 4 `.gi
 Checked after step 6: ESP32 builds 10/10 OK (logger 540 394 B flash = 41 %, 35 544 B RAM = 10 %;
 logger_pump 554 965 B / 35 776 B); PC tests 505 passed, 1 skipped. Built and tested on Linux
 (arduino-cli 1.6.0, esp32 core 3.3.8; Python 3.12 with requirements-lock.txt).
+
+## 8. Last task (2026-11-21, Workshop): bucket-test build
+
+`BUCKET_TEST` flag in `pv_config.h` and build `logger_bucket` (pump + flow on, `PUMP_D_MIN`
+0.15, `PUMP_I_DRY_A` 0.05 A; other protections unchanged; banner line at boot); normal build
+unchanged (pump and flow off, 0.50 / 0.20 A), pinned by a PC test. Procedure: BRINGUP §14.
+Also fixed on the laptop: an interrupted branch switch had left old files on disk; restored
+to `integration` (the old copies are in `git stash`, nothing unique in them).

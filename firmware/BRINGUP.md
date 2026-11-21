@@ -442,8 +442,7 @@ Cooling is back in the paper (supervisor, 2026-11-14) and the second INA226 stay
 `ENABLE_PUMP` and `HAS_FLOW` are still 0 in `pv_config.h` until the pump is bought and the bucket
 test has replaced the assumed thresholds: the logger as flashed today never drives
 GPIO32 and does not count on GPIO35. The code exists so the bucket test can start the day the
-pump arrives: `python firmware/build_all.py logger_pump`, upload from
-`out/firmware_build/logger_pump`.
+pump arrives: the bucket test uses its own build, `logger_bucket` (§14).
 
 Wiring (PINMAP.md): pump INA226 unit in PaHub port "1", in the pump's supply line; GPIO32 →
 100 Ω → gate of a logic-level N-MOSFET, 10 kΩ gate pull-down, flyback diode across the pump,
@@ -526,17 +525,13 @@ not P_mp, and γ is **not** measured with this load (`docs/paper/02` §9).
 
 Paper focus: spike detection on the ESP32 + flow-rate control — pump PWM duty and burst
 duration against net energy (cooling gain minus pump energy). Three tests, in this order.
-Wiring, commands and protection: §11. **Note:** `PUMP_D_MIN` is 0.50 in `pv_config.h`
-(`[ASSUMPTION]`), so `PUMP 30` is refused: build the bucket-test firmware with it lowered
-to 0.30, and expect stalls and false dry-run trips at low duty until test 1 has replaced
-the assumed thresholds.
+Wiring, commands and protection: §11. Test 1 uses the `logger_bucket` build (§14), which
+accepts duties down to 15 %; the normal logger refuses anything below `PUMP_D_MIN` (0.50)
+until test 1 has replaced it.
 
-**Test 1 — bucket (no module needed).** Real nozzles on their pipe, spraying into a bucket.
-At **30, 50, 70 and 100 % duty**, three 1-min runs each `[ASSUMPTION]`: flow = litres caught ÷
-time (and YF-S401 pulses → `FLOW_PULSES_PER_L`); pump V, I, P from the pump INA226 (port
-"1"); pressure at the nozzle pipe if a gauge is available; does the spray still cover the
-glass width. Then the lowest duty that starts the pump from rest. Output: one table, duty →
-flow, power, coverage; it also replaces the pump-curve placeholder of the twin
+**Test 1 — bucket (no module needed): the procedure is §14.** Output: one table, duty →
+flow, power, coverage, pulses per litre; it also sets `PUMP_D_MIN`, `PUMP_I_DRY_A` and
+`FLOW_PULSES_PER_L`, and replaces the pump-curve placeholder of the twin
 (`twin/data/pump_curve_R385_measured.csv`).
 
 **Test 2 — flow step on the module.** Clear day, ± 2 h of solar noon, module cleaned in the
@@ -557,3 +552,77 @@ no-spray course; E_pump = ∫ P_pump dt from the pump INA226; E_net = E_gain −
 best (d, t) for each end — a result whose sign flips inside the range is reported as such.
 Measured power on the fixed resistor is used only as a cross-check, near ≈ 950 W/m²
 (simulation, above).
+
+## 14. Bucket test — `logger_bucket` build (pump curve, lowest duty, flow calibration)
+
+Bench only, never installed outdoors. Purpose: measured values for `PUMP_D_MIN`,
+`PUMP_I_DRY_A` and `FLOW_PULSES_PER_L`, and the pump curve (flow and power against duty).
+
+**Build.** `python firmware/build_all.py logger_bucket`, upload from
+`out/firmware_build/logger_bucket`. The banner must show `# BUCKET TEST BUILD (bench only, not
+for the field): PUMP_D_MIN 0.15, PUMP_I_DRY_A 0.05 A`. Only those two values differ from the
+other builds: the over-current trip (`PUMP_I_TRIP_A`), the sensor-loss stop, the priming and
+dry-run times and the soft start are the same. The fuse stays in the pump line.
+
+**Set-up.** Pump from the 9 Ah battery (or a 12 V supply) through the 2 A fuse; pump INA226
+in PaHub port "1", in the pump's + line; YF-S401 in the line between pump and nozzles, wired
+as the §11 measurement found; the real nozzles on their pipe, aimed into a bucket; RO water in
+the supply tank, inlet well under the surface. A kitchen scale (write its model and
+resolution), a stopwatch, RTC set, card in, serial monitor at 115200.
+
+**Prime.** `PUMP 100` until water comes out steadily, then `PUMP OFF`. This water is not weighed.
+
+**Steps at 30, 50, 70 and 100 % duty, 2 minutes each:**
+
+| # | Do | Write down |
+|---|---|---|
+| 1 | Weigh the empty bucket, put it under the nozzles | m0 (g) |
+| 2 | Press the marker; type `PUMP 30` (then 50, 70, 100); start the stopwatch | start time (Serial `# pump:` line) |
+| 3 | During the run type `PUMP` twice (around 60 s and 110 s) | the printed V and A; whether the spray covers the glass width |
+| 4 | At 120 s type `PUMP OFF`, press the marker, wait 20 s for the drips | stop time |
+| 5 | Weigh the bucket | m1 (g); any `TRIP` line on Serial |
+
+**Lowest duty with water.** After the four steps: `PUMP 25`, then 20, then 15, 30 s each.
+Note the lowest duty at which water still comes out of the nozzles. Then check that it also
+**starts from rest** at that duty: `PUMP OFF`, wait 5 s, `PUMP <that duty>`. The build
+refuses anything below 15 %.
+
+**Dry current (optional, short).** At 50 %, lift the inlet out of the water for at most 5 s
+`[ASSUMPTION: keep it short, the pump's dry-run tolerance is not known]`, then put it back.
+Read `PUMP` while it draws air. If it trips (`TRIP: dry run`), the dry current is below
+0.05 A at that duty.
+
+**Reading pump_I for each step.** `/PPYYYYMMDD.csv` (UTC date) has one row per 10 s while
+the pump runs: `pump_duty, pump_V, pump_I, pump_P, pump_state, flow_pulses, flow_Lmin`.
+`pump_I` is the **mean** supply current (INA226, 16 averages), not the peak of the PWM
+pulses. For each step take the rows between its start and stop times, drop the first one
+(soft start and the line filling), and use the **median** of the rest (about 10 rows) for
+`pump_I`, `pump_V` and `pump_P`.
+
+**Pulses per litre.** In the same file, add up `flow_pulses` over all rows from the start
+of the step to 10 s after `PUMP OFF` (each row counts the pulses since the row before, so the
+row after the stop holds the last ones). Then:
+- litres V = (m1 − m0) / ρ, with ρ ≈ 0.997 kg/L for water at 25 °C (≈ 1 g per mL);
+- K = pulses ÷ V for each step, flow = V ÷ 2 min in L/min.
+
+Compare the four K values. If they agree within ≈ 10 % `[ASSUMPTION]`, use their median. If
+not, K depends on flow for our sensor: keep the table per duty and report it; one constant
+does not fit. The vendor's "1 L = 5880 pulses" is for comparison only, never used.
+
+**Results table** (copy into the bench log and the commit message):
+
+| duty % | time s | m1 − m0 g | L/min | pulses | pulses/L | pump_I A (median) | pump_V V | pump_P W | covers glass? | trips |
+|---|---|---|---|---|---|---|---|---|---|---|
+
+**Then set the constants** in `pv_config.h`, in the **normal** branch of each `#if BUCKET_TEST`
+(the bucket values stay as they are), rebuild `logger` and commit with the table:
+- `PUMP_D_MIN` = the lowest duty that gave water **and** started from rest, plus about
+  0.05 margin `[REC]`.
+- `PUMP_I_DRY_A`: below the `pump_I` measured at that `PUMP_D_MIN` with water, and above
+  the dry current if it was measured. If the two are not clearly apart at the lowest duty,
+  dry-run detection cannot work there: say so and raise `PUMP_D_MIN` until they are.
+- `FLOW_PULSES_PER_L` = the median K (or the per-duty table, see above).
+- Check `PUMP_I_TRIP_A` (1.5 A `[ASSUMPTION]`): it should stay well above the highest
+  `pump_I` (at 100 %), e.g. about 1.5–2 × `[REC]`. The blocked-outlet current is still not
+  measured.
+- Update `docs/STATUS.md` (open items) with the measured values.

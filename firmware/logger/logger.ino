@@ -788,6 +788,11 @@ void setup() {
   feedLoopWDT();
   reportRomScan();
   feedLoopWDT();
+  if (BUCKET_TEST) {
+    Serial.printf("# BUCKET TEST BUILD (bench only, not for the field): PUMP_D_MIN %.2f, "
+                  "PUMP_I_DRY_A %.2f A; other protections unchanged\n", (double)PUMP_D_MIN,
+                  (double)PUMP_I_DRY_A);
+  }
   if (ENABLE_PUMP) {
     if (hub.ok()) pump_ina.begin();
     if (!pump.begin()) Serial.println("# pump: LEDC attach FAILED: the pump is held off");
