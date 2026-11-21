@@ -1,5 +1,7 @@
 # Measuring γ (temperature coefficient of P_mp) from I-V sweeps
 
+> **2026-11-21: read §9 first.** The paper uses a literature γ with a sensitivity range. The PWM load and the sweep firmware that §2–§8 need were dropped (fixed ≈ 3 Ω resistor), and the I-V tracer loan was declined, so §2–§8 are kept as the method for a later measurement, not the plan.
+
 Status: method design, 2026-11-11. Needs the PWM load and sweep firmware
 (`07-load-firmware-spec.md`). No value of γ exists yet for our module; the seller listing
 gives none, and none may be assumed.
@@ -147,7 +149,7 @@ and air mass are nearly the same, while the afternoon module is warmer.
 - PYR20 read immediately before and after each sweep (firmware spec §4).
 - Sweep repeatability and cable resistance (bench steps B2, B8).
 
-## 9. γ for the paper (decision 2026-11-21): literature range + sensitivity; I-V tracer if borrowed
+## 9. γ for the paper (decision 2026-11-21): literature range + sensitivity
 
 Nothing here has been measured. Our module's γ is unknown (the seller listing gives none)
 and no value may be presented as ours.
@@ -176,10 +178,11 @@ as ours) before the range is final.
   reported as depending on γ, with the break-even γ.
 - Spike detection (frequency, size, cause, delay) does not use γ at all.
 
-**Improved, if an I-V tracer (or electronic load) can be borrowed for 2–3 clear days:**
-run Method A (§2–§5) on our module and report our own γ with its uncertainty; the
-literature range then becomes the comparison. Asked of the supervisor in
-`docs/paper/14-load-options-for-supervisor.md`.
+**No measured γ.** The supervisor declined the I-V tracer loan (reported 2026-11-21), and the
+fixed resistor gives no sweeps, so Method A (§2–§5) is not run; it stays here as the method
+to use if a tracer ever becomes available. In code: `config.GAMMA_LIT` (−0.40 %/°C) and
+`config.GAMMA_LIT_RANGE` (−0.30, −0.50 %/°C); `analysis/pipeline.py` gives the power cost in
+Table 1 at the central value and at both bounds.
 
 **Note — Method C (not used).** γ from the power the module delivers into its load over
 many days. With an MPPT controller it would have needed proof of tracking and removal of

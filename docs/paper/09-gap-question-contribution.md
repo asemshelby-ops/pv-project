@@ -34,12 +34,12 @@ read [9], [16] and [43] in full, and repeat the search for point 3.
 | | Sub-question | Answered by | Needs |
 |---|---|---|---|
 | RQ1 | How frequent and how large are spikes, and what share is irradiance-driven? | event table from temperature and irradiance (`03` §2–§5) | temperatures, irradiance |
-| RQ2 | What is the power cost of a spike? | `γ · ΔT_cell`, with γ measured from I-V sweeps (`02`) | the PWM load and sweeps |
+| RQ2 | What is the power cost of a spike? | `γ · ΔT_cell`, γ from the literature with a sensitivity range −0.30…−0.50 %/°C (`02` §9; decision 2026-11-21, no sweeps) | cell-temperature rises; no load measurement |
 | RQ3 (secondary) | Does one on-device detector, gradient-boosted trees (NASIM), combine an early alarm, high recall and almost no false alarms, when compared with a temperature-rise threshold, CUSUM and an irradiance-step rule at equal false-alarm budgets? Criteria fixed in advance: `03` §10 | event-level precision, recall, delay, false alarms per day, with day-bootstrap intervals (`03` §6) | ≥ 50 + 20 labelled events |
 
-RQ1 and RQ3 need only temperatures and irradiance. RQ2 needs the load. So logging can
-start before the load exists; those days are marked `load_mode = OFF` and are treated as
-pilot data, because a module at open circuit runs hotter than a loaded one `[EST]`.
+RQ1 and RQ3 need only temperatures and irradiance; since 2026-11-21 RQ2 does too (literature
+γ). Days logged before the fixed resistor is installed are pilot data, because a module at
+open circuit runs hotter than a loaded one `[EST]`; the log sheet records which.
 
 ## 3. Contribution statement (modest)
 

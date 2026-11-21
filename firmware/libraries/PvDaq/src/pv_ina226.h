@@ -2,9 +2,9 @@
 // Shunt 5 mOhm and +/-10 A from the M5Stack docs. Uses the INA226 library by Rob Tillaart,
 // which computes the calibration register from (max current, shunt) per the TI datasheet.
 // begin() and read(): continuous conversion with the chip's power-on defaults (1.1 ms, no
-// averaging), as used by the logger while no load is fitted and by tests/ina226.
+// averaging), as used by the logger for the panel unit and by tests/ina226.
 // trigger() / ready() / fetch(): single-shot conversions with a chosen averaging, used by
-// the load code (pv_load.cpp; settings from docs/paper/07 section 4, TI datasheet).
+// the pump protection (pv_pump.cpp: 16 averages, the mean current under PWM).
 // After trigger() the chip no longer converts by itself: read() then returns old values
 // until begin() is called again (begin() resets the chip to its power-on settings).
 #pragma once

@@ -35,13 +35,13 @@ field and the text `NaN` are both stored as NULL.
 | `irradiance` | analog | W/m2 | 0 .. 1400 | csv:irradiance | In-plane irradiance, PYR20 over Modbus (resolution 1 W/m2). |
 | `voltage` | analog | V | 0 .. 30 | csv:voltage | Module voltage, panel INA226 (bus range 0-30 V). |
 | `current` | analog | A | 0 .. 10 | csv:current | Module current, panel INA226 (range +/-10 A). |
-| `power` | analog | W | 0 .. 120 | csv:power | Module power at the row's operating point (not P_mp: that comes from sweeps). |
+| `power` | analog | W | 0 .. 120 | csv:power | Module power into the fixed ~3 ohm resistor (not P_mp: the resistor is on the MPP only near ~950 W/m2, simulation). |
 | `wind` | analog | m/s | 0 .. 15 | csv:wind | Wind speed. 'NaN' while no anemometer is fitted (HAS_ANEMOMETER 0). |
 | `p` | analog | - | 0 .. 1 | csv:p | NASIM-GBT probability. Empty while its 10-min buffers fill or the row was skipped. |
 | `alarm` | bitfield | - | 0 .. 7 | csv:alarm | One bit per on-board detector; values add up. Decoded into the ALM.* tags. |
-| `D` | analog | - | 0 .. 1 | csv:D | PWM duty of load branch A at the reading. 'NaN' = no load fitted. |
-| `load_mode` | enum | none/off/hold/sweep/trip |  | csv:load_mode | State of the measurement load. |
-| `sweep_id` | counter | - |  | csv:sweep_id | Id of the last finished I-V sweep (Unix seconds of its start); 0 = none yet. |
+| `D` | analog | - | 0 .. 1 | csv:D | Always 'NaN' since 2026-11-21 (fixed resistor load, no PWM); kept for the CSV format. |
+| `load_mode` | enum | none/off/hold/sweep/trip |  | csv:load_mode | Always 'none' since 2026-11-21 (fixed resistor load); other values belong to the dropped PWM load. |
+| `sweep_id` | counter | - |  | csv:sweep_id | Always 0 since 2026-11-21 (no I-V sweeps with the fixed resistor). |
 | `uptime_ms` | counter | ms |  | csv:uptime_ms | millis() at the row. A fall = the board restarted. Wraps after 49.7 days. |
 | `status` | bitfield | - | 0 .. 1023 | csv:status | Health bits of the row; 0 = nothing to report. Decoded into the ST.* tags. Not recorded in files written before 2026-11-12. |
 | `sens_fail` | bitfield | - | 0 .. 8191 | csv:sens_fail | One bit per sensor that failed at this row (data/schema.py SENSOR_BITS); bit 12 (4096) = sd: the row did not reach the card at once. CSV v2 only. |

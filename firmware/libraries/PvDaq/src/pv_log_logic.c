@@ -141,7 +141,7 @@ int pvlog_trom_block(const pvlog_cfg_t *cfg, const uint8_t (*roms)[8], const flo
     for (int k = 0; k < PVLOG_N_KNOWN; k++) known |= memcmp(cfg->known_rom[k], roms[i], 8) == 0;
     pvlog_rom_text(roms[i], rom);
     snprintf(line, sizeof(line), "// not placed: %s (bus #%d): %s", rom, i,
-             known ? "a known_rom (heatsink), not a T column"
+             known ? "a known_rom (belongs on the bus), not a T column"
              : !pvlog_rom_crc_ok(roms[i]) ? "CRC BAD, type ROMS again"
              : "all 7 rows are taken");
     emit(ctx, line);

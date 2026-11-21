@@ -9,7 +9,8 @@ logsheets/YYYY-MM-DD.csv (typed log sheets), and, once the load exists, the swee
   1. ingest (UTC -> Makkah time, segments, day quality), markers joined to log sheets
   2. label spikes and their cause; excluded windows; controlled tests
   3. detectors: threshold, CUSUM, NASIM-GBT -- chronological split, tuned on validation
-  4. gamma from the shade-and-uncover runs (if sweep files exist)
+  4. gamma from the shade-and-uncover runs (if sweep files exist); otherwise the literature
+     gamma with its sensitivity range (config.GAMMA_LIT, GAMMA_LIT_RANGE; docs/paper/02 sec. 9)
   5. comparison with the reference data logger (if an export is given)
   6. figures (PDF + PNG), tables (CSV + LaTeX) and summary.md in --out
 A step whose input is missing is skipped and said so in summary.md.
@@ -105,7 +106,9 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
             g_sum = None
             notes.append("sweep files found but no valid gamma run")
     else:
-        notes.append("no sweep files (load not fitted): gamma and the power cost are not computed")
+        notes.append(f"no sweep files (fixed resistor load): the power cost uses the literature gamma "
+                     f"{100 * config.GAMMA_LIT:.2f} %/degC, range {100 * config.GAMMA_LIT_RANGE[0]:.2f} to "
+                     f"{100 * config.GAMMA_LIT_RANGE[1]:.2f} %/degC (not measured)")
 
     v_table = None
     if reference is not None:
@@ -134,7 +137,10 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
     files.append(report.fig_spike_statistics(ev, n_days, out))
     files.append(report.fig_detection_delay(det["detail"], out))
     files.append(report.fig_delay_vs_false_alarms(det["curves"], out))
-    t1 = report.table_spikes(ev, n_days, g_sum["gamma"] if g_sum else None, out)
+    if g_sum:
+        t1 = report.table_spikes(ev, n_days, g_sum["gamma"], out)
+    else:
+        t1 = report.table_spikes(ev, n_days, config.GAMMA_LIT, out, gamma_range=config.GAMMA_LIT_RANGE)
     t2 = report.table_detection(det["results"], out)
     t3 = report.table_per_cause(det["results"], out)
     t6 = report.table_cause_check(ev, out)
@@ -183,6 +189,12 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
         lines += ([md(sens_d.round(2)), ""] if n_dusty_test and len(sens_d) else
                   ["No test day is flagged, or none is left without the flagged ones: "
                    "the detection results have no second version.", ""])
+    if not g_sum:
+        lines += ["## Gamma", "", f"Not measured. Literature value for mono c-Si: "
+                  f"{100 * config.GAMMA_LIT:.2f} %/degC (assumed central), sensitivity range "
+                  f"{100 * config.GAMMA_LIT_RANGE[0]:.2f} to {100 * config.GAMMA_LIT_RANGE[1]:.2f} %/degC "
+                  "(docs/paper/02 section 9). Table 1 gives the power cost at the central value "
+                  "and at both bounds.", ""]
     if g_sum:
         lines += ["## Gamma", "", f"gamma = {100 * g_sum['gamma']:.3f} %/degC, U(k=2) = "
                   f"{100 * g_sum['U_k2']:.3f} %/degC, {g_sum['n_runs']} runs on {g_sum['n_days']} days; "

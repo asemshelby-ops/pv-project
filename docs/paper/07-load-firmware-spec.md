@@ -1,5 +1,7 @@
 # I-V sweep and MPP-hold firmware — design spec
 
+> **SUPERSEDED 2026-11-21 — history only.** The PWM measurement load was dropped: the module feeds a fixed ≈ 3 Ω resistor (two 1.5 Ω 100 W in series, no GPIO, no firmware; `firmware/BRINGUP.md` §12), and the load firmware and its bench sketch were removed on branch `integration`. γ is a literature value with a sensitivity range (`02` §9). Nothing below is to be built or coded.
+
 Status: design of 2026-11-11; **code written 2026-11-13, before any load part exists**.
 It compiles for the ESP32 and its logic passes the PC tests of §9 against a simulated
 module; it has **not run on hardware**. What was built, and where it differs from the

@@ -30,7 +30,8 @@ Full status, reasons and sources: ./PROJECT_STATE.md
   resistors in series (total rating >= 200 W) on an aluminium plate, in shade, >= 1.5 m
   from the module and the BME280, downwind, away from anything flammable. Wiring: module
   -> MC4 cable -> fuse -> INA226 (panel channel) -> resistor. No GPIO, no firmware:
-  HAS_LOAD stays 0 (its build is kept, never flashed). GPIO33 FREE; PaHub port 2 free.
+  The PWM load code was removed on branch integration (2026-11-21); GPIO33 and 14 are
+  reserved for Stage 2 (held LOW at boot); PaHub port 2 free.
   CANCELLED: MPPT controller, battery, lamp, LAMP_RELAY, third INA226. The teammates'
   list (Victron PWM controller + 9 Ah AGM + H4 halogen lamps) was rejected: PWM pins the
   module near battery voltage and hides the temperature effect; it contradicts the
@@ -39,26 +40,14 @@ Full status, reasons and sources: ./PROJECT_STATE.md
   power is NOT P_mp and gives no gamma. Install check: firmware/BRINGUP.md section 12.
 - GAMMA (2026-11-21): literature value for mono c-Si with a stated range (0.30-0.45 %/degC
   abs., Kaldellis et al. 2014, abstract level; central -0.40 assumed) and a sensitivity
-  analysis over -0.30..-0.50 %/degC in the paper; our own gamma (Method A) only if an
-  I-V tracer is borrowed for 2-3 days. Method C is a note only (docs/paper/02 section 9;
-  supervisor questions: docs/paper/14-load-options-for-supervisor.md).
-- Every "Load", "sweep" and "option C" paragraph below is history, kept for reference.
+  analysis over -0.30..-0.50 %/degC in the paper (config.GAMMA_LIT, GAMMA_LIT_RANGE; the
+  pipeline gives every power cost at the central value and both bounds). The supervisor
+  declined the I-V tracer loan (2026-11-21), so there is no measured gamma. Method C is a
+  note only (docs/paper/02 section 9).
+- Text below that still mentions the PWM load, sweeps or option C is history only.
 - Spike definition (supervisor): the rise when the sun returns after a cloud COUNTS.
   Do not require stable irradiance; label the cause (irradiance step vs. other).
-- Load (decision 2026-11-11): two 1.5 ohm branches, each with its own MOSFET. Branch A
-  alone holds the MPP (D ~0.46); branch B is added only during I-V sweeps (0.75 ohm
-  total) so the sweep reaches ~4.4 V and Isc. Pulse ~14 A per MOSFET [EST] -> each
-  MOSFET >= 30 A pulse, low R_DS(on); capacitor ripple ~6 A RMS continuous.
-- Sweep settling (found 2026-11-13, simulation with 2000 uF [EST], NOT measured): the
-  time constant of a duty step is tau = C / (D/R + |dI/dV|), about C*V/I below the knee,
-  so it grows as the module current falls: worst tau ~3.9 ms at 1000 W/m2 (5*tau ~20 ms),
-  ~10 ms at 400 (5*tau ~50 ms), ~18 ms at 200 (5*tau ~90 ms). A fixed 15-20 ms is 5*tau
-  only near full sun. T_SETTLE_MS = 20 is therefore only the SHORTEST wait: the firmware
-  stores a sweep point only when two INA226 readings in a row (1.1 ms conversion, x4 avg)
-  agree within 0.2 % of V_oc (SWEEP_SETTLE_TOL, the stability check in
-  firmware/libraries/PvDaq/src/pv_load_logic.c), and flags a sweep that could not settle
-  in its slot as NOT_SETTLED (32). Details: docs/paper/07 section 12; real tau: bench B4.
-- PWM: 20 kHz, 11 bit (20 kHz x 2^11 = 40.96 MHz <= 80 MHz APB; 12 bit would not fit).
+- PWM (pump only): 20 kHz, 11 bit (20 kHz x 2^11 = 40.96 MHz <= 80 MHz APB).
 - Timestamps: RTC and logs in UTC; NASIM adds +3 h internally. Run set_rtc.py first.
 - Logger robustness + CSV v2 (2026-11-21, branch logger-robustness, NOT run on the board):
   a failed read empties only its own fields, is retried at the next row, counted per
@@ -69,7 +58,7 @@ Full status, reasons and sources: ./PROJECT_STATE.md
   the PC with fake drivers. Card missing or failing: rows, events and markers wait in a
   LittleFS ring on the ESP32's flash (4096 lines, oldest given up and counted when full)
   and reach the card later in order, each once (pv_store_logic.c); the card is never
-  formatted. Task watchdog on the loop task in every build (30 s; 15 s with HAS_LOAD);
+  formatted. Task watchdog on the loop task in every build (30 s);
   every boot logs its reset reason as a "boot" event. Audit, on-board test (section 9),
   "Needs board" (section 10): docs/paper/13.
 - The supervisor lends a commercial data logger: reference for validating the ESP32
@@ -93,7 +82,8 @@ https://claude.ai/artifact/H2WhpioJVv6wuYGeHgnJP6
 2026-10-11 (meeting): buy a module; cooling is PHYSICAL, water on the front surface.
 2026-11-03 (voice notes):
 - No battery and no MPPT/charge controller: connect the module to a DC load matched to
-  its power, cheap, and it must not heat or cool the module. = load option C below.
+  its power, cheap, and it must not heat or cool the module. = the fixed ~3 ohm
+  resistor (decision 2026-11-21, above).
 - Check how the ESP32 talks to the INA226 units over I2C ("an I2C converter is needed").
 - Pump: the fixed-speed misting pump shown to him is rejected; he wants variable speed
   from a cheap pump via an easy method (= PWM on a brushed DC pump, see Cooling).
@@ -149,7 +139,7 @@ PV module (BOUGHT, 2026-11): BANINUAN 100 W monocrystalline, 12 V class. Seller 
 NO 30 W module exists (correction 2026-11-04; older notes saying one was bought were
 wrong). Tilt ~21 deg (near Makkah latitude), facing the sun.
 CRITICAL: temperature coefficients, NOCT and cell count are UNKNOWN. gamma comes from the
-literature with a range (2026-11-21; measured only if an I-V tracer is borrowed). Never
+literature with a range (2026-11-21; the I-V tracer loan was declined). Never
 invent datasheet values or present a literature gamma as ours; if a calculation needs them, say so.
 
 Bought or ordered (orders 18-20 Oct, ~643 SAR):
@@ -158,8 +148,8 @@ Bought or ordered (orders 18-20 Oct, ~643 SAR):
   through the M5Stack PaHub V2.1 (PCA9548AP, 6 channels, default address 0x70), one unit
   per channel. Measure the idle SDA/SCL voltage before wiring to the ESP32; add a
   3.3 V <-> 5 V level shifter if it is near 5 V (likely the supervisor's "I2C
-  converter"). Put the panel unit between the module and the load capacitor (current
-  <= Isc); after the capacitor the PWM pulses reach ~14 A, above the unit's range.
+  converter"). Panel unit in series between the fuse and the fixed resistor: current
+  <= Isc ~5.9 A, inside its +/-10 A.
 - DS18B20 waterproof x10 (likely clones): read each ROM (authentic pattern
   28-xx-xx-xx-xx-00-00-xx) and cross-calibrate all in one water bath before mounting.
   Five on the back sheet behind cell centres (thermal paste, aluminium tape, insulating
@@ -205,24 +195,17 @@ Controller: ESP32 (Arduino framework). Raspberry Pi: optional (logging/dashboard
 - The supervisor will buy a data logger: a reference instrument, not a replacement for
   the ESP32 DAQ.
 
-## PV measurement load — option C ADOPTED (2026-10-01, Asim; matches the supervisor's 3 Nov request)
+## PV load — fixed resistor (2026-11-21; replaces option C of 2026-10-01)
 
-PWM-switched resistors + input capacitor, ESP32 control. Module -> shunt -> capacitor ->
-resistor bank switched by a MOSFET at ~20 kHz; the module sees R_eff ~ R / D. Hold the
-Vmp of the latest sweep; sweep every 1-2 min (D 0 -> 1 over 1-2 s, ~20 ms per step);
-flag sweep samples and exclude them from energy totals.
-Sizing [EST] for the 100 W module: R_mp ~3.24 ohm; bank ~1.5 ohm -> D ~0.46 at STC;
-sweep-start current ~Voc/1.5 ~14.3 A. C >= 2000 uF low-ESR >= 35 V (several in
-parallel); MOSFET >= 60 V, >= 15 A pulses; gate driver with 3.3 V-logic input fed from
-the DAQ supply, not the PV line. Resistors on a heatsink in the shade, downwind of the
-module and the air sensor. Protection: freewheel diode or non-inductive resistors, TVS,
-tight loop, reverse polarity, heatsink over-temperature trip (D = 0).
-Bench plan: test first on a current-limited lab DC supply (~21 V, limit ~5.9 A) — good
-for switching, INA226 readings and sweep logic, not MPP accuracy — then the 100 W module.
+Module -> MC4 cable -> 10 A fuse -> INA226 (PaHub port 0) -> two 1.5 ohm 100 W resistors in
+series (~3.0 ohm) on an aluminium plate, in shade, >= 1.5 m from the module and the BME280,
+downwind. No GPIO, no firmware. R_mp ~ 18 V / 5.55 A ~ 3.2 ohm [listing]; the resistor is on
+the MPP only near ~950 W/m2 (twin simulation), so logged power is not P_mp. Install check:
+firmware/BRINGUP.md section 12.
 
 ## Detection signal
 
-1. gamma: literature range + sensitivity (2026-11-21); from I-V sweeps only if a tracer is borrowed.
+1. gamma: literature range + sensitivity (2026-11-21; config.GAMMA_LIT, GAMMA_LIT_RANGE).
 2. P_25 = P_mp,meas / [1 + gamma * (T_cell - 25)];  dP_T = P_25 - P_mp,meas.
 3. A spike = a rapid rise of T_cell and dP_T while irradiance-normalized P_25 stays
    steady. A power drop or temperature rise NOT explained by a wind lull (irradiance
@@ -265,17 +248,17 @@ PWM             - pump only (the load is a fixed resistor, no PWM)
 
 One CSV row every 10 s. Base schema:
 date, time, T1, T2, T3, T4, T5, T_ambient, humidity, irradiance, voltage, current, power
-Proposed additions (confirm before coding): pressure, wind, D, sweep_flag, test_marker
+Proposed additions (confirm before coding): pressure, wind, test_marker
 (a button marking controlled spike tests), pump_V, pump_I, pump_P, pump_duty, flow,
-T_water. I-V sweep points go to a separate file (timestamp, D, V, I). Log raw values.
+T_water. Log raw values. (D, load_mode, sweep_id stay in the row as NaN, none, 0.)
 Synthetic data must use the same schema so the same code retrains on real data.
 
 ## Phases — do not skip ahead
 
 Gate A (NOW): module bought (done); supervisor confirms the interpretation (and whether
-  rises after returning irradiance count as spikes); inform him of load C; anemometer
+  rises after returning irradiance count as spikes); load = fixed resistor; anemometer
   approval; reference instrument.
-Phase 0 (next): DAQ build and validation + PWM load (lab DC supply, then 100 W) +
+Phase 0 (next): DAQ build and validation + fixed resistor load install (BRINGUP 12) +
   uncertainty budget + cleaning protocol + timestamp check.
 Phase 1: bare-panel baseline + spike characterization; controlled spike tests from the
   first week (~20 % shade mesh over module AND PYR20 for ~20 min; windbreak ~20 min;
@@ -316,7 +299,7 @@ flow vs duty, minimum duty (bucket test, no module needed); (2) cooling per seco
 spraying and evaporation on the module in sun (post-burst decay + tank weight loss; the
 placeholder uses McAdams' coefficient, which includes radiation and free convection -> an
 upper bound; Watmuff's form alone costs 1.4 points); (3) wind at the module (anemometer).
-gamma and u0 come free with the paper's sweeps and logged days. Never quote a twin
+u0 comes from the logged days; gamma is the literature range (no sweeps). Never quote a twin
 number without "simulation"; never write "the system saves x %".
 
 ## Working rules

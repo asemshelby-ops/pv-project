@@ -42,15 +42,15 @@ arduino-cli monitor -p COM3 -c baudrate=115200
 The logger needs the NASIM include paths, so build it with `build_all.py logger`, then
 upload with `arduino-cli upload -p COM3 --input-dir out/firmware_build/logger firmware/logger`.
 
-Every sketch drives the pump (GPIO32) and both load outputs (branch A GPIO33, branch B GPIO14) LOW first. Even so, fit
-the 10 kΩ gate pull-downs before connecting any MOSFET.
+Every sketch drives the pump (GPIO32) LOW first, then the two outputs reserved for Stage 2 (GPIO33, GPIO14). Even so, fit
+the 10 kΩ gate pull-down before connecting the pump MOSFET.
 
-Build switches in `pv_config.h` (decisions 2026-11-10): `ENABLE_PUMP 0` — cooling is deferred,
-so pump code is compiled out (not deleted); `HAS_ANEMOMETER 0` — no anemometer in this phase,
-so the logger writes `NaN` in the wind column; `HAS_LOAD 0` — no measurement-load hardware
-yet: both load pins stay LOW and the rows carry `NaN,none,0`. The load code is in the
-logger all the same and is build-checked as `logger_load` (`-DHAS_LOAD=1`); it is switched
-on only after the bench steps in [tests/load_bench/BENCH.md](tests/load_bench/BENCH.md).
+Build switches in `pv_config.h`: `ENABLE_PUMP 0` and `HAS_FLOW 0` — the pump and the flow
+sensor are not driven or counted until the bucket test (§11; build-checked as `logger_pump`);
+`HAS_ANEMOMETER 0` — no anemometer in this phase, so the logger writes `NaN` in the wind
+column. The PV load is a fixed ≈ 3 Ω resistor with no GPIO (§12): the PWM measurement load
+and its code were removed on 2026-11-21, and the rows carry `D,load_mode,sweep_id` =
+`NaN,none,0`.
 
 ### Pinned build environment (every `sketch.yaml`)
 
@@ -184,11 +184,11 @@ Correct output:
 | Bus V 0 while current flows | **TODO:** check which terminal the M5 unit senses VBUS on (not stated in the M5 docs) |
 | Readings stuck or noisy | Default conversion time and averaging (not yet chosen; **TODO** from the TI datasheet, PROJECT_STATE §4) |
 
-### 4a. INA226 reset check — with the logger as flashed for the field (`HAS_LOAD 0`)
+### 4a. INA226 reset check — with the logger as flashed for the field
 
 Why: since 2026-11-13 `PvIna226::begin()` writes the chip's reset bit before it writes the
-calibration (so that the chip always converts continuously, even if a load test left it
-in single-shot mode). This runs in today's logger at every start and at the row after
+calibration (so that the chip always converts continuously, even if an earlier test left it
+in single-shot mode, as the pump protection uses it). This runs in today's logger at every start and at the row after
 every failed read of the unit (since 2026-11-21; before: every 60 s). It compiles; it has **not been run on the board**. A reset that went
 wrong would show as voltage that never changes, or as current and power stuck at 0.
 
@@ -202,7 +202,7 @@ Flash the logger (`build_all.py logger`, upload from `out/firmware_build/logger`
 | 2 | Change the supply to 9 V, wait two rows, back to 12 V. | The rows follow within one row (10 s). Values that do not move = the chip is not converting |
 | 3 | Press the ESP32 reset button (the unit stays powered). Repeat 1. | Same values as before the reset |
 | 4 | Unplug USB and the supply, wait 5 s, power up again. Repeat 1. | Same values |
-| 5 | The case the reset was added for: flash `tests/load_bench`, type `R` twice (this puts the chip in single-shot mode), then flash the logger again **without removing power**. Repeat 1 and 2. | Rows are correct and follow the supply. If they are frozen at the last `R` value, the reset does not work |
+| 5 | The case the reset was added for: a unit left in single-shot mode. The sketch that did this (`tests/load_bench`) was removed with the PWM load on 2026-11-21; after the bucket test, repeat this step with the pump unit: `logger_pump`, `PUMP 60`, `PUMP OFF`, then flash the default logger **without removing power** and move that unit to port "0". Repeat 1 and 2. | Rows are correct and follow the supply. If they are frozen, the reset does not work |
 | 6 | Re-start path: while the logger runs, pull the panel unit's Grove cable, wait two rows, plug it back. (Hot-plugging glitched the bus on our bench once: if other devices drop out, note it and power-cycle.) | Rows without the unit: empty `voltage,current,power`, `status` with bit 16, `sens_fail` with 1024 (INA226) and `f_ina` counting. First row after plugging back: values as in 1, bit 16 gone, and **`current` not 0** (the unit was re-powered: the calibration must have been written again) |
 | 7 | Flash `tests/ina226`. | Still `IDs 0x5449 / 0x2260` and `current LSB 500.0 uA`; values update every second |
 
@@ -212,10 +212,8 @@ logger is installed outdoors. If one fails: do not deploy; the fix is to remove 
 report it.
 
 Range: ±10 A and 0–30 V bus (M5 docs). The 100 W module's Voc is 21.5 V and Isc 5.88 A,
-inside the range. **After** the load capacitor, the pulses reach about Voc ÷ `R_BRANCH` =
-21.5 V ÷ 1.5 Ω ≈ 14 A `[EST]` in each branch, ≈ 29 A in total while both branches conduct
-during a sweep (`R_BRANCH`, `R_SWEEP` in `pv_config.h`, decision 2026-11-11) → the unit must
-stay on the module side.
+inside the range. With the fixed ≈ 3 Ω resistor (§12) there is no capacitor and no PWM
+pulse: the unit sees only the module's DC current, at most I_sc.
 
 ## 5. DS18B20 ×5 (+ water/tank) — `tests/ds18b20`
 
@@ -237,7 +235,7 @@ two further probes). The logger also prints every ROM at boot and appends the li
 `/rom_scan.txt` on the card; a ROM that is in no `T_ROM` row is printed as a ready-made
 row to paste (`NOT in T_ROM -> {0x28, ...}`).
 
-**One command: `ROMS`** (since 2026-11-21, logger with `HAS_LOAD 0`). With the logger
+**One command: `ROMS`** (since 2026-11-21). With the logger
 running, type `ROMS` in the serial monitor (`arduino-cli monitor -p COM3 -c
 baudrate=115200`, then `ROMS` + Enter). It scans the bus, reads every probe once and
 prints the whole `T_ROM` statement between `// ---- T_ROM block ...` and
@@ -404,7 +402,7 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
 - `wind` is `NaN` (not measured) while `HAS_ANEMOMETER` is 0; an empty field elsewhere means a failed read.
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
   first rows after every boot, start with the line `# nasim-logger-csv v2` and the header.
-- `D,load_mode,sweep_id` are `NaN,none,0` until the load exists;
+- `D,load_mode,sweep_id` are always `NaN,none,0` (fixed resistor load, no load control);
   `uptime_ms` is `millis()`; `status` is a bit field (table in
   `docs/paper/07-load-firmware-spec.md` §7). `32` = a T1..T5 row of `T_ROM` is not filled
   in (that column is empty); `0` = clean.
@@ -486,8 +484,8 @@ would be 5 V × 20/40 = 2.5 V, at the ESP32's input threshold (0.75 × 3.3 V = 2
 ## 12. Fixed resistor load — install and first check (decision 2026-11-21, replaces the charge-controller go/no-go)
 
 The supervisor's 3 Nov instruction stands again: **no battery, no charge controller, no lamp.**
-The module feeds a fixed power resistor and nothing else. No GPIO, no firmware change:
-`HAS_LOAD` stays 0, rows carry `load_mode = none`; the daily log sheet records
+The module feeds a fixed power resistor and nothing else. No GPIO, no firmware:
+rows carry `load_mode = none`; the daily log sheet records
 "fixed resistor, R_total = … Ω".
 
 **Parts.** Two 1.5 Ω, 100 W aluminium-housed resistors in series (≈ 3.0 Ω, total rating

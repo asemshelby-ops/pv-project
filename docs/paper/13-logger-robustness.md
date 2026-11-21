@@ -20,13 +20,13 @@ its source under `Arduino15`.
 |---|---|---|---|
 | A1 | BME280 library `init()`, called by `PvBme280::begin()` at boot and at every re-start of a lost sensor | `while (isReadingCalibration()) delay(10);` has **no time limit**. A read that fails returns the register address `0xF3`, whose bit 0 is set, so the loop never ends if the sensor drops off the bus during `begin()`. The no-load logger had no watchdog: it would hang until someone pressed reset | The library's `begin()` is not called any more: `PvBoundedBme280::beginBounded()` runs the same sequence through the library's protected members with the wait limited to 200 ms. It runs once per chip; a later `begin()` only writes the sampling mode |
 | A2 | BMP280 library `takeForcedMeasurement()`, every row if the board carries a BMP280 | `while (read8(STATUS) & 0x08) delay(1);` has no time limit: a chip that keeps reporting "measuring" blocks for ever | Not called any more: `PvBme280::read()` triggers the measurement and waits in its own loop, 100 ms at most |
-| A3 | No watchdog on the loop unless `HAS_LOAD` is 1 | Any block of the kind above = a dead logger, no data until a manual reset | Watchdog on the loop task in every build, 30 s (§6) |
+| A3 | No watchdog on the loop unless `HAS_LOAD` was 1 (load build, removed 2026-11-21) | Any block of the kind above = a dead logger, no data until a manual reset | Watchdog on the loop task in every build, 30 s (§6) |
 | A4 | I2C time-out left to the core's default | 50 ms per transaction, but only by default | Set explicitly: `Wire.setTimeOut(I2C_TIMEOUT_MS)`, 50 ms |
 | A5 | SD mount of a missing card | Bounded by the core (each SD command waits 0.5–1 s), length unknown | One mount (two attempts 100 ms apart) per row while the card is away, never more (§5); to be timed in §9 |
 
 Bounded already, checked in the source: DS18B20 conversion wait (library limit 750 ms),
 1-Wire reset (≈ 0.25 ms), Modbus reply wait (300 ms), BME280 `takeForcedMeasurement`
-(2 s), RTC second-edge search (1.1 s), INA226 triggered read (0.45 s, `HAS_LOAD` only).
+(2 s), RTC second-edge search (1.1 s), INA226 triggered read (0.45 s, the load build only; removed 2026-11-21).
 
 ### Can crash or reset
 
@@ -234,17 +234,17 @@ format; the store's driver table has no format function; a test checks both. The
 thing that is formatted, once, is the **internal** flash partition if it holds no LittleFS
 (first boot of this firmware): event `ring_formatted`.
 
-Not buffered: the load's files (`/SW*.csv`, `/SS*.csv`, `/load_log.csv`, only with
-`HAS_LOAD 1`) and `/rom_scan.txt`. They are written with the checked writes, but straight
-to the card.
+Not buffered: `/rom_scan.txt`, and the pump files `/pump_log.csv` and `/PP*.csv` (only with
+`ENABLE_PUMP 1` or `HAS_FLOW 1`, bench and spray tests). They are written with the checked
+writes, but straight to the card. (The load's sweep files went with the PWM load, 2026-11-21.)
 
 ## 6. Watchdog and reset reason
 
 - The ESP32 task watchdog watches the Arduino loop task in **every** build, from the start
-  of `setup()`: `LOOP_WDT_MS` = 30 s without the load (three row periods, and well above
-  the slowest normal pass: ≈ 7 s of sensor time-outs `[EST]` + a failed card mount + the
-  1 s flush + the 1.1 s RTC edge search). With `HAS_LOAD 1` the 15 s chosen on 2026-11-13
-  is kept; bench B7 must check it again, because a pass can now also hold a card flush.
+  of `setup()`: `LOOP_WDT_MS` = 30 s (three row periods, and well above the slowest normal
+  pass: ≈ 7 s of sensor time-outs `[EST]` + a failed card mount + the 1 s flush + the 1.1 s
+  RTC edge search). (A 15 s value for the PWM-load build existed until that build was
+  removed on 2026-11-21.)
 - If `loop()` does not come round in that time the chip resets and logging starts again by
   itself. Lines in the ring are still there.
 - Every boot writes one `boot` event to `/events.csv` (and Serial) with the reset reason:
@@ -377,7 +377,7 @@ date,time,uptime_ms,event,detail
 | after Task 2 | 530 966 B (40 %) | 36 264 B (11 %) |
 | change, both tasks | +68 992 B | +5 472 B |
 
-With `-DHAS_LOAD=1`: 481 761 B / 31 048 B before, 495 933 B / 33 592 B after Task 1,
+With `-DHAS_LOAD=1` (build removed 2026-11-21): 481 761 B / 31 048 B before, 495 933 B / 33 592 B after Task 1,
 550 409 B / 36 528 B after Task 2. Task 1's RAM is the event queue (16 × 128 B) and
 the counters; Task 2's flash is mostly the LittleFS library, its RAM the store's two work
 buffers. 60 % of the app partition and 89 % of the RAM stay free.
@@ -479,5 +479,6 @@ Cannot be confirmed without hardware; none of it is claimed.
     files survive a reset and a power cut as the design assumes.
 14. **A long outage**: a night without the card (≈ 4000 lines), then the copy back:
     duration, `cycle_ms` during it, and `ring_dropped` = 0.
-15. **Load build** (`HAS_LOAD 1`, later): the 15 s watchdog against a pass that holds a
-    card flush (bench B7); the load's own files are not buffered.
+15. ~~Load build~~: removed with the PWM load (2026-11-21). For the pump build
+    (`logger_pump`): the pump protection is not serviced during a card flush or a device
+    restart; check the trip reaction time with the pump running while the card is pulled.

@@ -35,8 +35,8 @@ measured power cannot give γ.
   from mono-Si plants give 0.30–0.45 %/°C in absolute value (Kaldellis et al. 2014) —
   central −0.40 %/°C, stated as assumed, with a **sensitivity analysis from −0.30 to
   −0.50 %/°C** for every result that uses γ (power cost of a spike, net energy of cooling).
-- **Better:** if an I-V curve tracer can be borrowed for 2–3 clear days, we measure our own
-  module's γ with the method already written (`docs/paper/02` §2–5).
+- ~~Better: borrow an I-V curve tracer for 2–3 clear days~~ — **the supervisor declined the
+  loan (reported 2026-11-21).** γ stays the literature value with the sensitivity analysis.
 
 ## Paper focus
 
@@ -49,7 +49,7 @@ test 2 `[EST]`, after the pump and nozzles are bought.
 
 ## Two questions for the supervisor
 
-1. Can the department lend us an **I-V curve tracer or electronic load for 2–3 clear days**;
-   if not, is the **literature γ with a sensitivity analysis** acceptable for the paper?
+1. ~~I-V curve tracer loan~~ — **answered 2026-11-21: declined.** The paper uses the
+   literature γ with a sensitivity analysis.
 2. Do you approve the **paper focus**: spike detection on the ESP32 plus flow-rate control
    (pump duty and burst duration against net energy), measured with the fixed-resistor load?

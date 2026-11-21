@@ -37,7 +37,7 @@ extern "C" {
 #define PVLOG_EVENTS_PATH "/events.csv"
 
 #define PVLOG_N_T 7            /* DS18B20 columns T1..T7 (rows of T_ROM) */
-#define PVLOG_N_KNOWN 2        /* other probes that belong on the bus (load heatsink) */
+#define PVLOG_N_KNOWN 2        /* other probes that belong on the bus, not columns (none set) */
 #define PVLOG_SCAN_MAX 12      /* ROMs taken from one bus scan */
 #define PVLOG_WARN_MAX 8       /* unknown ROMs remembered, so each is reported once */
 #define PVLOG_LINE_MAX 400     /* a CSV row never exceeds this, terminator included */
@@ -81,7 +81,7 @@ typedef struct {
   float t[PVLOG_N_T];          /* T1..T7, NaN = empty field */
   float ta, rh, g, v, i, p_el;
   float pyr_mv;
-  float d;                     /* load duty; NaN = "NaN" (no load fitted)   (caller) */
+  float d;                     /* NaN = "NaN": no load control (fixed resistor) (caller) */
   int32_t alarm;               /*                                           (caller) */
   uint32_t sweep_id;           /*                                           (caller) */
   uint32_t status;             /* ST_* bits; the caller may add detector bits */
@@ -168,7 +168,7 @@ int pvlog_rom_crc_ok(const uint8_t *rom);             /* Maxim CRC-8 of bytes 0.
  *   - a filled row keeps its ROM in its place, on the bus or not (a note says which);
  *   - ROMs on the bus that no table lists fill the EMPTY rows in bus-search order, each
  *     marked "position NOT checked": only a person can tell which probe sits where;
- *   - a known_rom (the heatsink probe) is never placed; a ROM with a bad CRC is not placed;
+ *   - a known_rom (a further probe that belongs on the bus) is never placed; a ROM with a bad CRC is not placed;
  *   - every row on the bus shows its probe's temperature now (temp_c, NaN = no reading):
  *     warm one probe in the hand, type ROMS again, and its row is the warm one.
  * The lines (no line end) go to emit() one by one. Returns the number of NEW rows placed.

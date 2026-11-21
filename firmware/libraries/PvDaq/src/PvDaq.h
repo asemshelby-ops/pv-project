@@ -11,13 +11,13 @@
 #include "pv_pyr20.h"
 #include "pv_sdcard.h"
 
-// Every sketch calls this first: pump and both measurement-load MOSFETs OFF, the pump
-// (GPIO 32) before anything else. For each pin the LOW level is written into the output
+// Every sketch calls this first: the pump MOSFET OFF (GPIO 32) before anything else, then the
+// two outputs reserved for Stage 2 (GPIO 33 motor PWM, GPIO 14 LED; nothing fitted yet). For each pin the LOW level is written into the output
 // latch BEFORE the pin is made an output (gpio_set_level works on a pin that is still an
 // input; Arduino's digitalWrite does not), so the pin starts to drive at LOW and can never
 // show HIGH, not even for the time between two statements.
 inline void pvOutputsOff() {
-  for (int pin : {pins::PUMP_PWM, pins::LOAD_A_PWM, pins::LOAD_B_PWM}) {
+  for (int pin : {pins::PUMP_PWM, pins::STAGE2_MOTOR_PWM, pins::STAGE2_LED}) {
     gpio_set_level((gpio_num_t)pin, 0);
     pinMode(pin, OUTPUT);
     digitalWrite(pin, LOW);

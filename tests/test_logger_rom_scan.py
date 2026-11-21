@@ -106,7 +106,7 @@ def test_heatsink_bad_crc_and_too_many_probes_are_not_placed():
     assert placed == 7 and heatsink not in got and bad not in got
     assert got == [probe(k) for k in range(7)]
     notes = [l for l in lines if l.startswith("// not placed:")]
-    assert any("a known_rom (heatsink)" in l for l in notes)
+    assert any("a known_rom (belongs on the bus)" in l for l in notes)
     assert any("CRC BAD" in l for l in notes)
     assert any("all 7 rows are taken" in l for l in notes)
 
@@ -132,7 +132,7 @@ def test_every_line_of_the_block_is_skipped_by_the_scada_serial_ingest():
     assert all(len(l) < 160 for l in lines)                          # the C buffer's size
 
 
-def test_the_sketch_answers_roms_in_every_build_and_reads_commands_without_the_load():
+def test_the_sketch_answers_roms_in_every_build_and_reads_commands_every_pass():
     assert 'if (!strcmp(c, "ROMS")) romsCommand();' in SKETCH
-    assert "if (!HAS_LOAD) readCommands();" in SKETCH                # HAS_LOAD 0 reads Serial too
+    assert "  readCommands();" in SKETCH.split("void loop() {")[1]      # Serial read on every pass
     assert "pvlog_trom_block(&plog.cfg, probes.rom, temp, probes.count" in SKETCH

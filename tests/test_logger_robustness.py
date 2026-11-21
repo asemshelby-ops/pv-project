@@ -825,13 +825,13 @@ SKETCH = (ROOT / "firmware/logger/logger.ino").read_text(encoding="utf-8")
 
 def test_the_watchdog_is_on_in_every_build_and_well_above_one_row():
     import re
-    m = re.search(r"LOOP_WDT_MS = HAS_LOAD \? (\d+) : (\d+);", SKETCH)
-    with_load, without = int(m.group(1)), int(m.group(2))
-    assert without >= 3 * 10000 and with_load > 10000    # 10 s = one row (SAMPLE_PERIOD_MS)
+    m = re.search(r"LOOP_WDT_MS = (\d+);", SKETCH)
+    assert int(m.group(1)) >= 3 * 10000                  # 10 s = one row (SAMPLE_PERIOD_MS)
     setup = SKETCH.split("void setup() {")[1]
     on = setup.index("enableLoopWDT();")
     assert on < setup.index("d->begin()")                # before the first device is touched
-    assert "if (HAS_LOAD)" not in setup[:on]             # not only with the load fitted
+    assert "if (" not in setup[:on].split("pvOutputsOff();")[1].split("enableLoopWDT")[0].replace(
+        "if (esp_task_wdt_reconfigure", "")                # unconditional: every build
     assert setup.count("feedLoopWDT();") >= 3            # fed between the slow steps of setup
 
 
@@ -898,7 +898,7 @@ def test_a_restart_with_a_full_ring_finds_every_line_and_copies_them_in_order():
 
 BUDGET_MS = 1000           # PVSTORE_FLUSH_BUDGET_MS (pv_store_logic.h)
 FLUSH_MAX = 64             # PVSTORE_FLUSH_MAX
-LOOP_WDT_MS = 30000        # logger.ino, HAS_LOAD 0 (15000 with the load)
+LOOP_WDT_MS = 30000        # logger.ino
 
 
 def full_ring():
@@ -924,7 +924,7 @@ def test_the_numbers_of_the_chunk_rule_match_the_header():
     text = (ROOT / "firmware/libraries/PvDaq/src/pv_store_logic.h").read_text()
     assert f"#define PVSTORE_FLUSH_BUDGET_MS {BUDGET_MS}" in text
     assert f"#define PVSTORE_FLUSH_MAX {FLUSH_MAX} " in text
-    assert f"LOOP_WDT_MS = HAS_LOAD ? 15000 : {LOOP_WDT_MS}" in SKETCH
+    assert f"LOOP_WDT_MS = {LOOP_WDT_MS};" in SKETCH
 
 
 def test_a_full_ring_goes_back_to_the_card_in_chunks_each_within_its_budget():
@@ -987,5 +987,5 @@ def test_full_ring_and_every_sensor_at_its_time_out_stays_far_below_the_watchdog
     sim.run(20)
     worst = max(sim.cycle_ms[start:])
     assert worst < 7000 + BUDGET_MS + 1000               # sensors [EST] + chunk + events
-    assert worst < 15000 / 1.5                           # below the load build's 15 s too
+    assert worst < LOOP_WDT_MS / 3                       # a wide margin under the watchdog
     assert sim.store("chunks") == 20                     # every row moved the copy on

@@ -290,8 +290,10 @@ first pilot week and again as days accumulate:
 
 ## 11. `[PROPOSAL]` Controlled non-irradiance spikes with the load (for the supervisor)
 
-Status: a proposal written 2026-11-12, **not decided and not implemented**. It needs the
-measurement load and its firmware, which do not exist yet. It changes nothing in §10.
+Status: a proposal written 2026-11-12, **not decided and not implemented**. It was written for
+the PWM measurement load, which was dropped on 2026-11-21 (fixed ≈ 3 Ω resistor, no GPIO).
+With the fixed resistor the same open-circuit rise can only be made by pulling the fuse by
+hand (`firmware/BRINGUP.md` §12, step 6), with a marker press. It changes nothing in §10.
 
 **Why.** The precondition of §10 needs at least 8 test spikes that are not
 irradiance-driven. If natural ones are rare (`analysis/campaign_days.py` on the pilot

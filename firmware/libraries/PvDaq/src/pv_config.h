@@ -18,10 +18,10 @@
 #define HAS_FLOW 0         // 1 = the YF-S401 flow sensor is wired to GPIO35 (pv_flow.h).
 #endif                     // Keep 0 while nothing is connected: the pin has no pull-up or
                            // pull-down and would count noise.
-#ifndef HAS_LOAD
-#define HAS_LOAD 0         // 0 = no load hardware fitted: both load pins stay LOW, rows carry
-#endif                     // D = NaN, load_mode = none. Set to 1 only after bench B0-B7 pass
-                           // (firmware/tests/load_bench/BENCH.md).
+// PV load (decision 2026-11-21): a FIXED ~3 ohm resistor (two 1.5 ohm 100 W in series) with
+// no GPIO and no firmware. The PWM measurement load, the MPPT controller, the battery, the
+// lamp, LAMP_RELAY and a third INA226 were all cancelled; their code was removed from the
+// integration branch. Rows keep the columns D = NaN, load_mode = none, sweep_id = 0.
 
 // ---- GPIO (firmware/PINMAP.md) ----------------------------------------------
 namespace pins {
@@ -38,9 +38,10 @@ constexpr int PYR20_ANALOG = 34;  // ADC1_CH6
 constexpr int PUMP_PWM = 32;
 constexpr int FLOW_PULSE = 35;    // YF-S401 pulses -> PCNT; input-only, NO internal pull:
                                   // 10k/20k divider from the 5 V sensor output (PINMAP.md)
-constexpr int LOAD_A_PWM = 33;     // load branch A gate driver (MPP hold)
-constexpr int LOAD_B_PWM = 14;     // load branch B gate driver (sweeps only); toggles at boot
-                                   // (JTAG MTMS) -> 10 kOhm pull-down on the driver input
+constexpr int STAGE2_MOTOR_PWM = 33;  // RESERVED, nothing fitted: Stage 2 roller-blind motor
+                                     // (DRV8871). Held LOW at boot by pvOutputsOff().
+constexpr int STAGE2_LED = 14;       // RESERVED, nothing fitted: Stage 2 SK6812 via 74AHCT125.
+                                     // JTAG MTMS: toggles during boot. Held LOW by pvOutputsOff().
 constexpr int MARKER_BUTTON = 27;  // to GND, internal pull-up
 }  // namespace pins
 
@@ -71,59 +72,13 @@ constexpr uint16_t PYR20_REG_SR = 0x0000;      // solar radiation, UINT16, 0-200
 constexpr uint8_t PYR20_FC = 0x04;             // manual: FC 3 or 4; its read example uses 4
 
 // ---- PWM (LEDC) -------------------------------------------------------------------
-constexpr uint32_t PWM_FREQ_HZ = 20000;        // load: ~20 kHz (CLAUDE.md); pump: above hearing
+constexpr uint32_t PWM_FREQ_HZ = 20000;        // pump: above hearing
 constexpr uint8_t PWM_RES_BITS = 11;           // 2048 duty steps (doc 07 section 2)
 // The LEDC timer counts 2^bits steps per PWM period from the 80 MHz APB clock, so
 // frequency x 2^bits must not exceed 80 MHz: 20 kHz x 2048 = 40.96 MHz fits, 12 bit
 // (81.92 MHz) would not. The build stops here if either value is changed beyond that.
 static_assert((uint64_t)PWM_FREQ_HZ << PWM_RES_BITS <= 80000000ULL,
               "PWM_FREQ_HZ x 2^PWM_RES_BITS exceeds the 80 MHz LEDC clock");
-
-// ---- Measurement load (option C, two branches; decision 2026-11-11) --------------------
-// Two identical resistor branches, each with its own MOSFET, in parallel across the module:
-//   branch A  switched all day: holds the module at its MPP          -> module sees R_BRANCH / D
-//   branch B  switched only during an I-V sweep, with the same duty  -> module sees R_SWEEP / D
-// Design: docs/paper/07-load-firmware-spec.md. Gates: pins::LOAD_A_PWM, pins::LOAD_B_PWM.
-constexpr uint8_t LOAD_BRANCHES = 2;
-constexpr float R_BRANCH = 1.5f;                       // ohm, each branch
-constexpr float R_HOLD = R_BRANCH;                     // 1.5 ohm: branch A alone (MPP hold)
-constexpr float R_SWEEP = R_BRANCH / LOAD_BRANCHES;    // 0.75 ohm: A and B together (sweep)
-
-// Load firmware parameters (spec section 10 and the sections named). All are starting
-// values; the bench step that fixes each one is named. tests/test_load_logic.py reads
-// this block, so the PC tests run with exactly these numbers.
-constexpr uint32_t SWEEP_PERIOD_S = 60;        // one I-V sweep per minute
-constexpr uint32_t GAMMA_SWEEP_PERIOD_S = 15;  // during a gamma run (02-gamma-from-iv.md)
-constexpr uint32_t SWEEP_N_COARSE = 24;        // bench B8 (repeatability)
-constexpr uint32_t SWEEP_N_FINE = 24;
-constexpr float SWEEP_D_MIN = 0.02f;           // first coarse duty; bench B3
-constexpr uint32_t T_SETTLE_MS = 20;           // [EST] shortest wait after a duty step, 5 tau
-                                               // in full sun; bench B4 (1.5 x worst case)
-constexpr uint32_t SWEEP_CONV_MS = 9;          // INA226 1.1 ms x 2 x 4 averages = 8.8 ms (TI)
-constexpr float SWEEP_SETTLE_TOL = 0.002f;     // [ASSUMPTION] a point is settled when two
-                                               // readings in a row agree within 0.2 % of
-                                               // V_oc (the figure of bench B4); B4, B6
-constexpr uint32_t SWEEP_BUDGET_MS = 2200;     // [ASSUMPTION] longest sweep: SWEEP_GUARD_MS
-                                               // less the 800 ms the next row needs
-constexpr uint32_t VOC_SETTLE_MS = 50;         // wait at duty 0 before V_oc is read (sec. 4)
-constexpr uint32_t SWEEP_GUARD_MS = 3000;      // [ASSUMPTION] a sweep (~1.7 s) starts only if
-                                               // the next 10 s row is at least this far away
-constexpr uint32_t HOLD_PERIOD_MS = 250;       // [ASSUMPTION] bench B3, B8
-constexpr float HOLD_GAIN = 1.0f;              // [ASSUMPTION] bench B3, B8
-constexpr float HOLD_MAX_STEP = 0.10f;         // duty change per hold step limited to +/-10 %
-constexpr float HOLD_D_MIN = 0.01f;            // hold duty kept inside [0.01, 1.0]
-constexpr float VSET_FRACTION_OF_VOC = 0.78f;  // [ASSUMPTION] before the first sweep
-constexpr float LOAD_G_ON_WM2 = 50.0f;         // [ASSUMPTION] OFF -> HOLD at or above
-constexpr float LOAD_G_OFF_WM2 = 30.0f;        // [ASSUMPTION] HOLD -> OFF below, for ...
-constexpr uint32_t LOAD_G_OFF_MS = 300000;     // ... 5 min
-constexpr float LOAD_VOC_ON_V = 10.0f;         // [ASSUMPTION] OFF -> HOLD also needs this V_oc
-constexpr float T_TRIP_C = 80.0f;              // [ASSUMPTION] heatsink trip; bench B0, B5
-constexpr float I_TRIP_A = 9.5f;               // unit range is +/-10 A (sec. 8)
-constexpr uint32_t TRIP_CLEAR_MS = 300000;     // TRIP -> OFF after 5 min without the cause
-constexpr uint32_t INA_FAIL_LIMIT = 3;         // failed readings in a row that freeze the duty
-constexpr float SWEEP_G_UNSTABLE = 0.02f;      // G_UNSTABLE flag above 2 % (sec. 4)
-constexpr float SWEEP_MONO_TOL = 0.005f;       // [ASSUMPTION] NON_MONOTONIC ignores voltage
-                                               // rises below 0.5 % of V_oc (reading noise)
 
 // ---- Pump protection (pv_pump_logic.h; used only with ENABLE_PUMP 1) ---------------------------
 // NONE of these is a property of our pump: nobody has measured it. The only figures we

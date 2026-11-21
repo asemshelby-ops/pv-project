@@ -1,5 +1,7 @@
 # PWM resistor load — bench-test protocol
 
+> **SUPERSEDED 2026-11-21 — history only.** The PWM measurement load was dropped: the module feeds a fixed ≈ 3 Ω resistor (two 1.5 Ω 100 W in series, no GPIO, no firmware; `firmware/BRINGUP.md` §12), and the load firmware and its bench sketch were removed on branch `integration`. γ is a literature value with a sensitivity range (`02` §9). Nothing below is to be built or coded.
+
 Status: protocol, 2026-11-11, written before the parts arrive. The load is option C of
 PROJECT_STATE §4 in its **two-branch form** (decision by Asim, 2026-11-11): two identical
 1.5 Ω resistor branches, each with its own MOSFET. Branch A alone holds the MPP all day;

@@ -76,6 +76,14 @@ RH_MEAN, RH_AMP = 45.0, 15.0  # [ASSUMPTION] %, minimum at 15:00
 P_STC_W = 100.0             # [DS] listing Pmax
 VMP_STC_V = 18.0            # [DS] listing Vmp
 GAMMA_P = -0.004            # [EST] illustrative -0.4 %/degC, NOT this module's value
+
+# --- Power temperature coefficient for the paper (decision 2026-11-21) ----------
+# Our module's gamma is unknown (no datasheet value; the I-V tracer loan was declined), and the
+# fixed ~3 ohm resistor gives no I-V sweeps. The paper uses a literature value for mono c-Si
+# with a sensitivity range (docs/paper/02 section 9): every power cost is reported at the
+# central value with both bounds beside it. Never present these as measured.
+GAMMA_LIT = -0.0040                   # [ASSUMPTION] central, inside the literature range
+GAMMA_LIT_RANGE = (-0.0030, -0.0050)  # [LIT range, widened to -0.50] sensitivity bounds
 BETA_VMP = -0.0035          # [ASSUMPTION] Vmp temperature coefficient, 1/degC
 VMP_LOG_G = 0.05            # [ASSUMPTION] Vmp change per ln(G/1000)
 CELL_MINUS_BACK_C = 3.0     # [LIT] cell - back-sheet ~3 degC at 1000 W/m2

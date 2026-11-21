@@ -250,7 +250,9 @@ def _write(df, out, name, caption):
     return df
 
 
-def table_spikes(events, n_days, gamma=None, out="."):
+def table_spikes(events, n_days, gamma=None, out=".", gamma_range=None):
+    """gamma: measured (sweeps) or, with gamma_range=(lo, hi), the literature value; the power
+    cost is then also given at both bounds of the range (docs/paper/02 section 9)."""
     sp = events[(events["class"] == "spike") & events["valid"]]
     rows = []
     for c, part in [(c, sp[sp["cause"] == c]) for c in CAUSES] + [("all", sp)]:
@@ -266,6 +268,9 @@ def table_spikes(events, n_days, gamma=None, out="."):
             # (no sweep below config.SWEEP_MIN_G_WM2).
             d_cell = part["size_C"] + ev_mod.config.CELL_BACK_DT_C * part["dG"].clip(lower=0) / 1000
             row["power cost %, median"] = f"{-100 * gamma * d_cell.median():.1f}"
+            if gamma_range is not None:
+                lo, hi = sorted(-100 * g * d_cell.median() for g in gamma_range)
+                row["power cost %, gamma range"] = f"{lo:.1f}-{hi:.1f}"
         rows.append(row)
     return _write(pd.DataFrame(rows), out, "table1_spike_statistics",
                   "Thermal spikes by cause (valid daytime periods).")
