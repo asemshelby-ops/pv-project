@@ -1,3 +1,5 @@
+Read docs/STATUS.md first; it overrides older text in this repo.
+
 # PV Thermal-Spike Cooling Control — Project Context
 
 Graduation project, Mechatronics, Umm Al-Qura University (Makkah).

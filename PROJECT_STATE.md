@@ -1,3 +1,5 @@
+> **Old copy (last synced 2026-11-10).** Read `docs/STATUS.md` first; it overrides this file. The current master is PROJECT_STATE.md in the claude.ai project.
+
 # Graduation Project — Master State File
 
 **Last updated:** 2026-11-14
