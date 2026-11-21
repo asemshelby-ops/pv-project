@@ -10,3 +10,11 @@ scada-live.cfg
 
 # Telegram bot token and chat ID (scada/notify.py): local only, never commit
 scada/telegram.local.json
+
+# Local files on the laptop (2026-11-21)
+# archives in the repo root (paper-overleaf-v3.zip is tracked and stays tracked)
+/*.zip
+# photos and videos, not source
+media/
+# editor state files (cursor position) next to the generated C, not data
+export/c/generated/*.ini

@@ -1,2 +1,71 @@
+# Line endings (2026-11-21). The repository stores text with LF. Source and docs are LF in
+# every checkout too, so Windows (core.autocrlf true) and Linux shells see the same files and
+# no file shows as "modified" because of its line endings alone.
+* text=auto
+
+# Source, config and docs: LF in the working tree as well
+*.py         text eol=lf
+*.c          text eol=lf
+*.h          text eol=lf
+*.cpp        text eol=lf
+*.ino        text eol=lf
+*.js         text eol=lf
+*.cjs        text eol=lf
+*.css        text eol=lf
+*.html       text eol=lf
+*.json       text eol=lf
+*.yaml       text eol=lf
+*.yml        text eol=lf
+*.ini        text eol=lf
+*.cfg        text eol=lf
+*.properties text eol=lf
+*.md         text eol=lf
+*.txt        text eol=lf
+*.tex        text eol=lf
+*.bib        text eol=lf
+*.csv        text eol=lf
+*.gitignore     text eol=lf
+*.gitattributes text eol=lf
+
+# KiCad sources (s-expression text; KiCad writes LF on every OS)
+*.kicad_pro text eol=lf
+*.kicad_prl text eol=lf
+*.kicad_sch text eol=lf
+*.kicad_pcb text eol=lf
+*.kicad_sym text eol=lf
+*.kicad_mod text eol=lf
+*.net       text eol=lf
+
 # Windows batch files need CRLF line endings
 *.bat text eol=crlf
+
+# Binary: never converted, never diffed as text
+*.xlsx binary
+*.xls  binary
+*.docx binary
+*.pdf  binary
+*.zip  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.stl  binary
+*.step binary
+*.stp  binary
+*.wrl  binary
+*.blend binary
+*.h5   binary
+# KiCad outputs (fabrication files): exported, not edited
+*.gbr  binary
+*.gbl  binary
+*.gtl  binary
+*.gbo  binary
+*.gto  binary
+*.gbs  binary
+*.gts  binary
+*.gbp  binary
+*.gtp  binary
+*.gm1  binary
+*.gko  binary
+*.drl  binary
+*.pos  binary

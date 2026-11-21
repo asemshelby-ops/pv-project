@@ -1,0 +1,3 @@
+set_utc,port,rtc_before_utc,offset_s,days_since_last_set,drift_s_per_day,drift_ppm,note
+2026-11-17 18:50:24,COM4,,,,,,offset not measured (flash the current tests/ds3231 sketch)
+2026-11-17 18:51:25,COM4,2026-11-17 18:51:24,-0.013,0.0007,,,less than 12 h since the last setting: drift not resolved
