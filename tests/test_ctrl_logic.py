@@ -87,13 +87,13 @@ def test_typed_pump_duty_is_refused_outside_manual():
     assert cmd.index("ctrl_manual_pump_allowed") < cmd.index("pump.request(d);")
 
 
-def test_every_row_carries_the_mode_in_the_last_column():
+def test_every_row_carries_the_mode_in_its_column():
     spec = importlib.util.spec_from_file_location("logger_sim", ROOT / "firmware/tools/logger_sim.py")
     ls = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ls)
     sim = ls.Sim()
     header = sim.header().split(",")
-    assert header[-len(LOGGER_V4_COLUMNS):] == LOGGER_V4_COLUMNS
+    assert header[-3:] == LOGGER_V4_COLUMNS + ["event_id", "arm"]
     assert sim.cycle()["ctrl_mode"] == "off"                          # the default
     assert "row.ctrl_mode = ctrl_mode_text(ctrl_mode);" in _body("void sample(uint32_t n) {")
 
@@ -367,7 +367,7 @@ def test_a_pump_trip_ends_the_event_and_blocks_the_next(lib):
     r, ev = c.alarm(0)
     c.service(5000, True)
     done = c.service(5100, False, pump_fault=True)              # the protection tripped
-    assert clib.END[done.end] == "pump fault" and c.C.duty == 0 and not c.C.active
+    assert clib.END[done.end] == "pump_fault" and c.C.duty == 0 and not c.C.active
     assert abs(done.sprayed_ms - 5000) <= 100
     r, s = c.alarm(10 * MIN, pump_fault=True)
     assert r == clib.SKIPPED and clib.SKIP[s.skip] == "pump_fault"
@@ -380,7 +380,7 @@ def test_no_flow_ends_the_event_and_latches_until_pump_reset(lib):
     while done is None:
         t += 100
         done = c.service(t, True, flow_pulses=500)              # no pulse arrives
-    assert clib.END[done.end] == "no flow" and abs(t - 15000) <= 100 and c.C.flow_fault
+    assert clib.END[done.end] == "no_flow" and abs(t - 15000) <= 100 and c.C.flow_fault
     r, s = c.alarm(10 * MIN)
     assert r == clib.SKIPPED and clib.SKIP[s.skip] == "flow"
     c.clear_fault()                                             # PUMP RESET
@@ -437,3 +437,129 @@ def test_the_sketch_feeds_the_gates_and_never_clears_a_pump_trip():
     for line in ("CTRL_LOCKOUT_MIN = 15;", "CTRL_G_MIN = 400.0f;", "CTRL_BAT_MIN_V = 12.2f;",
                  "CTRL_MAX_EVENTS_DAY = 12;", "CTRL_MAX_SPRAY_S_DAY = 900;"):
         assert line in config
+
+
+# --- STEP 4: event_id / arm on every row, the events file ---------------------------------------------
+
+def _sim():
+    spec = importlib.util.spec_from_file_location("logger_sim", ROOT / "firmware/tools/logger_sim.py")
+    ls = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ls)
+    return ls
+
+
+def test_rows_carry_event_id_and_arm_only_during_an_event():
+    from data.schema import LOGGER_CSV_VERSION, LOGGER_V5_COLUMNS
+    assert LOGGER_CSV_VERSION == 5 and LOGGER_V5_COLUMNS == ["event_id", "arm"]
+    ls = _sim()
+    sim = ls.Sim()
+    assert sim.header().split(",")[-2:] == LOGGER_V5_COLUMNS
+    row = sim.cycle()
+    assert row["event_id"] == "" and row["arm"] == ""                 # outside an event
+    sample = _body("void sample(uint32_t n) {")
+    assert "row.event_id = ctrl.active ? ctrl.ev.id : 0;" in sample
+    assert "row.arm = ctrl.active ? ctrl.ev.arm : -1;" in sample
+    assert sample.index("ctrlAlarm(row, (float)p)") < sample.index("row.event_id =")   # trigger row
+
+
+def test_the_events_file_header_is_the_schema():
+    from data.schema import CTRL_END_CODES, CTRL_EVENTS_COLUMNS, CTRL_SKIP_CODES
+    assert clib.events_header().split(",") == CTRL_EVENTS_COLUMNS
+    assert tuple(clib.END[k] for k in range(1, 7)) == CTRL_END_CODES
+    assert tuple(clib.SKIP[k] for k in range(1, 10)) == CTRL_SKIP_CODES
+    so = clib.lib()
+    assert [so.ctrl_end_text(k).decode() for k in range(1, 7)] == list(CTRL_END_CODES)
+    assert [so.ctrl_skip_text(k).decode() for k in range(1, 10)] == list(CTRL_SKIP_CODES)
+
+
+def test_a_finished_event_line_has_every_figure(lib):
+    from data.schema import CTRL_EVENTS_COLUMNS
+    c = clib.Controller([50, 100], seed=1, lockout_min=0)
+    c.mark(0)
+    r, ev = c.alarm(1000, score=0.875, g=812.0, bat_v=12.71, flow_pulses=1000)
+    t, done = 1000, None
+    while done is None:
+        t += 100
+        done = c.service(t, True, flow_pulses=1000 + (t - 1000) // 50, pump_w=6.0)
+    line = clib.event_line(done, "2026-11-25,09:00:01", "resistor", pulses_per_l=5000.0)
+    f = dict(zip(CTRL_EVENTS_COLUMNS, line.split(",")))
+    assert f["event_id"] == "1" and f["date"] == "2026-11-25" and f["time"] == "09:00:01"
+    assert f["origin"] == "controlled" and f["duty_pct"] in ("50", "100") and f["block"] == "0"
+    assert f["score"] == "0.8750" and f["G"] == "812" and f["bat_V"] == "12.710"
+    assert f["load_mode"] == "resistor" and f["sprayed_s"] == "60.0"
+    assert f["flow_pulses"] == "1200" and f["litres"] == "0.240"     # 1200 / 5000
+    assert abs(float(f["pump_Wh"]) - 6.0 * 60 / 3600) < 0.001        # 6 W x 60 s = 0.1 Wh
+    assert f["end"] == "done" and f["skip"] == "" and f["seed"] == "1"
+
+
+def test_litres_stay_empty_until_the_flow_sensor_is_calibrated(lib):
+    from data.schema import CTRL_EVENTS_COLUMNS
+    c = clib.Controller([50, 100], seed=1)
+    c.alarm(0)
+    done = c.service(60000, True)
+    f = dict(zip(CTRL_EVENTS_COLUMNS, clib.event_line(done, pulses_per_l=0.0).split(",")))
+    assert f["litres"] == "" and f["flow_pulses"] != ""
+
+
+def test_a_skipped_alarm_line_has_no_event_and_names_the_gate(lib):
+    from data.schema import CTRL_EVENTS_COLUMNS
+    c = clib.Controller(ARMS, seed=1)
+    r, ev = c.alarm(0, g=250.0, score=0.66)
+    f = dict(zip(CTRL_EVENTS_COLUMNS, clib.event_line(ev, "2026-11-25,08:00:00").split(",")))
+    assert r == clib.SKIPPED and f["event_id"] == "" and f["arm"] == "" and f["duty_pct"] == ""
+    assert f["skip"] == "g_low" and f["end"] == "" and f["G"] == "250" and f["score"] == "0.6600"
+    assert f["sprayed_s"] == "" and f["pump_Wh"] == ""
+
+
+def test_an_event_cut_by_a_reboot_gets_its_line_at_the_next_boot(lib):
+    from data.schema import CTRL_EVENTS_COLUMNS
+    c = clib.Controller(ARMS, seed=8)
+    r, ev = c.alarm(0, score=0.9, g=900.0)
+    c.service(20000, ev.pct > 0)
+    c2 = clib.Controller.reboot(c.saved)
+    cut = c2.C.cut
+    f = dict(zip(CTRL_EVENTS_COLUMNS, clib.event_line(cut, "2026-11-25,06:00:00").split(",")))
+    assert f["event_id"] == str(ev.id) and f["duty_pct"] == str(ev.pct) and f["end"] == "reboot"
+    assert f["G"] == "900" and f["sprayed_s"] == "" and f["pump_Wh"] == ""   # not known
+
+
+def test_arm_0_line_has_zero_spray_and_zero_energy(lib):
+    from data.schema import CTRL_EVENTS_COLUMNS
+    c = _first_arm_zero(lib)
+    c.alarm(0)
+    done = c.service(60000, False)
+    f = dict(zip(CTRL_EVENTS_COLUMNS, clib.event_line(done).split(",")))
+    assert f["duty_pct"] == "0" and f["sprayed_s"] == "0.0" and f["pump_Wh"] == "0.0000"
+
+
+def test_the_events_file_goes_through_the_store_like_the_rows():
+    line = _body("void ctrlEventsLine(const ctrl_event_t &e) {")
+    assert "pvstore_put(&store, &SIO, PVK_CTRL, CTRL_EVENTS_PATH, line, 0);" in line
+    setup = SKETCH.split("void setup() {")[1]
+    assert "pvstore_set_header(&store, PVK_CTRL, ctrl_events_header());" in setup
+    assert setup.index("pvstore_begin(&store, &SIO);") < setup.index("ctrlEventsLine(ctrl.cut);")
+    assert "ctrlEventsLine(e);" in _body("void ctrlEndEvent(const ctrl_event_t &e) {")
+    assert "ctrlEventsLine(e);" in _body("void ctrlAlarm(const pvlog_row_t &row, float score) {")
+
+
+def test_a_ctrl_line_waits_in_the_ring_while_the_card_is_out():
+    """The store's fourth kind: /ctrl_events.csv gets its header once and keeps order."""
+    import ctypes
+    ls = _sim()
+    rig = ls.Rig()
+    sim = ls.Sim(rig)
+    so = sim.so
+    so.pvstore_set_header.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+    hdr = ctypes.c_char_p(clib.events_header().encode())       # kept alive: not copied
+    so.pvstore_set_header(sim.S, 3, hdr)
+    put = lambda text: so.pvstore_put(sim.S, ctypes.byref(sim.sio), 3, b"/ctrl_events.csv",
+                                      text.encode(), 0)
+    sim.cycle()
+    assert put("1,line one") == 1                              # straight to the card
+    rig.card_in = False
+    sim.cycle()
+    assert put("2,line two") == 3                              # into the ring
+    rig.card_in = True
+    sim.cycle()
+    sim.cycle()
+    assert sim.files["/ctrl_events.csv"] == [clib.events_header(), "1,line one", "2,line two"]

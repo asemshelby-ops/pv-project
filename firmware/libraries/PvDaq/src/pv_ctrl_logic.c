@@ -1,6 +1,8 @@
 /* See pv_ctrl_logic.h. Plain C99: no Arduino, no heap, no waiting. */
 #include "pv_ctrl_logic.h"
 
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static const char *const MODE_TEXT[CTRL_N_MODES] = {"off", "manual", "auto"};
@@ -108,7 +110,10 @@ int ctrl_load(ctrl_t *C, const void *blob, uint32_t n) {
   C->s = s;
   if (s.open_event) {  /* the board restarted during this event */
     C->interrupted = s.open_event;
+    C->cut = s.open;
+    C->cut.end = CTRL_END_REBOOT;
     C->s.open_event = 0;
+    memset(&C->s.open, 0, sizeof(C->s.open));
     C->dirty = 1;
   }
   return 1;
@@ -192,6 +197,7 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
     C->s.block++;
   }
   C->s.open_event = e->id;
+  C->s.open = *e;
   C->s.lock_until_s = in->unix_s + spray_s_planned(C) + C->cfg.lockout_s;
   C->s.events_day++;
   if (e->pct > 0) C->s.spray_ms_day += C->cfg.spray_ms;
@@ -199,6 +205,8 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
   C->active = 1;
   C->last_ms = in->now_ms;
   C->flow_start = in->flow_pulses;
+  C->energy_j = 0.0;
+  C->energy_n = 0;
   C->duty = (float)e->pct / 100.0f;
   *ev = *e;
   return CTRL_STARTED;
@@ -206,9 +214,11 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
 
 static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
   C->ev.end = why;
+  C->ev.pump_wh = C->energy_n ? (float)(C->energy_j / 3600.0) : (C->ev.pct ? NAN : 0.0f);
   C->active = 0;
   C->duty = 0.0f;
   C->s.open_event = 0;
+  memset(&C->s.open, 0, sizeof(C->s.open));
   if (C->ev.pct > 0 && C->s.spray_ms_day >= C->cfg.spray_ms)  /* planned -> what ran */
     C->s.spray_ms_day = C->s.spray_ms_day - C->cfg.spray_ms + C->ev.sprayed_ms;
   C->dirty = 1;
@@ -217,7 +227,15 @@ static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
 
 int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
   if (!C->active) return 0;
-  if (t->pump_on) C->ev.sprayed_ms += t->now_ms - C->last_ms;  /* wrap-around safe */
+  const uint32_t dt = t->now_ms - C->last_ms;  /* wrap-around safe */
+  if (t->pump_on) {
+    C->ev.sprayed_ms += dt;
+    if (!isnan(t->pump_w)) {  /* the last reading, held over the pass */
+      C->energy_j += (double)t->pump_w * dt / 1000.0;
+      C->energy_n++;
+    }
+  }
+  C->ev.flow_pulses = t->flow_pulses - C->flow_start;  /* wrap-around safe */
   C->last_ms = t->now_ms;
   if (C->ev.pct > 0 && t->pump_fault) {
     finish(C, CTRL_END_PUMP_FAULT, done);
@@ -249,17 +267,88 @@ int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
 }
 
 const char *ctrl_end_text(uint32_t why) {
-  static const char *const T[CTRL_END_N] = {"", "done", "mode change", "operator stop",
-                                            "reboot", "pump fault", "no flow"};
+  static const char *const T[CTRL_END_N] = {"", "done", "mode_change", "operator_stop",
+                                            "reboot", "pump_fault", "no_flow"};
   return why < CTRL_END_N ? T[why] : "?";
 }
 
 const char *ctrl_skip_text(uint32_t why) {
-  static const char *const T[CTRL_SKIP_N] = {"", "event running", "no RTC time", "lockout",
-                                             "daily event cap", "daily spray cap",
-                                             "irradiance below G_MIN", "battery below BAT_MIN",
-                                             "pump fault", "flow sensor or no-flow stop"};
+  static const char *const T[CTRL_SKIP_N] = {"", "busy", "no_time", "lockout", "cap_events",
+                                             "cap_spray", "g_low", "bat_low", "pump_fault",
+                                             "flow"};
   return why < CTRL_SKIP_N ? T[why] : "?";
+}
+
+/* ---- step 4: the events file -------------------------------------------------------------- */
+
+static const char EVENTS_HEADER[] =
+    "event_id,date,time,uptime_ms,origin,arm,duty_pct,block,pos,seed,score,G,bat_V,load_mode,"
+    "sprayed_s,flow_pulses,litres,pump_Wh,end,skip";
+
+const char *ctrl_events_header(void) { return EVENTS_HEADER; }
+
+typedef struct {
+  char *out;
+  int size, n, overflow;
+} line_t;
+
+static void add(line_t *L, const char *text) {
+  const int len = (int)strlen(text);
+  if (L->n + len >= L->size) {
+    L->overflow = 1;
+    return;
+  }
+  memcpy(L->out + L->n, text, (size_t)len + 1);
+  L->n += len;
+}
+
+static void add_u(line_t *L, int show, uint32_t v) {
+  char b[16] = ",";
+  if (show) snprintf(b, sizeof(b), ",%lu", (unsigned long)v);
+  add(L, b);
+}
+
+static void add_f(line_t *L, double v, int decimals) {
+  char b[40] = ",";
+  if (!isnan(v)) snprintf(b, sizeof(b), ",%.*f", decimals, v);
+  add(L, b);
+}
+
+int ctrl_event_line(const ctrl_event_t *e, const char *utc, const char *load_mode,
+                    float pulses_per_l, char *out, int size) {
+  line_t L = {out, size, 0, 0};
+  char b[24];
+  if (size < 2) return 0;
+  out[0] = 0;
+  const int ev = e->id != 0;                        /* an event, not a skipped alarm */
+  const int known = ev && e->end != CTRL_END_REBOOT; /* its spray figures are known */
+  if (ev) {
+    snprintf(b, sizeof(b), "%lu", (unsigned long)e->id);
+    add(&L, b);
+  }
+  add(&L, ",");
+  add(&L, utc && utc[0] ? utc : ",");
+  add_u(&L, 1, e->start_ms);
+  add(&L, e->controlled ? ",controlled" : ",natural");
+  add_u(&L, ev, (uint32_t)e->arm);
+  add_u(&L, ev, e->pct);
+  add_u(&L, ev, e->block);
+  add_u(&L, ev, e->pos);
+  add_u(&L, ev, e->seed);
+  add_f(&L, e->score, 4);
+  add_f(&L, e->g, 0);
+  add_f(&L, e->bat_v, 3);
+  add(&L, ",");
+  add(&L, load_mode ? load_mode : "");
+  add_f(&L, known ? e->sprayed_ms / 1000.0 : NAN, 1);
+  add_u(&L, known, e->flow_pulses);
+  add_f(&L, known && pulses_per_l > 0.0f ? e->flow_pulses / (double)pulses_per_l : NAN, 3);
+  add_f(&L, known ? e->pump_wh : NAN, 4);
+  add(&L, ",");
+  add(&L, ev ? ctrl_end_text(e->end) : "");
+  add(&L, ",");
+  add(&L, ev ? "" : ctrl_skip_text(e->skip));
+  return L.overflow ? 0 : L.n;
 }
 
 uint32_t ctrl_sizeof(void) { return (uint32_t)sizeof(ctrl_t); }

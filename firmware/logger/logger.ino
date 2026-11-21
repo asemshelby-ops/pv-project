@@ -58,6 +58,9 @@
 // irradiance >= CTRL_G_MIN, bat_V >= CTRL_BAT_MIN_V, pump not tripped, flow sensor answering.
 // Otherwise the alarm is logged as skipped with its reason. A pump trip or no flow ends an
 // event. The marker button in AUTO tags the next alarm as a controlled spike (shade cloth).
+// CSV v5: event_id and arm on every row of a running event (empty otherwise); one line per
+// event, per skipped alarm and per event a reboot cut short in /ctrl_events.csv (through the
+// same card / LittleFS store as the rows; columns: pv_ctrl_logic.c ctrl_events_header).
 //
 // SAFETY: the pump output is held LOW while ENABLE_PUMP is 0; with ENABLE_PUMP 1 it starts
 // LOW, and in modes OFF and MANUAL nothing in this sketch pumps by itself (no alarm, no
@@ -529,6 +532,8 @@ void sample(uint32_t n) {
   row.load_mode = loadModeText(load_mode);
   row.ctrl_mode = ctrl_mode_text(ctrl_mode);
   if (alarm & NASIM_ALARM_NASIM) ctrlAlarm(row, (float)p);  // acts only in CTRL AUTO
+  row.event_id = ctrl.active ? ctrl.ev.id : 0;  // the trigger row already carries its event
+  row.arm = ctrl.active ? ctrl.ev.arm : -1;
   row.p = p;
   row.alarm = alarm;
 #if HAS_ANEMOMETER
@@ -646,7 +651,20 @@ void eventLog(const char *file, const char *tag, const char *text) {
 void pumpLog(const char *text) { eventLog("/pump_log.csv", "pump", text); }
 
 // ---- control loop (CTRL AUTO) ---------------------------------------------------------------------
+// One line of /ctrl_events.csv, through the store like a row: it waits in the LittleFS ring
+// while the card is away.
+void ctrlEventsLine(const ctrl_event_t &e) {
+  char utc[24] = "", line[PVSTORE_LINE_MAX];
+  if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+  if (!ctrl_event_line(&e, utc, loadModeText(load_mode), FLOW_PULSES_PER_L, line, sizeof(line)))
+    return;
+  at(AT_STORE);
+  pvstore_put(&store, &SIO, PVK_CTRL, CTRL_EVENTS_PATH, line, 0);
+  at(AT_IDLE);
+}
+
 void ctrlEndEvent(const ctrl_event_t &e) {
+  ctrlEventsLine(e);
   char text[120];
   snprintf(text, sizeof(text), "id %lu end: %s; arm %u %%; sprayed %.1f s", (unsigned long)e.id,
            ctrl_end_text(e.end), (unsigned)e.pct, e.sprayed_ms / 1000.0);
@@ -687,6 +705,7 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
              e.controlled ? "controlled" : "natural", ctrl_skip_text(e.skip), (double)score,
              (double)e.g, (double)e.bat_v);
     pvlog_event(&plog, "ctrl_skip", text);
+    ctrlEventsLine(e);
   }
 }
 
@@ -698,6 +717,7 @@ void ctrlLoop() {
   t.pump_on = pump.P.d > 0.0f;
   t.pump_fault = pump.P.state == PUMP_TRIP;
   t.flow_pulses = flowCount();
+  t.pump_w = pump.powerW;  // the last reading of the pump INA226, NaN until one
   ctrl_event_t e;
   if (ctrl_service(&ctrl, &t, &e)) {
     pump.off();
@@ -1083,7 +1103,9 @@ void setup() {
   if (flash_ring.formatted) pvlog_event(&plog, "ring_formatted", "internal flash had no LittleFS: formatted (first use)");
   // The store finds what an earlier run left in the ring and mounts the card (no format).
   pvstore_init(&store, pvlog_file_head(), PVLOG_EVENTS_HEADER, MARKERS_HEADER);
+  pvstore_set_header(&store, PVK_CTRL, ctrl_events_header());
   pvstore_begin(&store, &SIO);
+  if (ctrl.interrupted) ctrlEventsLine(ctrl.cut);  // the event the reset cut short (end = reboot)
   feedLoopWDT();
   reportRomScan();
   feedLoopWDT();

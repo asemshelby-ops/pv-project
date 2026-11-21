@@ -16,11 +16,18 @@ _LIB = None
 MAX_ARMS = 8
 
 
+class Event(ctypes.Structure):          # mirrors ctrl_event_t
+    _fields_ = [("id", u32), ("arm", i32), ("pct", u32), ("block", u32), ("pos", u32),
+                ("seed", u32), ("start_ms", u32), ("unix_s", u32), ("score", f32),
+                ("g", f32), ("bat_v", f32), ("controlled", u32), ("sprayed_ms", u32),
+                ("flow_pulses", u32), ("pump_wh", f32), ("end", u32), ("skip", u32)]
+
+
 class Saved(ctypes.Structure):          # mirrors ctrl_saved_t (pv_ctrl_logic.h), same order
     _fields_ = [("magic", u32), ("seed", u32), ("block", u32), ("pos", u32),
                 ("next_event_id", u32), ("open_event", u32), ("lock_until_s", u32),
                 ("day", u32), ("events_day", u32), ("spray_ms_day", u32), ("n_arms", u8),
-                ("arm_pct", u8 * MAX_ARMS), ("pad", u8 * 3)]
+                ("arm_pct", u8 * MAX_ARMS), ("pad", u8 * 3), ("open", Event)]
 
 
 class Cfg(ctypes.Structure):            # mirrors ctrl_cfg_t
@@ -36,26 +43,21 @@ class In(ctypes.Structure):             # mirrors ctrl_in_t
 
 
 class Tick(ctypes.Structure):           # mirrors ctrl_tick_t
-    _fields_ = [("now_ms", u32), ("pump_on", i32), ("pump_fault", i32), ("flow_pulses", u32)]
-
-
-class Event(ctypes.Structure):          # mirrors ctrl_event_t
-    _fields_ = [("id", u32), ("arm", i32), ("pct", u32), ("block", u32), ("pos", u32),
-                ("seed", u32), ("start_ms", u32), ("unix_s", u32), ("score", f32),
-                ("g", f32), ("bat_v", f32), ("controlled", u32), ("sprayed_ms", u32),
-                ("end", u32), ("skip", u32)]
+    _fields_ = [("now_ms", u32), ("pump_on", i32), ("pump_fault", i32), ("flow_pulses", u32),
+                ("pump_w", f32)]
 
 
 class Ctrl(ctypes.Structure):           # mirrors ctrl_t
-    _fields_ = [("cfg", Cfg), ("s", Saved), ("dirty", u32), ("interrupted", u32),
+    _fields_ = [("cfg", Cfg), ("s", Saved), ("dirty", u32), ("interrupted", u32), ("cut", Event),
                 ("active", u32), ("duty", f32), ("last_ms", u32), ("flow_fault", u32),
-                ("flow_start", u32), ("mark_pending", u32), ("mark_ms", u32), ("ev", Event)]
+                ("flow_start", u32), ("mark_pending", u32), ("mark_ms", u32), ("energy_j", ctypes.c_double),
+                ("energy_n", u32), ("ev", Event)]
 
 
 OFF, MANUAL, AUTO = 0, 1, 2
 IGNORED, STARTED, SKIPPED = 0, 1, 2
-END = {0: "", 1: "done", 2: "mode change", 3: "operator stop", 4: "reboot", 5: "pump fault",
-       6: "no flow"}
+END = {0: "", 1: "done", 2: "mode_change", 3: "operator_stop", 4: "reboot", 5: "pump_fault",
+       6: "no_flow"}
 SKIP = {0: "", 1: "busy", 2: "no_time", 3: "lockout", 4: "cap_events", 5: "cap_spray",
         6: "g_low", 7: "bat_low", 8: "pump_fault", 9: "flow"}
 
@@ -104,6 +106,9 @@ def lib():
     for f in (so.ctrl_arms_error_text, so.ctrl_auto_refusal, so.ctrl_end_text, so.ctrl_skip_text):
         f.restype = ctypes.c_char_p
     so.ctrl_end_text.argtypes = so.ctrl_skip_text.argtypes = [u32]
+    so.ctrl_events_header.restype = ctypes.c_char_p
+    so.ctrl_event_line.argtypes = [E, ctypes.c_char_p, ctypes.c_char_p, f32, ctypes.c_char_p,
+                                   ctypes.c_int]
     for f in (so.ctrl_sizeof, so.ctrl_saved_sizeof, so.ctrl_event_sizeof):
         f.restype = u32
     assert so.ctrl_sizeof() == ctypes.sizeof(Ctrl)            # the mirrors above are in step
@@ -167,12 +172,13 @@ class Controller:
         self.save()
         return r, ev
 
-    def service(self, now_ms, pump_on, pump_fault=False, flow_pulses=None):
-        """flow_pulses None: water flows (a count that rises with the spray time)."""
+    def service(self, now_ms, pump_on, pump_fault=False, flow_pulses=None, pump_w=6.0):
+        """flow_pulses None: water flows (a count that rises with the spray time).
+        pump_w: the pump INA226's last power reading (made-up default)."""
         if flow_pulses is None:
             flow_pulses = now_ms // 100
         t = Tick(now_ms=now_ms % 2 ** 32, pump_on=int(pump_on), pump_fault=int(pump_fault),
-                 flow_pulses=flow_pulses % 2 ** 32)
+                 flow_pulses=flow_pulses % 2 ** 32, pump_w=pump_w)
         ev = Event()
         r = self.so.ctrl_service(ctypes.byref(self.C), ctypes.byref(t), ctypes.byref(ev))
         self.save()
@@ -200,3 +206,17 @@ def block_order(seed, block, n, so=None):
     out = (u8 * n)()
     so.ctrl_block_order(seed, block, n, out)
     return list(out)
+
+
+def event_line(ev, utc="", load_mode="resistor", pulses_per_l=0.0, so=None):
+    """The /ctrl_events.csv line the firmware writes for this record (no line end)."""
+    so = so or lib()
+    out = ctypes.create_string_buffer(400)
+    n = so.ctrl_event_line(ctypes.byref(ev), utc.encode(), load_mode.encode(), pulses_per_l,
+                           out, 400)
+    assert n > 0
+    return out.value.decode()
+
+
+def events_header(so=None):
+    return (so or lib()).ctrl_events_header().decode()

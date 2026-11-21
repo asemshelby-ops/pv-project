@@ -53,7 +53,8 @@ extern "C" {
 #define PVSTORE_NOTICES 6
 #define PVSTORE_NOTICE_MAX 112
 
-enum { PVK_ROW = 0, PVK_EVENT = 1, PVK_MARKER = 2, PVK_COUNT = 3 };   /* kinds of line */
+enum { PVK_ROW = 0, PVK_EVENT = 1, PVK_MARKER = 2, PVK_CTRL = 3, PVK_COUNT = 4 };   /* kinds of line;
+                                  PVK_CTRL: /ctrl_events.csv of the control loop (PROPOSAL) */
 enum { PVSTORE_LOST = 0, PVSTORE_SD = 1, PVSTORE_SD_RETRY = 2, PVSTORE_RING = 3 };
 
 /* The driver table. Every function returns within its driver's own time-outs. */
@@ -107,6 +108,8 @@ typedef struct {
  * valid (they are not copied). */
 void pvstore_init(pvstore_t *S, const char *header_row, const char *header_event,
                   const char *header_marker);
+/* The header of one more kind (PVK_CTRL), after pvstore_init; "" until it is set. */
+void pvstore_set_header(pvstore_t *S, int kind, const char *header);
 
 /* At boot: finds what an earlier run left in the ring, and mounts the card. */
 void pvstore_begin(pvstore_t *S, const pvstore_io_t *io);

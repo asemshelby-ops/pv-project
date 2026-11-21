@@ -33,7 +33,7 @@ STATUS_BITS = {
 # are older: 16 columns (version 0) or 21 (version 1). analysis/ingest.py puts the version
 # of each row in the column `csv_version`.
 LOGGER_VERSION_PREFIX = "# nasim-logger-csv v"
-LOGGER_CSV_VERSION = 4
+LOGGER_CSV_VERSION = 5
 
 # Sensor numbers: bit n of `sens_fail` = that sensor failed at the row, and the order of
 # the fail-counter columns. Must equal the PV_SENSOR_* definitions in pv_status.h.
@@ -68,9 +68,22 @@ LOGGER_V3_COLUMNS = ["bat_V"]
 LOGGER_V4_COLUMNS = ["ctrl_mode"]
 CTRL_MODES = ("off", "manual", "auto")
 
+# CSV v5 (control loop, PROPOSAL): appended after ctrl_mode. event_id: the control event
+# running at the row (1, 2, ...), arm: its arm, the index into the ARMS list; both empty
+# outside an event. The arm's duty and everything else per event: /ctrl_events.csv
+# (CTRL_EVENTS_COLUMNS; one line per event, per skipped alarm, per event cut by a reboot).
+LOGGER_V5_COLUMNS = ["event_id", "arm"]
+CTRL_EVENTS_COLUMNS = ["event_id", "date", "time", "uptime_ms", "origin", "arm", "duty_pct",
+                       "block", "pos", "seed", "score", "G", "bat_V", "load_mode", "sprayed_s",
+                       "flow_pulses", "litres", "pump_Wh", "end", "skip"]
+CTRL_END_CODES = ("done", "mode_change", "operator_stop", "reboot", "pump_fault", "no_flow")
+CTRL_SKIP_CODES = ("busy", "no_time", "lockout", "cap_events", "cap_spray", "g_low", "bat_low",
+                   "pump_fault", "flow")
+
 # Every column appended after `status` since CSV v2, in file order, and the width of a row
 # of the current version (the 21 columns of version 1 + these).
-LOGGER_APPENDED_COLUMNS = LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS + LOGGER_V4_COLUMNS
+LOGGER_APPENDED_COLUMNS = (LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS + LOGGER_V4_COLUMNS
+                           + LOGGER_V5_COLUMNS)
 LOGGER_N_COLUMNS = 21 + len(LOGGER_APPENDED_COLUMNS)
 
 # Bits of the `alarm` column: one bit per on-board detector, name -> bit number. A row

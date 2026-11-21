@@ -21,7 +21,8 @@ from scipy.optimize import brentq
 
 import config
 from data.schema import (BACK_SENSORS, LOGGER_CSV_VERSION, LOGGER_V2_COLUMNS,
-                         LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS, LOGGER_VERSION_PREFIX)
+                         LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS, LOGGER_V5_COLUMNS,
+                         LOGGER_VERSION_PREFIX)
 
 HEADER = ["date", "time", *BACK_SENSORS, "T_ambient", "humidity", "irradiance",
           "voltage", "current", "power", "wind", "p", "alarm"]
@@ -29,7 +30,8 @@ EXTRA = ["D", "load_mode", "sweep_id", "uptime_ms", "status"]   # logger rows si
 V2 = list(LOGGER_V2_COLUMNS)                                    # appended by CSV v2, 2026-11-21
 V3 = list(LOGGER_V3_COLUMNS)                                    # appended by CSV v3 (bat_V)
 V4 = list(LOGGER_V4_COLUMNS)                                    # appended by CSV v4 (ctrl_mode)
-APPENDED = V2 + V3 + V4                                         # every column after status, in order
+V5 = list(LOGGER_V5_COLUMNS)                                    # appended by CSV v5 (event_id, arm)
+APPENDED = V2 + V3 + V4 + V5                                        # every column after status, in order
 BAT_V = 12.8                                                    # [ASSUMPTION] synthetic, not full
 VERSION_LINE = f"{LOGGER_VERSION_PREFIX}{LOGGER_CSV_VERSION}"
 SYN_ALPHA_ISC = 0.0005      # [ASSUMPTION, synthetic only] 1/degC
@@ -42,10 +44,10 @@ def _utc(local_naive):
 
 def write_logger_files(days, out, extra_columns=True, version=None):
     """days: schema table in LOCAL time (data/synth.py). Writes /YYYYMMDD.csv in UTC.
-    version: 4 = the control-loop proposal (the line "# nasim-logger-csv v4", 43 columns:
-    v3 + ctrl_mode, here "off"); 3 = what the logger writes since 2026-11-21 evening (the line
+    version: 5 = the control-loop proposal (the line "# nasim-logger-csv v5", 45 columns:
+    v4 + event_id, arm, here empty: no control event); 4 = v3 + ctrl_mode ("off"); 3 = what the logger writes since 2026-11-21 evening (the line
     "# nasim-logger-csv v3", then 42 columns: v2 + bat_V); 2 = CSV v2 (41 columns); 1 = the
-    21 columns written from 2026-11-12; 0 = the 16 columns before that. Default: 4, or 0
+    21 columns written from 2026-11-12; 0 = the 16 columns before that. Default: 5, or 0
     with extra_columns=False (the older way to ask for it).
     load_mode stays "none" (not "controller" as the logger writes since 2026-11-21): the
     synthetic power is the module's maximum power, which neither real load gives.
@@ -62,10 +64,11 @@ def write_logger_files(days, out, extra_columns=True, version=None):
                     wind="NaN", p="", alarm=0, D="NaN", load_mode="none", sweep_id=0,
                     uptime_ms=((t - t[0]).total_seconds() * 1000 + 5000).astype("int64"),
                     status=0, T6="", T7="", pyr_mV=days["irradiance"].round().astype("int64"),
-                    cycle_ms=912, bat_V=BAT_V, ctrl_mode="off",
+                    cycle_ms=912, bat_V=BAT_V, ctrl_mode="off", event_id="", arm="",
                     **{c: 0 for c in V2 if c not in ("T6", "T7", "pyr_mV", "cycle_ms")})
     columns = (HEADER + (EXTRA if version >= 1 else []) + (V2 if version >= 2 else [])
-               + (V3 if version >= 3 else []) + (V4 if version >= 4 else []))
+               + (V3 if version >= 3 else []) + (V4 if version >= 4 else [])
+               + (V5 if version >= 5 else []))
     for key, g in d.groupby(d["date"].str.replace("-", "")):
         text = g[columns].to_csv(index=False, lineterminator="\n")
         line = f"{LOGGER_VERSION_PREFIX}{version}\n" if version >= 2 else ""

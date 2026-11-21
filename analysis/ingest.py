@@ -60,6 +60,7 @@ import pandas as pd
 import config
 from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
+                         LOGGER_V5_COLUMNS,
                          LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
@@ -93,7 +94,7 @@ def read_logger(src, calib=None):
     raw = raw.drop_duplicates().reset_index(drop=True)
     repeated = n_raw - len(raw)
     for c in (LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
-              + LOGGER_V4_COLUMNS):                         # older blocks
+              + LOGGER_V4_COLUMNS + LOGGER_V5_COLUMNS):     # older blocks
         if c not in raw:
             raw[c] = np.nan
     t_utc, source = _row_times(raw)
@@ -111,7 +112,7 @@ def read_logger(src, calib=None):
                                          "ctrl_mode"]):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     for c in ("sweep_id", "uptime_ms", "status", "sens_fail", *FAIL_COUNTER_COLUMNS,
-              "ring_rows", "ring_dropped", "cycle_ms"):
+              "ring_rows", "ring_dropped", "cycle_ms", "event_id", "arm"):
         df[c] = df[c].astype("Int64")              # whole numbers, <NA> where not recorded
     df["csv_version"] = df["csv_version"].astype("int64")
     for name, off in (calib or {}).items():

@@ -25,7 +25,8 @@ static const char HEADER[] =
     "f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,"
     "ring_rows,ring_dropped,cycle_ms,"
     "bat_V,"
-    "ctrl_mode";
+    "ctrl_mode,"
+    "event_id,arm";
 
 const char *pvlog_header(void) { return HEADER; }
 
@@ -343,6 +344,7 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
   r->p = (double)NAN;
   r->ta = r->rh = r->g = r->v = r->i = r->p_el = r->pyr_mv = r->d = r->bat_v = NAN;
   for (int k = 0; k < PVLOG_N_T; k++) r->t[k] = NAN;
+  r->arm = -1;  /* no control event (event_id 0) */
   L->cycle_start_ms = r->uptime_ms = io->millis(io->ctx);
 
   /* 1. Time. */
@@ -509,6 +511,11 @@ int pvlog_format_row(const pvlog_t *L, const pvlog_row_t *r, uint32_t ring_rows,
   /* appended in CSV v4 (control loop, PROPOSAL) */
   put(&t, ",");
   put(&t, r->ctrl_mode ? r->ctrl_mode : "off");
+  /* appended in CSV v5 (control loop, PROPOSAL): empty outside an event */
+  if (r->event_id) put_uint(&t, r->event_id);
+  else put(&t, ",");
+  if (r->arm >= 0) put_uint(&t, (uint32_t)r->arm);
+  else put(&t, ",");
   return t.overflow ? 0 : t.n;
 }
 

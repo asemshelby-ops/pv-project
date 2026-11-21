@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define EOL "\r\n" /* what the logger has always written (println) */
-static const char KIND_CHAR[PVK_COUNT] = {'R', 'E', 'M'};
+static const char KIND_CHAR[PVK_COUNT] = {'R', 'E', 'M', 'C'};
 
 /* ---- notices -------------------------------------------------------------------------------- */
 
@@ -301,10 +301,15 @@ int pvstore_put(pvstore_t *S, const pvstore_io_t *io, int kind, const char *path
 void pvstore_init(pvstore_t *S, const char *header_row, const char *header_event,
                   const char *header_marker) {
   memset(S, 0, sizeof(*S));
+  for (int k = 0; k < PVK_COUNT; k++) S->header[k] = "";
   S->header[PVK_ROW] = header_row ? header_row : "";
   S->header[PVK_EVENT] = header_event ? header_event : "";
   S->header[PVK_MARKER] = header_marker ? header_marker : "";
   S->next_seq = 1;
+}
+
+void pvstore_set_header(pvstore_t *S, int kind, const char *header) {
+  if (kind >= 0 && kind < PVK_COUNT) S->header[kind] = header ? header : "";
 }
 
 void pvstore_begin(pvstore_t *S, const pvstore_io_t *io) {

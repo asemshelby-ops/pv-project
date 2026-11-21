@@ -80,7 +80,26 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test);
 int ctrl_manual_pump_allowed(int mode);
 
 #define CTRL_MAX_ARMS 8
-#define CTRL_SAVED_MAGIC 0x43544C33u   /* "CTL3": layout of ctrl_saved_t; another value = reset */
+#define CTRL_SAVED_MAGIC 0x43544C34u   /* "CTL4": layout of ctrl_saved_t; another value = reset */
+
+/* One event: filled at the start, completed at the end. */
+typedef struct {
+  uint32_t id;                 /* 0 = no event (a skipped alarm) */
+  int32_t arm;                 /* index into arm_pct; -1 = none */
+  uint32_t pct;                /* duty, percent */
+  uint32_t block, pos;         /* where in the randomization: block, position in it */
+  uint32_t seed;
+  uint32_t start_ms;
+  uint32_t unix_s;             /* UTC of the trigger (0 = no time) */
+  float score;                 /* NASIM probability at the trigger */
+  float g, bat_v;              /* irradiance and battery voltage at the trigger */
+  uint32_t controlled;         /* 1 = tagged by the marker: a controlled spike (shade cloth) */
+  uint32_t sprayed_ms;         /* time the pump ran (duty > 0) during the event */
+  uint32_t flow_pulses;        /* flow pulses counted during the event */
+  float pump_wh;               /* pump energy during the event, Wh (its INA226; NaN = none) */
+  uint32_t end;                /* CTRL_END_* */
+  uint32_t skip;               /* CTRL_SKIP_* (a skipped alarm) */
+} ctrl_event_t;
 
 /* Kept in NVS (one blob). Changed only through the functions below; C->dirty says when. */
 typedef struct {
@@ -96,6 +115,7 @@ typedef struct {
   uint8_t n_arms;
   uint8_t arm_pct[CTRL_MAX_ARMS];   /* duty of each arm, percent; 0 = no spray */
   uint8_t pad[3];
+  ctrl_event_t open;           /* the open event as it started: its line after a reboot */
 } ctrl_saved_t;
 
 typedef struct {
@@ -130,6 +150,7 @@ typedef struct {
   int32_t pump_on;             /* the pump's duty is above 0 now */
   int32_t pump_fault;          /* the pump is tripped */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
+  float pump_w;                /* the pump's last power reading, W; NaN = none yet */
 } ctrl_tick_t;
 
 /* Why an event ended. */
@@ -142,28 +163,13 @@ enum { CTRL_SKIP_NONE = 0, CTRL_SKIP_BUSY = 1, CTRL_SKIP_NO_TIME = 2, CTRL_SKIP_
        CTRL_SKIP_CAP_EVENTS = 4, CTRL_SKIP_CAP_SPRAY = 5, CTRL_SKIP_G_LOW = 6,
        CTRL_SKIP_BAT_LOW = 7, CTRL_SKIP_PUMP_FAULT = 8, CTRL_SKIP_FLOW = 9, CTRL_SKIP_N = 10 };
 
-/* One event: filled at the start, completed at the end. */
-typedef struct {
-  uint32_t id;                 /* 0 = no event (a skipped alarm) */
-  int32_t arm;                 /* index into arm_pct; -1 = none */
-  uint32_t pct;                /* duty, percent */
-  uint32_t block, pos;         /* where in the randomization: block, position in it */
-  uint32_t seed;
-  uint32_t start_ms;
-  uint32_t unix_s;             /* UTC of the trigger (0 = no time) */
-  float score;                 /* NASIM probability at the trigger */
-  float g, bat_v;              /* irradiance and battery voltage at the trigger */
-  uint32_t controlled;         /* 1 = tagged by the marker: a controlled spike (shade cloth) */
-  uint32_t sprayed_ms;         /* time the pump ran (duty > 0) during the event */
-  uint32_t end;                /* CTRL_END_* */
-  uint32_t skip;               /* CTRL_SKIP_* (a skipped alarm) */
-} ctrl_event_t;
 
 typedef struct {
   ctrl_cfg_t cfg;
   ctrl_saved_t s;
   uint32_t dirty;              /* s changed: save it */
   uint32_t interrupted;        /* event id cut short by a reboot (from ctrl_load), 0 = none */
+  ctrl_event_t cut;            /* that event as it started, end = CTRL_END_REBOOT */
   uint32_t active;             /* an event is running */
   float duty;                  /* the duty the pump is asked for now, 0..1 */
   uint32_t last_ms;            /* last ctrl_service() */
@@ -171,6 +177,8 @@ typedef struct {
   uint32_t flow_start;         /* flow pulses (running count) at the event start */
   uint32_t mark_pending;       /* a marker press waits for the next alarm */
   uint32_t mark_ms;
+  double energy_j;             /* pump energy of the running event, J */
+  uint32_t energy_n;           /* power readings that went into it */
   ctrl_event_t ev;             /* the running event */
 } ctrl_t;
 
@@ -205,8 +213,22 @@ void ctrl_mark(ctrl_t *C, uint32_t now_ms);
 void ctrl_clear_fault(ctrl_t *C);
 /* Ends the running event now with `why` (CTRL_END_*): 1 and the record, 0 if none ran. */
 int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done);
+/* Codes, as written in the events file: done, mode_change, operator_stop, reboot,
+ * pump_fault, no_flow / busy, no_time, lockout, cap_events, cap_spray, g_low, bat_low,
+ * pump_fault, flow. */
 const char *ctrl_end_text(uint32_t why);
 const char *ctrl_skip_text(uint32_t why);
+
+/* THE EVENTS FILE (/ctrl_events.csv, step 4): one line per event at its end, one per skipped
+ * alarm, one at boot for an event a reboot cut short (end = reboot; sprayed_s, flow_pulses,
+ * litres and pump_Wh empty: not known). Empty field = not applicable or not known. */
+#define CTRL_EVENTS_PATH "/ctrl_events.csv"
+const char *ctrl_events_header(void);
+/* utc: "YYYY-MM-DD,HH:MM:SS" of e->unix_s (pvlog_utc_text), or NULL / "" = no time.
+ * load_mode: the row's load_mode text. pulses_per_l: FLOW_PULSES_PER_L (0 = litres empty).
+ * Returns the length, 0 if out is too small (no line end is written). */
+int ctrl_event_line(const ctrl_event_t *e, const char *utc, const char *load_mode,
+                    float pulses_per_l, char *out, int size);
 uint32_t ctrl_sizeof(void);          /* for the PC mirrors */
 uint32_t ctrl_saved_sizeof(void);
 uint32_t ctrl_event_sizeof(void);

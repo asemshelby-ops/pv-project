@@ -59,7 +59,7 @@ def test_new_format_is_the_header_the_logger_writes():
     header = "".join(re.findall(r'"([^"]*)"', m.group(1))).split(",")
     assert header == model.FORMAT_LATEST and header[:21] == model.FORMAT_NEW
     assert model.FORMAT_NEW[-5:] == list(LOGGER_EXTRA_COLUMNS)
-    assert sorted(model.FORMATS) == [14, 16, 21, 41, 42, 43]
+    assert sorted(model.FORMATS) == [14, 16, 21, 41, 42, 43, 45]
 
 
 def test_every_logged_column_and_every_bit_has_a_tag():
