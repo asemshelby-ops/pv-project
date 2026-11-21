@@ -123,6 +123,15 @@ constexpr uint32_t PUMP_PRIME_MS = 10000;      // [ASSUMPTION] time allowed to d
 constexpr uint32_t PUMP_DRY_MS = 3000;         // [ASSUMPTION] low current this long = dry
 constexpr uint32_t PUMP_INA_FAIL_LIMIT = 3;    // failed readings in a row that stop the pump
 
+// ---- Control loop (PROPOSAL pending the supervisor; pv_ctrl_logic.h) ----------------------------
+// Used only in CTRL AUTO, which needs ENABLE_PUMP 1 and is never allowed in the bucket build.
+// The arms are the duties of the bucket test (BRINGUP 13/14); the serial command ARMS changes
+// them (saved in NVS). AUTO is REFUSED while an arm above 0 is below PUMP_D_MIN: with the
+// assumed 0.50 that is the 30 % arm, until the bucket test sets PUMP_D_MIN.
+constexpr uint8_t CTRL_ARMS[] = {0, 30, 50, 70, 100};   // percent duty; 0 = no spray (control)
+constexpr uint32_t CTRL_SPRAY_S = 60;          // [ASSUMPTION] length of one event, soft start
+                                               // included; to be set from the cooling tests
+
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures
                                                // differ). 0 = log raw pulses only. Fill in

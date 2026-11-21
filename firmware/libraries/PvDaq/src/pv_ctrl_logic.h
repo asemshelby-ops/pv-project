@@ -13,6 +13,24 @@
  *   ENABLE_PUMP 1:                                OFF, MANUAL, AUTO
  *   BUCKET_TEST 1 (bench only, lowered pump protections): OFF, MANUAL; never AUTO
  * Every change of mode stops the pump: the new mode starts from a pump at rest.
+ *
+ * ARMS (the experiment design, step 2): a list of pump duties in percent, default
+ * {0, 30, 50, 70, 100} (pv_config.h CTRL_ARMS); arm 0 = no spray, an event all the same
+ * (logged, the pump never runs). BLOCK RANDOMIZATION: block b holds every arm once, in the
+ * order ctrl_block_order(seed, b) - a pure function of the seed and the block number, so the
+ * whole sequence can be recomputed from the logged seed (control/design.py does it on the
+ * PC). After n_arms events every arm has been used exactly once more: the arms stay
+ * balanced at the end of every block, and differ by at most one inside a block.
+ * Saved in NVS (ctrl_saved_t, one blob): arms, seed, block, position, next event id and
+ * the event in progress. An arm is USED UP when its event starts (the position is saved
+ * before the pump runs): a reboot neither repeats nor skips an arm, and the event it cut
+ * short is reported once at the next boot (ctrl_load: `interrupted`).
+ *
+ * AN EVENT (mode AUTO only): a NASIM alarm -> ctrl_alarm() takes the next arm and asks for
+ * its duty for spray_ms (pv_config.h CTRL_SPRAY_S, 60 s [ASSUMPTION]); the pump driver's
+ * own soft start does the ramp. ctrl_service() ends it after spray_ms; ctrl_abort() ends
+ * it early (mode change, an operator's PUMP OFF). The caller writes the duty it is told
+ * (C->duty) to the pump and saves C->s to NVS whenever C->dirty is set.
  */
 #ifndef PV_CTRL_LOGIC_H
 #define PV_CTRL_LOGIC_H
@@ -38,6 +56,91 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test);
 /* May a typed PUMP <percent> (a duty above 0) run the pump in this mode? Only in MANUAL.
  * PUMP OFF, PUMP RESET and PUMP (print) are accepted in every mode. */
 int ctrl_manual_pump_allowed(int mode);
+
+#define CTRL_MAX_ARMS 8
+#define CTRL_SAVED_MAGIC 0x43544C32u   /* "CTL2": layout of ctrl_saved_t; another value = reset */
+
+/* Kept in NVS (one blob). Changed only through the functions below; C->dirty says when. */
+typedef struct {
+  uint32_t magic;
+  uint32_t seed;               /* the randomization's seed (logged at every event) */
+  uint32_t block, pos;         /* the next arm: ctrl_block_order(seed, block)[pos] */
+  uint32_t next_event_id;      /* 1, 2, ... */
+  uint32_t open_event;         /* event started and not yet ended (0 = none) */
+  uint8_t n_arms;
+  uint8_t arm_pct[CTRL_MAX_ARMS];   /* duty of each arm, percent; 0 = no spray */
+  uint8_t pad[3];
+} ctrl_saved_t;
+
+typedef struct {
+  uint32_t spray_ms;           /* length of an event (pv_config.h CTRL_SPRAY_S) */
+  float d_min;                 /* the pump's lowest running duty (PUMP_D_MIN), 0..1 */
+} ctrl_cfg_t;
+
+/* Why an event ended. */
+enum { CTRL_END_NONE = 0, CTRL_END_DONE = 1, CTRL_END_MODE = 2, CTRL_END_OPERATOR = 3,
+       CTRL_END_REBOOT = 4, CTRL_END_N = 5 };
+/* What ctrl_alarm() did with an alarm. */
+enum { CTRL_IGNORED = 0, CTRL_STARTED = 1, CTRL_SKIPPED = 2 };
+/* Why an alarm was skipped (CTRL_SKIPPED). */
+enum { CTRL_SKIP_NONE = 0, CTRL_SKIP_BUSY = 1, CTRL_SKIP_N = 2 };
+
+/* One event: filled at the start, completed at the end. */
+typedef struct {
+  uint32_t id;                 /* 0 = no event (a skipped alarm) */
+  int32_t arm;                 /* index into arm_pct; -1 = none */
+  uint32_t pct;                /* duty, percent */
+  uint32_t block, pos;         /* where in the randomization: block, position in it */
+  uint32_t seed;
+  uint32_t start_ms;
+  float score;                 /* NASIM probability at the trigger */
+  uint32_t sprayed_ms;         /* time the pump ran (duty > 0) during the event */
+  uint32_t end;                /* CTRL_END_* */
+  uint32_t skip;               /* CTRL_SKIP_* (a skipped alarm) */
+} ctrl_event_t;
+
+typedef struct {
+  ctrl_cfg_t cfg;
+  ctrl_saved_t s;
+  uint32_t dirty;              /* s changed: save it */
+  uint32_t interrupted;        /* event id cut short by a reboot (from ctrl_load), 0 = none */
+  uint32_t active;             /* an event is running */
+  float duty;                  /* the duty the pump is asked for now, 0..1 */
+  uint32_t last_ms;            /* last ctrl_service() */
+  ctrl_event_t ev;             /* the running event */
+} ctrl_t;
+
+void ctrl_init(ctrl_t *C, const ctrl_cfg_t *cfg);
+/* A new design: these arms, this seed, block 0, position 0. The event ids go on. Returns 0,
+ * or an error (CTRL_ARMS_*; ctrl_arms_error_text) and changes nothing. Refused while an
+ * event runs. */
+enum { CTRL_ARMS_OK = 0, CTRL_ARMS_COUNT = 1, CTRL_ARMS_RANGE = 2, CTRL_ARMS_TWICE = 3,
+       CTRL_ARMS_BUSY = 4 };
+int ctrl_set_arms(ctrl_t *C, const uint8_t *pct, int n, uint32_t seed);
+const char *ctrl_arms_error_text(int err);
+/* The saved blob from NVS: 1 = taken. 0 = wrong size or layout (keep the design set by
+ * ctrl_set_arms). An event that was open when it was saved becomes C->interrupted. */
+int ctrl_load(ctrl_t *C, const void *blob, uint32_t n);
+/* NULL if AUTO may run with these arms, else why not: every arm above 0 must reach the
+ * pump's lowest running duty (below it the pump driver would not run it at all). */
+const char *ctrl_auto_refusal(const ctrl_t *C);
+/* The order of block `block`: a permutation of 0..n-1 written to order[]. */
+void ctrl_block_order(uint32_t seed, uint32_t block, int n, uint8_t *order);
+/* Index of the arm the next event gets. */
+int ctrl_next_arm(const ctrl_t *C);
+/* A NASIM alarm in AUTO: CTRL_STARTED (the next arm, *ev filled, C->duty set),
+ * CTRL_SKIPPED (*ev->skip says why, no arm used) or CTRL_IGNORED (not AUTO). */
+int ctrl_alarm(ctrl_t *C, int mode, uint32_t now_ms, float score, ctrl_event_t *ev);
+/* Every loop pass: pump_on = the pump's duty is above 0 now. Returns 1 when the running
+ * event ended (done = the finished record); C->duty is then 0. */
+int ctrl_service(ctrl_t *C, uint32_t now_ms, int pump_on, ctrl_event_t *done);
+/* Ends the running event now with `why` (CTRL_END_*): 1 and the record, 0 if none ran. */
+int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done);
+const char *ctrl_end_text(uint32_t why);
+const char *ctrl_skip_text(uint32_t why);
+uint32_t ctrl_sizeof(void);          /* for the PC mirrors */
+uint32_t ctrl_saved_sizeof(void);
+uint32_t ctrl_event_sizeof(void);
 
 #ifdef __cplusplus
 }

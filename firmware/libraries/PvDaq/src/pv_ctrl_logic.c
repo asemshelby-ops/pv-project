@@ -34,3 +34,176 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test) {
 }
 
 int ctrl_manual_pump_allowed(int mode) { return mode == CTRL_MANUAL; }
+
+/* ---- step 2: arms, block randomization, events ------------------------------------------- */
+
+/* A 32-bit integer hash with good mixing ("lowbias32", C. Wellons, 2018). Not a random
+ * source by itself: the seed is. control/design.py repeats it bit for bit on the PC. */
+static uint32_t mix32(uint32_t x) {
+  x ^= x >> 16;
+  x *= 0x7feb352dU;
+  x ^= x >> 15;
+  x *= 0x846ca68bU;
+  x ^= x >> 16;
+  return x;
+}
+
+void ctrl_block_order(uint32_t seed, uint32_t block, int n, uint8_t *order) {
+  uint32_t state = mix32(seed ^ mix32(block + 0x9E3779B9U));
+  for (int k = 0; k < n; k++) order[k] = (uint8_t)k;
+  for (int i = n - 1; i > 0; i--) {  /* Fisher-Yates. The modulo bias is below 8 / 2^32. */
+    state = mix32(state + 0x9E3779B9U);
+    const int j = (int)(state % (uint32_t)(i + 1));
+    const uint8_t t = order[i];
+    order[i] = order[j];
+    order[j] = t;
+  }
+}
+
+void ctrl_init(ctrl_t *C, const ctrl_cfg_t *cfg) {
+  memset(C, 0, sizeof(*C));
+  C->cfg = *cfg;
+  C->s.magic = CTRL_SAVED_MAGIC;
+  C->s.next_event_id = 1;
+  C->ev.arm = -1;
+}
+
+int ctrl_set_arms(ctrl_t *C, const uint8_t *pct, int n, uint32_t seed) {
+  if (C->active) return CTRL_ARMS_BUSY;
+  if (n < 2 || n > CTRL_MAX_ARMS) return CTRL_ARMS_COUNT;
+  for (int k = 0; k < n; k++) {
+    if (pct[k] > 100) return CTRL_ARMS_RANGE;
+    for (int j = 0; j < k; j++)
+      if (pct[j] == pct[k]) return CTRL_ARMS_TWICE;
+  }
+  memset(C->s.arm_pct, 0, sizeof(C->s.arm_pct));
+  memcpy(C->s.arm_pct, pct, (size_t)n);
+  C->s.n_arms = (uint8_t)n;
+  C->s.seed = seed;
+  C->s.block = C->s.pos = 0;
+  C->dirty = 1;
+  return CTRL_ARMS_OK;
+}
+
+const char *ctrl_arms_error_text(int err) {
+  switch (err) {
+    case CTRL_ARMS_OK: return "ok";
+    case CTRL_ARMS_COUNT: return "2 to 8 arms";
+    case CTRL_ARMS_RANGE: return "each arm 0..100 %";
+    case CTRL_ARMS_TWICE: return "an arm is listed twice";
+    case CTRL_ARMS_BUSY: return "an event is running";
+    default: return "?";
+  }
+}
+
+int ctrl_load(ctrl_t *C, const void *blob, uint32_t n) {
+  ctrl_saved_t s;
+  if (n != sizeof(s)) return 0;
+  memcpy(&s, blob, sizeof(s));
+  if (s.magic != CTRL_SAVED_MAGIC || s.n_arms < 2 || s.n_arms > CTRL_MAX_ARMS ||
+      s.pos >= s.n_arms || s.next_event_id == 0)
+    return 0;
+  for (int k = 0; k < s.n_arms; k++)
+    if (s.arm_pct[k] > 100) return 0;
+  C->s = s;
+  if (s.open_event) {  /* the board restarted during this event */
+    C->interrupted = s.open_event;
+    C->s.open_event = 0;
+    C->dirty = 1;
+  }
+  return 1;
+}
+
+const char *ctrl_auto_refusal(const ctrl_t *C) {
+  if (C->s.n_arms < 2) return "no arms set (ARMS)";
+  for (int k = 0; k < C->s.n_arms; k++)
+    if (C->s.arm_pct[k] > 0 && C->s.arm_pct[k] < C->cfg.d_min * 100.0f - 1e-3f)
+      return "an arm is below the pump's lowest running duty PUMP_D_MIN: change ARMS, or set "
+             "PUMP_D_MIN from the bucket test";
+  return 0;
+}
+
+int ctrl_next_arm(const ctrl_t *C) {
+  uint8_t order[CTRL_MAX_ARMS];
+  if (C->s.n_arms < 2) return -1;
+  ctrl_block_order(C->s.seed, C->s.block, C->s.n_arms, order);
+  return order[C->s.pos];
+}
+
+static void skip(ctrl_event_t *ev, uint32_t now_ms, float score, uint32_t why) {
+  memset(ev, 0, sizeof(*ev));
+  ev->arm = -1;
+  ev->start_ms = now_ms;
+  ev->score = score;
+  ev->skip = why;
+}
+
+int ctrl_alarm(ctrl_t *C, int mode, uint32_t now_ms, float score, ctrl_event_t *ev) {
+  if (mode != CTRL_AUTO || ctrl_auto_refusal(C)) return CTRL_IGNORED;
+  if (C->active) {
+    skip(ev, now_ms, score, CTRL_SKIP_BUSY);
+    return CTRL_SKIPPED;
+  }
+  ctrl_event_t *e = &C->ev;
+  memset(e, 0, sizeof(*e));
+  e->arm = ctrl_next_arm(C);
+  e->pct = C->s.arm_pct[e->arm];
+  e->block = C->s.block;
+  e->pos = C->s.pos;
+  e->seed = C->s.seed;
+  e->id = C->s.next_event_id++;
+  e->start_ms = now_ms;
+  e->score = score;
+  /* the arm is used up now, before the pump runs: saved by the caller (dirty) */
+  if (++C->s.pos >= C->s.n_arms) {
+    C->s.pos = 0;
+    C->s.block++;
+  }
+  C->s.open_event = e->id;
+  C->dirty = 1;
+  C->active = 1;
+  C->last_ms = now_ms;
+  C->duty = (float)e->pct / 100.0f;
+  *ev = *e;
+  return CTRL_STARTED;
+}
+
+static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
+  C->ev.end = why;
+  C->active = 0;
+  C->duty = 0.0f;
+  C->s.open_event = 0;
+  C->dirty = 1;
+  *done = C->ev;
+}
+
+int ctrl_service(ctrl_t *C, uint32_t now_ms, int pump_on, ctrl_event_t *done) {
+  if (!C->active) return 0;
+  if (pump_on) C->ev.sprayed_ms += now_ms - C->last_ms;  /* wrap-around safe */
+  C->last_ms = now_ms;
+  if (now_ms - C->ev.start_ms < C->cfg.spray_ms) return 0;
+  finish(C, CTRL_END_DONE, done);
+  return 1;
+}
+
+int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
+  if (!C->active) return 0;
+  (void)now_ms;
+  finish(C, why, done);
+  return 1;
+}
+
+const char *ctrl_end_text(uint32_t why) {
+  static const char *const T[CTRL_END_N] = {"", "done", "mode change", "operator stop",
+                                            "reboot"};
+  return why < CTRL_END_N ? T[why] : "?";
+}
+
+const char *ctrl_skip_text(uint32_t why) {
+  static const char *const T[CTRL_SKIP_N] = {"", "event running"};
+  return why < CTRL_SKIP_N ? T[why] : "?";
+}
+
+uint32_t ctrl_sizeof(void) { return (uint32_t)sizeof(ctrl_t); }
+uint32_t ctrl_saved_sizeof(void) { return (uint32_t)sizeof(ctrl_saved_t); }
+uint32_t ctrl_event_sizeof(void) { return (uint32_t)sizeof(ctrl_event_t); }

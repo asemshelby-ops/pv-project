@@ -235,11 +235,19 @@ def test_every_setting_of_the_logic_comes_from_a_named_constant_in_pv_config():
     assert 0 < k["PUMP_D_MIN"] <= 1 and k["PUMP_RAMP_MAX_STEP_MS"] < k["PUMP_RAMP_MS"]
 
 
-def test_the_pump_stays_off_by_default_and_never_starts_by_itself():
+def test_the_pump_stays_off_by_default_and_starts_only_by_command_or_in_ctrl_auto():
+    """Two places may ask for a duty, and only these: the typed PUMP command (CTRL MANUAL
+    only) and the controller at an event start (CTRL AUTO only; tests/test_ctrl_logic.py).
+    The default mode is OFF and the normal build has no pump at all."""
     config = (SRC / "pv_config.h").read_text()
     assert "#ifndef ENABLE_PUMP\n#define ENABLE_PUMP 0" in config
     ino = (SRC.parents[2] / "logger/logger.ino").read_text(encoding="utf-8")
-    assert ino.count("pump.request(") == 1                # only the typed PUMP command
+    assert ino.count("pump.request(") == 2
+    typed = ino.split("void pumpCommand(const char *c) {")[1].split("\n}\n")[0]
+    assert "pump.request(d);" in typed and "ctrl_manual_pump_allowed(ctrl_mode)" in typed
+    auto = ino.split("void ctrlAlarm(float score) {")[1].split("\n}\n")[0]
+    assert "if (r == CTRL_STARTED) {" in auto and "pump.request(ctrl.duty)" in auto
+    assert "int ctrl_mode = CTRL_OFF;" in ino
     assert ino.split("void setup() {")[1].lstrip().startswith("pvOutputsOff();")
 
 

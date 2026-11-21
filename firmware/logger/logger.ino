@@ -51,6 +51,9 @@
 // event per change and per boot, the mode in the ctrl_mode column of every row. OFF: the
 // pump never runs. MANUAL: only the typed PUMP commands (the bucket test types CTRL MANUAL
 // first). AUTO: only in a build with ENABLE_PUMP 1 that is not the bucket-test build.
+// In AUTO a NASIM alarm takes the next arm of the randomized design (ARMS; block
+// randomization, seed and position kept in NVS key "ctrl_state") and runs the pump at that
+// arm's duty for CTRL_SPRAY_S with the pump's soft start; arm 0 = an event without spray.
 //
 // SAFETY: the pump output is held LOW while ENABLE_PUMP is 0; with ENABLE_PUMP 1 it starts
 // LOW, and in modes OFF and MANUAL nothing in this sketch pumps by itself (no alarm, no
@@ -187,6 +190,27 @@ const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; 
 // Kept in NVS (namespace "pvdaq", key "ctrl_mode", one byte). OFF when nothing was saved, and
 // when the saved mode is one this build may not run (pv_ctrl_logic.c, ctrl_boot_mode).
 int ctrl_mode = CTRL_OFF;
+ctrl_t ctrl;                      // arms, randomization, the running event (pv_ctrl_logic.c)
+
+// The saved part of the controller goes to NVS whenever the logic changed it: at every event
+// start (the arm is used up BEFORE the pump runs) and end, and when the arms change.
+void saveCtrl() {
+  if (!ctrl.dirty) return;
+  ctrl.dirty = 0;
+  if (nvs.putBytes("ctrl_state", &ctrl.s, sizeof(ctrl.s)) != sizeof(ctrl.s))
+    pvlog_event(&plog, "ctrl_nvs", "controller state NOT saved: a reboot may repeat an arm");
+}
+
+void ctrlDesignEvent(const char *why) {
+  char text[120];
+  int n = snprintf(text, sizeof(text), "%s: arms", why);
+  for (int k = 0; k < ctrl.s.n_arms && n < (int)sizeof(text) - 8; k++)
+    n += snprintf(text + n, sizeof(text) - n, " %u", ctrl.s.arm_pct[k]);
+  snprintf(text + n, sizeof(text) - n, " %%; seed %lu; block %lu pos %lu; next event %lu",
+           (unsigned long)ctrl.s.seed, (unsigned long)ctrl.s.block, (unsigned long)ctrl.s.pos,
+           (unsigned long)ctrl.s.next_event_id);
+  pvlog_event(&plog, "ctrl_design", text);
+}
 
 // ---- helpers ------------------------------------------------------------------------------
 void IRAM_ATTR onMarker() {
@@ -231,6 +255,7 @@ float batteryVolts() {
   return pump_ina.read() ? pump_ina.busV : NAN;
 }
 void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms);
+void ctrlAlarm(float score);
 
 // ---- the driver table of pv_log_logic.c: each function is one bounded driver call -------------
 // Longest time each can take is listed in docs/paper/13-logger-robustness.md, section 2.
@@ -499,6 +524,7 @@ void sample(uint32_t n) {
   // keep their defaults (NaN, 0): the logger controls no load.
   row.load_mode = loadModeText(load_mode);
   row.ctrl_mode = ctrl_mode_text(ctrl_mode);
+  if (alarm & NASIM_ALARM_NASIM) ctrlAlarm((float)p);  // acts only in CTRL AUTO
   row.p = p;
   row.alarm = alarm;
 #if HAS_ANEMOMETER
@@ -611,6 +637,95 @@ void eventLog(const char *file, const char *tag, const char *text) {
 
 void pumpLog(const char *text) { eventLog("/pump_log.csv", "pump", text); }
 
+// ---- control loop (CTRL AUTO) ---------------------------------------------------------------------
+void ctrlEndEvent(const ctrl_event_t &e) {
+  char text[120];
+  snprintf(text, sizeof(text), "id %lu end: %s; arm %u %%; sprayed %.1f s", (unsigned long)e.id,
+           ctrl_end_text(e.end), (unsigned)e.pct, e.sprayed_ms / 1000.0);
+  pvlog_event(&plog, "ctrl_event", text);
+  pumpLog(text);
+}
+
+// A NASIM alarm at a row: in AUTO the next arm starts (or the alarm is logged as skipped).
+void ctrlAlarm(float score) {
+  ctrl_event_t e;
+  const int r = ctrl_alarm(&ctrl, ctrl_mode, millis(), score, &e);
+  saveCtrl();  // the arm is used up in NVS before the pump is asked to run
+  char text[120];
+  if (r == CTRL_STARTED) {
+    snprintf(text, sizeof(text), "id %lu start: arm %ld = %u %%; block %lu pos %lu; seed %lu; "
+             "score %.3f", (unsigned long)e.id, (long)e.arm, (unsigned)e.pct,
+             (unsigned long)e.block, (unsigned long)e.pos, (unsigned long)e.seed, (double)score);
+    pvlog_event(&plog, "ctrl_event", text);
+    pumpLog(text);
+    if (ENABLE_PUMP && ctrl.duty > 0.0f) pump.request(ctrl.duty);  // the pump's soft start
+  } else if (r == CTRL_SKIPPED) {
+    snprintf(text, sizeof(text), "alarm skipped: %s; score %.3f", ctrl_skip_text(e.skip),
+             (double)score);
+    pvlog_event(&plog, "ctrl_skip", text);
+  }
+}
+
+// Every loop pass (ENABLE_PUMP 1): the running event's clock; at its end the pump stops.
+void ctrlLoop() {
+  ctrl_event_t e;
+  if (ctrl_service(&ctrl, millis(), pump.P.d > 0.0f, &e)) {
+    pump.off();
+    ctrlEndEvent(e);
+  }
+  saveCtrl();
+}
+
+// Ends a running event early (mode change, operator) and stops the pump.
+void ctrlAbort(uint32_t why) {
+  ctrl_event_t e;
+  if (ctrl_abort(&ctrl, millis(), why, &e)) {
+    pump.off();
+    ctrlEndEvent(e);
+  }
+  saveCtrl();
+}
+
+// ARMS                 print the design: arms, seed, block, position, next event
+// ARMS <p1> <p2> ...   a new design (2..8 duties in percent, 0 = no spray): a new seed, block
+//                      0. Refused in CTRL AUTO: stop the experiment first (CTRL OFF).
+void armsCommand(const char *c) {
+  while (*c == ' ') c++;
+  if (!*c) {
+    Serial.printf("# arms:");
+    for (int k = 0; k < ctrl.s.n_arms; k++) Serial.printf(" %u", ctrl.s.arm_pct[k]);
+    const char *why = ctrl_auto_refusal(&ctrl);
+    Serial.printf(" %%; seed %lu; block %lu, position %lu (next arm %d %%); next event %lu; AUTO %s%s\n",
+                  (unsigned long)ctrl.s.seed, (unsigned long)ctrl.s.block, (unsigned long)ctrl.s.pos,
+                  ctrl.s.arm_pct[ctrl_next_arm(&ctrl)], (unsigned long)ctrl.s.next_event_id,
+                  why ? "refused: " : "possible", why ? why : "");
+    return;
+  }
+  if (ctrl_mode == CTRL_AUTO) {
+    Serial.println("# arms: refused in CTRL AUTO; CTRL OFF first");
+    return;
+  }
+  uint8_t pct[CTRL_MAX_ARMS + 1];
+  int n = 0;
+  while (*c && n <= CTRL_MAX_ARMS) {
+    if (!isdigit((unsigned char)*c)) {
+      Serial.println("# arms: ARMS <percent> <percent> ... (2 to 8 numbers, 0..100)");
+      return;
+    }
+    const long v = strtol(c, (char **)&c, 10);
+    pct[n++] = (uint8_t)(v > 255 ? 255 : v);
+    while (*c == ' ') c++;
+  }
+  const int err = *c ? CTRL_ARMS_COUNT : ctrl_set_arms(&ctrl, pct, n, esp_random());
+  if (err) {
+    Serial.printf("# arms: refused: %s\n", ctrl_arms_error_text(err));
+    return;
+  }
+  saveCtrl();
+  ctrlDesignEvent("new design (command)");
+  armsCommand("");
+}
+
 // ---- pump (called only with ENABLE_PUMP 1) -------------------------------------------------------
 // PUMP <percent>   run at this PWM duty (soft start); below PUMP_D_MIN is refused
 // PUMP OFF         stop now
@@ -624,6 +739,7 @@ void pumpCommand(const char *c) {
                   pump_state_text(pump.P.state), 100.0 * pump.P.d, pump.busV, pump.currentA,
                   pump_trip_text(pump.P.trip_reason), pump_ina.statusText());
   } else if (!strcmp(c, "OFF")) {
+    ctrlAbort(CTRL_END_OPERATOR);  // an AUTO event ends here too (nothing if none runs)
     pump.off();
     pumpLog("command PUMP OFF");
   } else if (!strcmp(c, "RESET")) {
@@ -763,11 +879,13 @@ void ctrlCommand(const char *c) {
     return;
   }
   const char *why = ctrl_mode_refusal(want, ENABLE_PUMP, BUCKET_TEST);
+  if (!why && want == CTRL_AUTO) why = ctrl_auto_refusal(&ctrl);
   if (why) {
     Serial.printf("# ctrl: %s refused: %s\n", ctrl_mode_text(want), why);
     return;
   }
   if (ENABLE_PUMP && want != ctrl_mode) {
+    ctrlAbort(CTRL_END_MODE);
     pump.off();
     pumpLog("pump stopped: ctrl mode change");
   }
@@ -785,14 +903,15 @@ void command(const char *c) {
   if (!strcmp(c, "ROMS")) romsCommand();
   else if (!strncmp(c, "LOAD", 4)) loadCommand(c + 4);
   else if (!strncmp(c, "CTRL", 4)) ctrlCommand(c + 4);
+  else if (!strncmp(c, "ARMS", 4)) armsCommand(c + 4);
   else if (ENABLE_PUMP && !strncmp(c, "PUMP", 4)) pumpCommand(c + 4);
   else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan) | LOAD C | "
-                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL%s\n",
+                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL | ARMS <p1> <p2> .. | ARMS%s\n",
                      ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
 void readCommands() {
-  static char buf[24];
+  static char buf[48];  // the longest: ARMS with 8 arms
   static uint8_t n = 0;
   while (Serial.available()) {
     const char c = (char)Serial.read();
@@ -875,12 +994,31 @@ void setup() {
     snprintf(text, sizeof(text), "%s (%s)", loadModeText(load_mode),
              nvs_ok ? "saved mode, or the default" : "NVS not usable: default");
     pvlog_event(&plog, "load_mode", text);
-    // The control mode saved before the reset: kept if this build may run it, else OFF.
+    // The controller's design (arms, seed, block, position): the saved one, or a new design
+    // with the default arms and a new seed. An event the reset cut short is reported once.
+    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u, PUMP_D_MIN};
+    ctrl_init(&ctrl, &ccfg);
+    ctrl_saved_t blob;
+    const bool loaded = nvs_ok && nvs.getBytes("ctrl_state", &blob, sizeof(blob)) == sizeof(blob) &&
+                        ctrl_load(&ctrl, &blob, sizeof(blob));
+    if (!loaded) ctrl_set_arms(&ctrl, CTRL_ARMS, sizeof(CTRL_ARMS), esp_random());
+    if (nvs_ok) saveCtrl();
+    ctrlDesignEvent(loaded ? "saved design" : "new design (default arms, new seed)");
+    if (ctrl.interrupted) {
+      char itext[64];
+      snprintf(itext, sizeof(itext), "id %lu end: reboot (cut short by the reset)",
+               (unsigned long)ctrl.interrupted);
+      pvlog_event(&plog, "ctrl_event", itext);
+    }
+    // The control mode saved before the reset: kept if this build may run it (and, for AUTO,
+    // if the arms allow it), else OFF.
     const int saved = nvs_ok ? (int)nvs.getUChar("ctrl_mode", CTRL_OFF) : CTRL_OFF;
     ctrl_mode = ctrl_boot_mode(saved, ENABLE_PUMP, BUCKET_TEST);
-    char ctext[120];
+    if (ctrl_mode == CTRL_AUTO && ctrl_auto_refusal(&ctrl)) ctrl_mode = CTRL_OFF;
+    char ctext[160];
     if (ctrl_mode != saved) {
       const char *why = ctrl_mode_refusal(saved, ENABLE_PUMP, BUCKET_TEST);
+      if (!why && saved == CTRL_AUTO) why = ctrl_auto_refusal(&ctrl);
       snprintf(ctext, sizeof(ctext), "off (saved %s refused: %s)", ctrl_mode_text(saved),
                why ? why : "not a mode");
     } else {
@@ -951,6 +1089,11 @@ void loop() {
   if (ENABLE_PUMP) {
     at(AT_PUMP);
     pumpLoop();                             // soft start and protection, every pass
+    at(AT_IDLE);
+  }
+  if (ENABLE_PUMP) {
+    at(AT_PUMP);
+    ctrlLoop();                             // the running AUTO event's clock
     at(AT_IDLE);
   }
   if ((int32_t)(millis() - next) < 0) return;
