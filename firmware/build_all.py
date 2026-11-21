@@ -9,7 +9,7 @@ The logger is compiled twice: as it is flashed today (HAS_LOAD 0 in pv_config.h,
 hardware) and with -DHAS_LOAD=1 ("logger_load"), so the load code is always build-checked.
 Prints, per sketch, OK / FAILED, the flash and RAM use, and every warning that
 comes from this project's own files (warnings inside the pinned third-party
-libraries, which live under Arduino15, are only counted).
+libraries, which live under Arduino15 or ~/.arduino15 on Linux, are only counted).
 """
 import pathlib
 import re
@@ -32,7 +32,7 @@ def compile_sketch(sketch, name, define):
     r = subprocess.run(cmd, capture_output=True, text=True)
     out = r.stdout + r.stderr
     warnings = [l for l in out.splitlines() if "warning:" in l]
-    own = [l for l in warnings if "Arduino15" not in l]   # third-party code lives in Arduino15
+    own = [l for l in warnings if "arduino15" not in l.lower()]   # third-party: Arduino15 (Windows) or .arduino15 (Linux)
     flash = re.search(r"Sketch uses (\d+) bytes \((\d+)%\)", out)
     ram = re.search(r"Global variables use (\d+) bytes \((\d+)%\)", out)
     return r.returncode == 0, out, own, len(warnings) - len(own), flash, ram
