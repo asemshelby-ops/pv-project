@@ -89,7 +89,7 @@ class Row(ctypes.Structure):          # mirrors pvlog_row_t
                 ("t", f32 * N_T), ("ta", f32), ("rh", f32), ("g", f32), ("v", f32), ("i", f32),
                 ("p_el", f32), ("pyr_mv", f32), ("d", f32), ("alarm", i32), ("sweep_id", u32),
                 ("status", u32), ("sens_fail", u32), ("load_mode", ctypes.c_char_p),
-                ("bat_v", f32)]
+                ("bat_v", f32), ("ctrl_mode", ctypes.c_char_p)]
 
 
 def find_gcc():

@@ -13,7 +13,8 @@
 // text are built in PvDaq/src/pv_log_logic.c (pvlog_header, pvlog_format_row); every block
 // of rows starts with the line "# nasim-logger-csv v3" and the header. CSV v3 (2026-11-21)
 // appends bat_V: the 12 V battery's voltage, the bus voltage of the pump INA226 (PaHub
-// port 1, in the battery + line), read at every row in every build.
+// port 1, in the battery + line), read at every row in every build. CSV v4 (control loop,
+// PROPOSAL pending the supervisor) appends ctrl_mode: off | manual | auto (CTRL command).
 //
 // ROBUSTNESS (docs/paper/13-logger-robustness.md): what is read, retried, counted and
 // reported is decided in pv_log_logic.c, which is also compiled on the PC and tested with
@@ -45,9 +46,15 @@
 // the PCNT hardware and written to the same /PPYYYYMMDD.csv (flow_pulses, flow_Lmin).
 // These two files go straight to the card (no LittleFS ring): bench and spray-test use.
 //
+// CONTROL MODES (PROPOSAL, pending the supervisor; PvDaq/src/pv_ctrl_logic.h): CTRL OFF
+// (default) | CTRL MANUAL | CTRL AUTO, kept in NVS (namespace "pvdaq", key "ctrl_mode"), an
+// event per change and per boot, the mode in the ctrl_mode column of every row. OFF: the
+// pump never runs. MANUAL: only the typed PUMP commands (the bucket test types CTRL MANUAL
+// first). AUTO: only in a build with ENABLE_PUMP 1 that is not the bucket-test build.
+//
 // SAFETY: the pump output is held LOW while ENABLE_PUMP is 0; with ENABLE_PUMP 1 it starts
-// LOW, only a typed command turns it on, and nothing in this sketch pumps by itself (no
-// alarm, no temperature). The PV load is a fixed ~3 ohm resistor with no GPIO (2026-11-21).
+// LOW, and in modes OFF and MANUAL nothing in this sketch pumps by itself (no alarm, no
+// temperature): only a typed command in MANUAL turns it on. The PV load is a fixed ~3 ohm resistor with no GPIO (2026-11-21).
 // The alarms are only logged; NASIM is trained and the baselines are tuned on SYNTHETIC
 // data: all must be redone on real data before they drive anything.
 #include <PvDaq.h>
@@ -59,6 +66,7 @@
 #include <pv_pump.h>
 #include <Preferences.h>
 #include <pv_status.h>
+#include <pv_ctrl_logic.h>
 #include <pv_store_logic.h>
 
 extern "C" {  // export/c is C, compiled here through nasim_core.c / nasim_model.c
@@ -174,6 +182,11 @@ uint32_t anchor_ms = 0;
 Preferences nvs;
 char load_mode = 'C';
 const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; }
+
+// ---- control mode (CTRL OFF | MANUAL | AUTO; PROPOSAL, pending the supervisor) ------------------
+// Kept in NVS (namespace "pvdaq", key "ctrl_mode", one byte). OFF when nothing was saved, and
+// when the saved mode is one this build may not run (pv_ctrl_logic.c, ctrl_boot_mode).
+int ctrl_mode = CTRL_OFF;
 
 // ---- helpers ------------------------------------------------------------------------------
 void IRAM_ATTR onMarker() {
@@ -485,6 +498,7 @@ void sample(uint32_t n) {
   // What the sensors did not measure: the detector outputs and the load mode. D and sweep_id
   // keep their defaults (NaN, 0): the logger controls no load.
   row.load_mode = loadModeText(load_mode);
+  row.ctrl_mode = ctrl_mode_text(ctrl_mode);
   row.p = p;
   row.alarm = alarm;
 #if HAS_ANEMOMETER
@@ -617,7 +631,10 @@ void pumpCommand(const char *c) {
     pumpLog("command PUMP RESET");
   } else if (isdigit((unsigned char)*c)) {
     const float d = constrain(atol(c), 0L, 100L) / 100.0f;
-    if (pump.P.state == PUMP_TRIP) {
+    if (d > 0.0f && !ctrl_manual_pump_allowed(ctrl_mode)) {
+      Serial.printf("# pump: refused in CTRL %s; typed PUMP commands run only in CTRL MANUAL\n",
+                    ctrl_mode_text(ctrl_mode));
+    } else if (pump.P.state == PUMP_TRIP) {
       Serial.println("# pump: tripped. Find the cause, then PUMP RESET");
     } else if (d > 0.0f && d < PUMP_D_MIN) {
       Serial.printf("# pump: refused, below the lowest running duty (%.0f %%)\n", 100.0 * PUMP_D_MIN);
@@ -732,13 +749,45 @@ void loadCommand(const char *c) {
   Serial.printf("# load mode: %s\n", text);
 }
 
-// One typed line. ROMS and LOAD in every build; PUMP only with ENABLE_PUMP 1.
+// CTRL OFF | CTRL MANUAL | CTRL AUTO; CTRL alone prints the mode. A change stops the pump
+// first (the new mode starts from a pump at rest), is saved in NVS and logged as an event.
+void ctrlCommand(const char *c) {
+  while (*c == ' ') c++;
+  if (!*c) {
+    Serial.printf("# ctrl mode: %s (CTRL OFF | CTRL MANUAL | CTRL AUTO)\n", ctrl_mode_text(ctrl_mode));
+    return;
+  }
+  const int want = ctrl_mode_parse(c);
+  if (want < 0) {
+    Serial.println("# ctrl: CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL");
+    return;
+  }
+  const char *why = ctrl_mode_refusal(want, ENABLE_PUMP, BUCKET_TEST);
+  if (why) {
+    Serial.printf("# ctrl: %s refused: %s\n", ctrl_mode_text(want), why);
+    return;
+  }
+  if (ENABLE_PUMP && want != ctrl_mode) {
+    pump.off();
+    pumpLog("pump stopped: ctrl mode change");
+  }
+  char text[112];
+  const bool saved = nvs.putUChar("ctrl_mode", (uint8_t)want) == 1;
+  snprintf(text, sizeof(text), "%s -> %s (command)%s", ctrl_mode_text(ctrl_mode),
+           ctrl_mode_text(want), saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
+  ctrl_mode = want;
+  pvlog_event(&plog, "ctrl_mode", text);
+  Serial.printf("# ctrl mode: %s\n", text);
+}
+
+// One typed line. ROMS, LOAD and CTRL in every build; PUMP only with ENABLE_PUMP 1.
 void command(const char *c) {
   if (!strcmp(c, "ROMS")) romsCommand();
   else if (!strncmp(c, "LOAD", 4)) loadCommand(c + 4);
+  else if (!strncmp(c, "CTRL", 4)) ctrlCommand(c + 4);
   else if (ENABLE_PUMP && !strncmp(c, "PUMP", 4)) pumpCommand(c + 4);
   else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan) | LOAD C | "
-                     "LOAD R | LOAD%s\n",
+                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL%s\n",
                      ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
@@ -826,6 +875,19 @@ void setup() {
     snprintf(text, sizeof(text), "%s (%s)", loadModeText(load_mode),
              nvs_ok ? "saved mode, or the default" : "NVS not usable: default");
     pvlog_event(&plog, "load_mode", text);
+    // The control mode saved before the reset: kept if this build may run it, else OFF.
+    const int saved = nvs_ok ? (int)nvs.getUChar("ctrl_mode", CTRL_OFF) : CTRL_OFF;
+    ctrl_mode = ctrl_boot_mode(saved, ENABLE_PUMP, BUCKET_TEST);
+    char ctext[120];
+    if (ctrl_mode != saved) {
+      const char *why = ctrl_mode_refusal(saved, ENABLE_PUMP, BUCKET_TEST);
+      snprintf(ctext, sizeof(ctext), "off (saved %s refused: %s)", ctrl_mode_text(saved),
+               why ? why : "not a mode");
+    } else {
+      snprintf(ctext, sizeof(ctext), "%s (%s)", ctrl_mode_text(ctrl_mode),
+               nvs_ok ? "saved mode, or the default" : "NVS not usable: default");
+    }
+    pvlog_event(&plog, "ctrl_mode", ctext);
   }
   gbt_init(&det, nasim_score_nowind, /*use_wind=*/0, /*hybrid=*/1, NASIM_P_THRESHOLD,
            NASIM_PERSIST);
@@ -862,7 +924,7 @@ void setup() {
   if (ENABLE_PUMP) {
     if (!pump.begin()) Serial.println("# pump: LEDC attach FAILED: the pump is held off");
     Serial.printf("# pump: enabled, off. INA226 pump = %s. Commands: PUMP <percent> | PUMP OFF | "
-                  "PUMP RESET | PUMP\n", pump_ina.statusText());
+                  "PUMP RESET | PUMP (PUMP <percent> only in CTRL MANUAL)\n", pump_ina.statusText());
   }
   if (HAS_FLOW) {
     flow.begin();
@@ -870,6 +932,8 @@ void setup() {
                   flow.detail()[0] ? ", " : "", flow.detail(),
                   FLOW_PULSES_PER_L > 0 ? "calibrated" : "NOT calibrated: raw pulses only");
   }
+  Serial.printf("# ctrl mode: %s (CTRL OFF | CTRL MANUAL | CTRL AUTO; PROPOSAL, default OFF)\n",
+                ctrl_mode_text(ctrl_mode));
   Serial.println("# type ROMS for the T_ROM block to paste (bus scan, temperatures)");
   Serial.printf("# watchdog on the loop task: %lu ms; LittleFS ring: %s, %lu lines waiting\n",
                 (unsigned long)LOOP_WDT_MS, flash_ring.ok() ? "ready" : "NOT USABLE",

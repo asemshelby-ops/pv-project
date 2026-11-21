@@ -14,7 +14,8 @@ import pathlib
 from dataclasses import asdict, dataclass
 
 from data.schema import (ALARM_BITS, BACK_SENSORS, COLUMNS, LOGGER_EXTRA_COLUMNS,
-                         LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, SENSOR_BITS, STATUS_BITS)
+                         LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS, SENSOR_BITS,
+                         STATUS_BITS)
 
 # The row formats a file can have. The logger wrote FORMAT_OLD until 2026-11-12, FORMAT_NEW
 # from then on and writes FORMAT_V2 (CSV v2: 20 more columns appended) since 2026-11-21;
@@ -26,7 +27,10 @@ FORMAT_OLD = FORMAT_SCHEMA + ["p", "alarm"]
 FORMAT_NEW = FORMAT_OLD + list(LOGGER_EXTRA_COLUMNS)
 FORMAT_V2 = FORMAT_NEW + list(LOGGER_V2_COLUMNS)
 FORMAT_V3 = FORMAT_V2 + list(LOGGER_V3_COLUMNS)   # CSV v3 (2026-11-21): + bat_V, not a tag yet
-FORMATS = {len(f): f for f in (FORMAT_SCHEMA, FORMAT_OLD, FORMAT_NEW, FORMAT_V2, FORMAT_V3)}
+FORMAT_V4 = FORMAT_V3 + list(LOGGER_V4_COLUMNS)   # CSV v4 (control loop, PROPOSAL): + ctrl_mode, not a tag yet
+FORMAT_LATEST = FORMAT_V4                         # what the logger writes now
+FORMATS = {len(f): f for f in (FORMAT_SCHEMA, FORMAT_OLD, FORMAT_NEW, FORMAT_V2, FORMAT_V3,
+                               FORMAT_V4)}
 
 LOAD_MODES = {  # the `load_mode` column (controller/resistor since 2026-11-21; the rest: docs/paper/07)
     "controller": "daily: module -> PWM charge controller + 12 V battery + lamp (LOAD C)",
@@ -332,6 +336,7 @@ def tag_list_markdown():
         "",
         "| Format | Columns | Header |",
         "|---|---|---|",
+        f"| CSV v4 (control-loop proposal: + ctrl_mode) | {len(FORMAT_V4)} | `{','.join(FORMAT_V4)}` |",
         f"| CSV v3 (logger since 2026-11-21 evening: + bat_V) | {len(FORMAT_V3)} | `{','.join(FORMAT_V3)}` |",
         f"| CSV v2 (logger since 2026-11-21) | {len(FORMAT_V2)} | `{','.join(FORMAT_V2)}` |",
         f"| new (logger since 2026-11-12) | {len(FORMAT_NEW)} | `{','.join(FORMAT_NEW)}` |",

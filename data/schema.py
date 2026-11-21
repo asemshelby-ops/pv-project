@@ -33,7 +33,7 @@ STATUS_BITS = {
 # are older: 16 columns (version 0) or 21 (version 1). analysis/ingest.py puts the version
 # of each row in the column `csv_version`.
 LOGGER_VERSION_PREFIX = "# nasim-logger-csv v"
-LOGGER_CSV_VERSION = 3
+LOGGER_CSV_VERSION = 4
 
 # Sensor numbers: bit n of `sens_fail` = that sensor failed at the row, and the order of
 # the fail-counter columns. Must equal the PV_SENSOR_* definitions in pv_status.h.
@@ -61,6 +61,17 @@ LOGGER_V2_COLUMNS = ["T6", "T7", "pyr_mV", "sens_fail", *FAIL_COUNTER_COLUMNS,
 # the daily PWM charge controller a full battery makes the controller cut the module's
 # current, which heats the module: analysis/ingest.py flags those rows (charge_limited).
 LOGGER_V3_COLUMNS = ["bat_V"]
+
+# CSV v4 (control loop, PROPOSAL pending the supervisor): appended after bat_V. ctrl_mode:
+# the control mode at the row, "off" (default: the pump never runs), "manual" (only typed
+# PUMP commands) or "auto" (the controller decides). firmware/libraries/PvDaq/src/pv_ctrl_logic.h.
+LOGGER_V4_COLUMNS = ["ctrl_mode"]
+CTRL_MODES = ("off", "manual", "auto")
+
+# Every column appended after `status` since CSV v2, in file order, and the width of a row
+# of the current version (the 21 columns of version 1 + these).
+LOGGER_APPENDED_COLUMNS = LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS + LOGGER_V4_COLUMNS
+LOGGER_N_COLUMNS = 21 + len(LOGGER_APPENDED_COLUMNS)
 
 # Bits of the `alarm` column: one bit per on-board detector, name -> bit number. A row
 # reads 0 (no alarm) or the sum of the detectors that alarmed at it: 1 = NASIM-GBT only,

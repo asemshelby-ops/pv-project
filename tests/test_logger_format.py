@@ -11,8 +11,8 @@ import pytest
 import config
 from analysis import fake_logger, ingest
 from data import synth
-from data.schema import (FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS, LOGGER_V2_COLUMNS,
-                         LOGGER_V3_COLUMNS,
+from data.schema import (FAIL_COUNTER_COLUMNS, LOGGER_APPENDED_COLUMNS, LOGGER_CSV_VERSION,
+                         LOGGER_EXTRA_COLUMNS, LOGGER_N_COLUMNS,
                          SENSOR_BITS, STATUS_BITS, decode_sensors, decode_status,
                          has_sensor_fail, has_status)
 
@@ -66,7 +66,7 @@ def test_new_format_loads_with_typed_extra_columns(days, tmp_path):
     assert df["uptime_ms"].iloc[1] - df["uptime_ms"].iloc[0] == 10000
     assert (df["time_source"] == "rtc").all()
     assert df.attrs == CLEAN
-    assert (df["csv_version"] == 3).all()                        # the version line was read
+    assert (df["csv_version"] == LOGGER_CSV_VERSION).all()                        # the version line was read
     assert df["T6"].isna().all() and (df["pyr_mV"] == df["irradiance"].round()).all()
     for c in ["sens_fail", *FAIL_COUNTER_COLUMNS, "ring_rows", "ring_dropped"]:
         assert str(df[c].dtype) == "Int64" and (df[c] == 0).all(), c
@@ -79,13 +79,13 @@ def test_old_format_still_loads_and_gives_the_same_data(days, tmp_path):
     fake_logger.write_logger_files(days, new)
     assert "status" not in sorted(old.glob("*.csv"))[0].read_text().splitlines()[0]
     a, b = ingest.read_logger(old), ingest.read_logger(new)
-    for c in LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS:   # not recorded
+    for c in LOGGER_EXTRA_COLUMNS + LOGGER_APPENDED_COLUMNS:   # not recorded
         assert a[c].isna().all(), c
     assert not has_status(a["status"], "RTC_INVALID").any()
     assert not has_sensor_fail(a["sens_fail"], "T3").any()
-    assert (a["csv_version"] == 0).all() and (b["csv_version"] == 3).all()
+    assert (a["csv_version"] == 0).all() and (b["csv_version"] == LOGGER_CSV_VERSION).all()
     shared = [c for c in a.columns
-              if c not in LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
+              if c not in LOGGER_EXTRA_COLUMNS + LOGGER_APPENDED_COLUMNS
                        + ["csv_version", "charge_limited"]]
     pd.testing.assert_frame_equal(a[shared], b[shared])
     assert (a["segment"] == b["segment"]).all()
@@ -99,7 +99,7 @@ def test_old_and_new_files_in_one_folder(days, tmp_path):
     df = ingest.read_logger(tmp_path)
     assert len(df) == len(days)
     day1 = df["date_utc"] == df["date_utc"].iloc[0]
-    assert (df.loc[day1, "csv_version"] == 0).all() and (df.loc[~day1, "csv_version"] == 3).all()
+    assert (df.loc[day1, "csv_version"] == 0).all() and (df.loc[~day1, "csv_version"] == LOGGER_CSV_VERSION).all()
     assert df.loc[day1, "status"].isna().all() and (df.loc[~day1, "status"] == 0).all()
     assert df.loc[day1, "load_mode"].isna().all() and (df.loc[~day1, "load_mode"] == "none").all()
 
@@ -196,9 +196,9 @@ def test_has_status_on_a_column_with_missing_values():
 
 def test_firmware_header_line_equals_the_format_the_tests_use():
     header = firmware_header()
-    assert header == fake_logger.HEADER + fake_logger.EXTRA + fake_logger.V2 + fake_logger.V3
-    assert header[16:21] == LOGGER_EXTRA_COLUMNS and header[21:] == LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
-    assert len(header) == 42 and len(set(header)) == 42
+    assert header == fake_logger.HEADER + fake_logger.EXTRA + fake_logger.APPENDED
+    assert header[16:21] == LOGGER_EXTRA_COLUMNS and header[21:] == LOGGER_APPENDED_COLUMNS
+    assert len(header) == LOGGER_N_COLUMNS and len(set(header)) == LOGGER_N_COLUMNS
     # CSV v2 only APPENDS: the first 21 names are the format written since 2026-11-12
     assert header[:21] == ("date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,"
                            "current,power,wind,p,alarm,D,load_mode,sweep_id,uptime_ms,"
@@ -223,7 +223,7 @@ def test_a_file_that_changes_format_in_the_middle_loads_block_by_block(days, tmp
                                 *rows[1000:]]) + "\n")
     df = ingest.read_logger(tmp_path)
     assert len(df) == len(ref) and df.attrs == CLEAN
-    assert list(df["csv_version"].iloc[[0, 999, 1000]]) == [1, 1, 3]
+    assert list(df["csv_version"].iloc[[0, 999, 1000]]) == [1, 1, LOGGER_CSV_VERSION]
     assert df["cycle_ms"].iloc[:1000].isna().all() and (df["cycle_ms"].iloc[1000:] == 912).all()
     assert (df["status"] == 0).all()                             # in both blocks
     pd.testing.assert_series_equal(df["T1"], ref["T1"])
@@ -236,7 +236,7 @@ def test_a_header_block_repeated_at_every_boot_is_not_data(days, tmp_path):
     lines = first.read_text().splitlines()
     first.write_text("\n".join(lines[:500] + lines[:2] + lines[500:]) + "\n")   # a reboot
     df = ingest.read_logger(tmp_path)
-    assert len(df) == len(ref) and df.attrs == CLEAN and (df["csv_version"] == 3).all()
+    assert len(df) == len(ref) and df.attrs == CLEAN and (df["csv_version"] == LOGGER_CSV_VERSION).all()
 
 
 def test_cut_off_lines_are_left_out_and_counted(days, tmp_path):

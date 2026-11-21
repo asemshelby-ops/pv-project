@@ -59,7 +59,8 @@ import pandas as pd
 
 import config
 from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS,
-                         LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_VERSION_PREFIX)
+                         LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
+                         LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
 DAY_FILE = "[0-9]" * 8 + ".csv"
@@ -91,7 +92,8 @@ def read_logger(src, calib=None):
     n_raw = len(raw)
     raw = raw.drop_duplicates().reset_index(drop=True)
     repeated = n_raw - len(raw)
-    for c in LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS:   # older blocks
+    for c in (LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
+              + LOGGER_V4_COLUMNS):                         # older blocks
         if c not in raw:
             raw[c] = np.nan
     t_utc, source = _row_times(raw)
@@ -105,7 +107,8 @@ def read_logger(src, calib=None):
     n_timed = len(df)
     df = df.drop_duplicates("t_utc").sort_values("t_utc").reset_index(drop=True)
     repeated += n_timed - len(df)
-    for c in df.columns.difference(["date", "time", "t_utc", "time_source", "load_mode"]):
+    for c in df.columns.difference(["date", "time", "t_utc", "time_source", "load_mode",
+                                         "ctrl_mode"]):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     for c in ("sweep_id", "uptime_ms", "status", "sens_fail", *FAIL_COUNTER_COLUMNS,
               "ring_rows", "ring_dropped", "cycle_ms"):

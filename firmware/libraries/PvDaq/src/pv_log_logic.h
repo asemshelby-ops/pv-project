@@ -29,10 +29,11 @@
 extern "C" {
 #endif
 
-#define PVLOG_CSV_VERSION 3     /* v3 (2026-11-21): bat_V appended after cycle_ms */
+#define PVLOG_CSV_VERSION 4     /* v3 (2026-11-21): bat_V appended after cycle_ms;
+                                  v4 (control-loop, PROPOSAL): ctrl_mode after bat_V */
 /* First line of every block of rows this firmware writes (a new file, and the first rows
  * after each boot). Files without it are older: 16 or 21 columns (data/schema.py). */
-#define PVLOG_VERSION_LINE "# nasim-logger-csv v3"
+#define PVLOG_VERSION_LINE "# nasim-logger-csv v4"
 #define PVLOG_EVENTS_HEADER "date,time,uptime_ms,event,detail"
 #define PVLOG_EVENTS_PATH "/events.csv"
 
@@ -88,6 +89,7 @@ typedef struct {
   uint32_t sens_fail;          /* bit n = sensor n (PV_SENSOR_*) failed at this row */
   const char *load_mode;       /* "none" if NULL                            (caller) */
   float bat_v;                 /* battery V, bus of the pump INA226; NaN = empty (caller) */
+  const char *ctrl_mode;       /* "off" / "manual" / "auto"; "off" if NULL  (caller) */
 } pvlog_row_t;
 
 typedef struct {

@@ -460,6 +460,7 @@ fuse in the pump line; flow sensor pulse output → GPIO35 with a pull-up to 3.3
 
 | Command | Does |
 |---|---|
+| `CTRL MANUAL` | **first**: typed `PUMP <percent>` runs only in this mode (control loop, PROPOSAL; default `CTRL OFF` = the pump never runs; kept in NVS) |
 | `PUMP 60` | soft start to 60 % duty (1 s from 0 to 100 %); below `PUMP_D_MIN` (50 %) is refused |
 | `PUMP OFF` | stop now |
 | `PUMP` | state, duty, last V and I, trip reason |
@@ -474,7 +475,8 @@ lowest duty that starts the pump. Expect false dry-run trips until then.
 Files: `/pump_log.csv` (commands, starts, stops, trips), `/PPYYYYMMDD.csv` (per 10 s row in
 which the pump ran or water flowed: duty, V, I, P, state, `flow_pulses`, `flow_Lmin`).
 `flow_Lmin` stays empty until `FLOW_PULSES_PER_L` is measured (pulses counted ÷ litres caught).
-Nothing in the firmware starts the pump by itself.
+Nothing in the firmware starts the pump by itself in `CTRL OFF` or `CTRL MANUAL`; `CTRL AUTO`
+(the control-loop proposal, §16) is refused unless the supervisor's OK is in and the build allows it.
 
 **YF-S401 output, measure first (2 min, multimeter).** Its vendor sheet gives only the levels
 (> 4.5 V high, < 0.5 V low at 5 V), not the output type. Power the sensor from 5 V, signal
@@ -589,6 +591,9 @@ wired as the §11 measurement found; the real perforated hose (§13, spray metho
 tray or gutter that drains into the bucket, so every drop is caught; RO water in
 the supply tank, inlet well under the surface. A kitchen scale (write its model and
 resolution), a stopwatch, RTC set, card in, serial monitor at 115200.
+
+**Mode.** Type `CTRL MANUAL` once (the default `CTRL OFF` refuses `PUMP <percent>`; the mode is
+kept in NVS across reboots). `CTRL OFF` at the end of the session.
 
 **Prime.** `PUMP 100` until water comes out steadily, then `PUMP OFF`. This water is not weighed.
 

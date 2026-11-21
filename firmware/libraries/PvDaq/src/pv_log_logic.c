@@ -24,7 +24,8 @@ static const char HEADER[] =
     "T6,T7,pyr_mV,sens_fail,"
     "f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,"
     "ring_rows,ring_dropped,cycle_ms,"
-    "bat_V";
+    "bat_V,"
+    "ctrl_mode";
 
 const char *pvlog_header(void) { return HEADER; }
 
@@ -505,6 +506,9 @@ int pvlog_format_row(const pvlog_t *L, const pvlog_row_t *r, uint32_t ring_rows,
   put_uint(&t, L->cycle_ms);
   /* appended in CSV v3 */
   put_num(&t, r->bat_v, 3);
+  /* appended in CSV v4 (control loop, PROPOSAL) */
+  put(&t, ",");
+  put(&t, r->ctrl_mode ? r->ctrl_mode : "off");
   return t.overflow ? 0 : t.n;
 }
 
