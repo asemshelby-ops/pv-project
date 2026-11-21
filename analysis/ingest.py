@@ -21,13 +21,19 @@ time, because the detector features (solar geometry) and the day split are local
   * `time_source`       "rtc", or "uptime" for a row the logger wrote without RTC time:
                         its time is rebuilt from `uptime_ms` and the nearest row of the
                         same boot that has a time (good to about 1 s, the RTC's step).
-  * `csv_version`       format of the block the row was read from: 2 = the logger since
-                        2026-11-21 (its blocks start with "# nasim-logger-csv v2"), 1 = the
+  * `csv_version`       format of the block the row was read from: 3 = the logger since
+                        2026-11-21 evening (bat_V added), 2 = CSV v2 (its blocks start with
+                        "# nasim-logger-csv v2"), 1 = the
                         21 columns written from 2026-11-12, 0 = the 16 columns before.
   * `T6`, `T7`, `pyr_mV`, `sens_fail`, `f_T1` ... `f_sd`, `ring_rows`, `ring_dropped`,
     `cycle_ms`          the columns CSV v2 appends (data/schema.py LOGGER_V2_COLUMNS;
                         docs/paper/13-logger-robustness.md). Empty in older files. Decode
                         `sens_fail` with data.schema.decode_sensors / has_sensor_fail.
+  * `bat_V`             CSV v3 (2026-11-21): the 12 V battery's voltage (pump INA226 bus).
+  * `charge_limited`    1 where bat_V stayed >= config.CHARGE_LIMIT_V for more than
+                        config.CHARGE_LIMIT_ROWS rows in a row (a full battery: the PWM
+                        controller cuts the module's current and the module heats); else 0,
+                        also where bat_V is empty.
 Rows whose time cannot be rebuilt (no uptime_ms, or no timed row in the same boot and
 file, as in /nodate.csv) cannot be placed on the time axis: they are left out and
 COUNTED in `df.attrs["rows_without_time"]`, with a warning. `df.attrs["rows_time_rebuilt"]`
@@ -53,7 +59,7 @@ import pandas as pd
 
 import config
 from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS,
-                         LOGGER_V2_COLUMNS, LOGGER_VERSION_PREFIX)
+                         LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
 DAY_FILE = "[0-9]" * 8 + ".csv"
@@ -85,7 +91,7 @@ def read_logger(src, calib=None):
     n_raw = len(raw)
     raw = raw.drop_duplicates().reset_index(drop=True)
     repeated = n_raw - len(raw)
-    for c in LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS:   # blocks older than the column
+    for c in LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS:   # older blocks
         if c not in raw:
             raw[c] = np.nan
     t_utc, source = _row_times(raw)
@@ -111,6 +117,7 @@ def read_logger(src, calib=None):
     df.attrs["rows_duplicate"] = repeated
     df.attrs["rows_time_rebuilt"] = int((df["time_source"] == "uptime").sum())
     df.attrs["rows_malformed"] = malformed
+    df["charge_limited"] = charge_limited(df)
 
     local = df["t_utc"].dt.tz_convert(config.TZ)
     df["date_utc"] = df["t_utc"].dt.strftime("%Y-%m-%d")
@@ -129,6 +136,18 @@ def read_logger(src, calib=None):
     df["segment"] = -1
     df.loc[use, "segment"] = new.cumsum() - 1
     return df
+
+
+def charge_limited(df):
+    """1 where bat_V stayed at or above config.CHARGE_LIMIT_V for more than
+    config.CHARGE_LIMIT_ROWS consecutive rows (a gap of more than 1.5 row periods ends a
+    run), else 0. Empty bat_V counts as below the limit."""
+    v = pd.to_numeric(df["bat_V"], errors="coerce")
+    high = (v >= config.CHARGE_LIMIT_V).fillna(False)
+    gap = df["t_utc"].diff().dt.total_seconds() > 1.5 * config.DT_S
+    run = ((high != high.shift()) | gap).cumsum()
+    length = high.groupby(run).transform("size")
+    return (high & (length > config.CHARGE_LIMIT_ROWS)).astype("int64")
 
 
 def _read_blocks(path):

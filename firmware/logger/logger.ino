@@ -9,7 +9,9 @@
 // CSV v2 (2026-11-21) appends, after status: T6, T7, pyr_mV, sens_fail, one fail counter
 // per sensor (f_T1 ... f_sd), ring_rows, ring_dropped, cycle_ms. The header and the row
 // text are built in PvDaq/src/pv_log_logic.c (pvlog_header, pvlog_format_row); every block
-// of rows starts with the line "# nasim-logger-csv v2" and the header.
+// of rows starts with the line "# nasim-logger-csv v3" and the header. CSV v3 (2026-11-21)
+// appends bat_V: the 12 V battery's voltage, the bus voltage of the pump INA226 (PaHub
+// port 1, in the battery + line), read at every row in every build.
 //
 // ROBUSTNESS (docs/paper/13-logger-robustness.md): what is read, retried, counted and
 // reported is decided in pv_log_logic.c, which is also compiled on the PC and tested with
@@ -126,11 +128,11 @@ pvstore_t store;                  // card first, LittleFS ring behind it (pv_sto
 // live in RTC memory, which a watchdog or software reset does not clear (a power cut
 // does), so the boot after a watchdog reset can say which call did not come back.
 enum Stage : uint32_t { AT_SETUP, AT_IDLE, AT_RTC, AT_PYR20, AT_BME280, AT_PAHUB, AT_INA226,
-                        AT_DS18B20, AT_DETECTORS, AT_STORE, AT_RTC_EDGE, AT_PUMP,
+                        AT_DS18B20, AT_DETECTORS, AT_STORE, AT_RTC_EDGE, AT_PUMP, AT_BATTERY,
                         AT_COUNT };
 const char *const STAGE_NAME[AT_COUNT] = {"setup", "between rows", "DS3231", "PYR20", "BME280",
                                           "PaHub", "INA226", "DS18B20", "detectors",
-                                          "card / LittleFS", "RTC second edge", "pump"};
+                                          "card / LittleFS", "RTC second edge", "pump", "battery INA226"};
 static const uint32_t CRUMB_MAGIC = 0x4E415349;  // "NASI": the words below were written by us
 RTC_NOINIT_ATTR uint32_t crumb_magic;
 RTC_NOINIT_ATTR uint32_t crumb_stage;
@@ -146,7 +148,9 @@ cusum_inc_t det_cusum;            // baseline: CUSUM on the temperature incremen
 int det_doy = -1;                 // day the state of the three detectors belongs to
 uint8_t det_fails = 0;            // rows skipped by the detector in a row
 
-PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // talked to only with ENABLE_PUMP 1
+PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // battery V every row (bat_V);
+                                  // with ENABLE_PUMP 1 also the pump protection's current
+bool pump_ina_single_shot = false;  // the protection put the unit in single-shot mode
 PvPump pump(pump_ina);            // serviced only with ENABLE_PUMP 1
 bool pump_ran = false;            // the pump was on at some time since the last 10 s row
 PvFlow flow;                      // read only with HAS_FLOW 1
@@ -185,7 +189,22 @@ void background() {
   if (ENABLE_PUMP) {
     pump.service();
     pump_ran |= pump.P.d > 0.0f;
+    pump_ina_single_shot |= pump.P.d > 0.0f;
   }
+}
+
+// bat_V: bus voltage of the pump INA226 (battery + line). While the pump runs the protection
+// owns the unit (single-shot readings), so its last reading is used. Otherwise a plain read;
+// after a pump run the unit is started again first, because single-shot mode leaves read()
+// with old values (pv_ina226.h). NaN = no reading. Bounded: I2C time-outs only.
+float batteryVolts() {
+  if (!hub.ok()) return NAN;
+  if (ENABLE_PUMP && pump.P.d > 0.0f) return pump.busV;
+  if (pump_ina_single_shot || !pump_ina.ok()) {
+    pump_ina_single_shot = false;
+    if (!pump_ina.begin()) return NAN;
+  }
+  return pump_ina.read() ? pump_ina.busV : NAN;
 }
 void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms);
 
@@ -396,9 +415,10 @@ void sample(uint32_t n) {
   // again here, at this row. uptime_ms is taken with the timestamp.
   pvlog_row_t row;
   pvlog_read(&plog, &PIO, &row);
-  // The pump unit is started again like the others, but never while the pump runs:
-  // begin() resets the chip, and the protection reads it.
-  if (ENABLE_PUMP && !pump_ina.ok() && hub.ok() && pump.P.d <= 0.0f) pump_ina.begin();
+  // Battery voltage from the pump unit (started again here if needed, never while the pump
+  // runs: begin() resets the chip, and the protection reads it).
+  at(AT_BATTERY);
+  row.bat_v = batteryVolts();
   watchI2C(row.sens_fail);
 
   const bool have_time = row.have_time;
@@ -793,8 +813,8 @@ void setup() {
                   "PUMP_I_DRY_A %.2f A; other protections unchanged\n", (double)PUMP_D_MIN,
                   (double)PUMP_I_DRY_A);
   }
+  if (hub.ok()) pump_ina.begin();  // battery V (bat_V) in every build
   if (ENABLE_PUMP) {
-    if (hub.ok()) pump_ina.begin();
     if (!pump.begin()) Serial.println("# pump: LEDC attach FAILED: the pump is held off");
     Serial.printf("# pump: enabled, off. INA226 pump = %s. Commands: PUMP <percent> | PUMP OFF | "
                   "PUMP RESET | PUMP\n", pump_ina.statusText());

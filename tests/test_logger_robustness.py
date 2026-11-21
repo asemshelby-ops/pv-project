@@ -18,7 +18,7 @@ import random
 
 import pytest
 
-from data.schema import LOGGER_V2_COLUMNS, SENSOR_BITS, STATUS_BITS, decode_sensors
+from data.schema import LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, SENSOR_BITS, STATUS_BITS, decode_sensors
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("logger_sim", ROOT / "firmware/tools/logger_sim.py")
@@ -39,15 +39,15 @@ def measured(row):
 
 # --- CSV row builder ---------------------------------------------------------------------------
 
-def test_header_and_row_have_41_fields_and_only_append_to_the_old_format():
+def test_header_and_row_have_42_fields_and_only_append_to_the_old_format():
     sim = ls.Sim()
     header = sim.header().split(",")
-    assert len(header) == 41 and header[21:] == LOGGER_V2_COLUMNS
+    assert len(header) == 42 and header[21:] == LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
     assert header[20] == "status" and header[0] == "date"
     sim.run(3)
     for line in sim.files["/20261125.csv"][2:]:
-        assert line.count(",") == 40
-    assert sim.files["/20261125.csv"][:2] == ["# nasim-logger-csv v2", sim.header()]
+        assert line.count(",") == 41
+    assert sim.files["/20261125.csv"][:2] == ["# nasim-logger-csv v3", sim.header()]
 
 
 def test_exact_text_of_a_row():
@@ -58,12 +58,13 @@ def test_exact_text_of_a_row():
     r.t[:] = [45.06251, 46.125, 47.5, 48.0, 49.9999, 30.25, 31.5]
     r.ta, r.rh, r.g, r.v, r.i, r.p_el = 30.126, 20.004, 800.4, 18.1236, 5.00004, 90.6172
     r.pyr_mv, r.d, r.alarm, r.sweep_id, r.status, r.sens_fail = 799.6, math.nan, 5, 0, 32, 0
+    r.bat_v = 12.84567
     out = ctypes.create_string_buffer(400)
     n = so.pvlog_format_row(L, ctypes.byref(r), 7, 2, out, 400)
     assert out.value.decode() == (
         "2026-11-25,07:02:03,45.0625,46.1250,47.5000,48.0000,49.9999,30.13,20.00,800,"
         "18.1236,5.0000,90.6172,NaN,0.123457,5,NaN,none,0,123456,32,"
-        "30.2500,31.5000,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,2,0")
+        "30.2500,31.5000,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,2,0,12.846")
     assert n == len(out.value)
     r.d, r.load_mode, r.sweep_id = 0.4612, b"hold", ls.T0_UNIX       # with the load fitted
     so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 400)
@@ -73,14 +74,14 @@ def test_exact_text_of_a_row():
 def test_a_row_with_nothing_measured_keeps_every_comma():
     so, L = ls.lib(), ls.Sim().L
     r = ls.Row()
-    r.p = r.ta = r.rh = r.g = r.v = r.i = r.p_el = r.pyr_mv = r.d = math.nan
+    r.p = r.ta = r.rh = r.g = r.v = r.i = r.p_el = r.pyr_mv = r.d = r.bat_v = math.nan
     r.t[:] = [math.nan] * 7
     r.uptime_ms, r.status = 5000, 31
     out = ctypes.create_string_buffer(400)
     so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 400)
     assert out.value.decode() == (",,,,,,,,,,,,,NaN,,0,NaN,none,0,5000,31,"
-                                  ",,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0")
-    assert out.value.count(b",") == 40
+                                  ",,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,")
+    assert out.value.count(b",") == 41
     assert so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 40) == 0   # too small: refused
 
 
@@ -425,7 +426,7 @@ def test_rows_after_utc_midnight_go_to_the_next_day_file():
     assert [r["_path"] for r in rows] == ["/20261125.csv"] * 2 + ["/20261126.csv"] * 2
     assert [(r["date"], r["time"]) for r in rows[1:3]] == [("2026-11-25", "23:59:50"),
                                                            ("2026-11-26", "00:00:00")]
-    assert sim.files["/20261126.csv"][:2] == ["# nasim-logger-csv v2", sim.header()]
+    assert sim.files["/20261126.csv"][:2] == ["# nasim-logger-csv v3", sim.header()]
 
 
 def test_one_wrong_rtc_read_is_refused_and_does_not_create_a_stray_day_file():
@@ -498,7 +499,7 @@ def test_the_simulated_card_loads_with_the_analysis_loader(tmp_path):
     for path, lines in sim.files.items():
         (tmp_path / path.lstrip("/")).write_text("\r\n".join(lines) + "\r\n", newline="")
     df = ingest.read_logger(tmp_path)
-    assert len(df) == 12 and (df["csv_version"] == 2).all() and df.attrs["rows_malformed"] == 0
+    assert len(df) == 12 and (df["csv_version"] == 3).all() and df.attrs["rows_malformed"] == 0
     assert df["T3"].isna().sum() == 6 and df["T2"].notna().all()
     assert list(df["f_T3"]) == [0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 6, 6]
     assert decode_sensors(df["sens_fail"].iloc[4]) == ["T3"]
@@ -550,7 +551,7 @@ def test_no_card_at_boot_then_inserted():
     sim.run(8, lambda k, r: setattr(r, "card_in", k >= 5))
     assert [r["_where"] for r in sim.rows] == ["ring"] * 5 + ["sd"] * 3
     assert uptimes(sim) == grid(8)
-    assert sim.files["/20261125.csv"][:2] == ["# nasim-logger-csv v2", sim.header()]
+    assert sim.files["/20261125.csv"][:2] == ["# nasim-logger-csv v3", sim.header()]
     assert sim.events()[0] == ("sd_lost", "no card at boot: lines go to the LittleFS buffer")
 
 
@@ -595,9 +596,9 @@ def test_a_half_written_line_cannot_join_the_next_row():
     sim = ls.Sim()
     sim.run(6, lambda k, r: setattr(r, "card_torn_appends", 1 if k == 3 else 0))
     lines = sim.files["/20261125.csv"]
-    whole = [l for l in lines if l.count(",") == 40 and l[:2] == "20"]
+    whole = [l for l in lines if l.count(",") == 41 and l[:2] == "20"]
     assert [int(l.split(",")[19]) for l in whole] == grid(6)     # every row whole, once
-    torn = [l for l in lines if l[:2] == "20" and l.count(",") != 40]
+    torn = [l for l in lines if l[:2] == "20" and l.count(",") != 41]
     assert len(torn) == 1 and whole[3].startswith(torn[0])       # the fragment stands alone
 
 
@@ -760,7 +761,7 @@ def test_an_outage_over_utc_midnight_fills_both_day_files():
     assert uptimes(sim, "/20261125.csv") == grid(4)
     assert uptimes(sim, "/20261126.csv") == grid(8, first=4)
     for path in ("/20261125.csv", "/20261126.csv"):
-        assert sim.files[path][:2] == ["# nasim-logger-csv v2", sim.header()]
+        assert sim.files[path][:2] == ["# nasim-logger-csv v3", sim.header()]
 
 
 def test_a_day_file_begun_by_older_firmware_gets_a_new_block_not_mixed_rows(tmp_path):
@@ -772,10 +773,10 @@ def test_a_day_file_begun_by_older_firmware_gets_a_new_block_not_mixed_rows(tmp_
     sim = ls.Sim(rig)
     sim.run(3)
     lines = sim.files["/20261125.csv"]
-    assert lines[:4] == [old_header, old_row, "# nasim-logger-csv v2", sim.header()]
+    assert lines[:4] == [old_header, old_row, "# nasim-logger-csv v3", sim.header()]
     (tmp_path / "20261125.csv").write_bytes(bytes(rig.card["/20261125.csv"]))
     df = ingest.read_logger(tmp_path)
-    assert list(df["csv_version"]) == [1, 2, 2, 2] and df.attrs["rows_malformed"] == 0
+    assert list(df["csv_version"]) == [1, 3, 3, 3] and df.attrs["rows_malformed"] == 0
 
 
 def test_garbage_in_a_ring_segment_is_skipped_and_counted():

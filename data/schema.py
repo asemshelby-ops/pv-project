@@ -33,7 +33,7 @@ STATUS_BITS = {
 # are older: 16 columns (version 0) or 21 (version 1). analysis/ingest.py puts the version
 # of each row in the column `csv_version`.
 LOGGER_VERSION_PREFIX = "# nasim-logger-csv v"
-LOGGER_CSV_VERSION = 2
+LOGGER_CSV_VERSION = 3
 
 # Sensor numbers: bit n of `sens_fail` = that sensor failed at the row, and the order of
 # the fail-counter columns. Must equal the PV_SENSOR_* definitions in pv_status.h.
@@ -55,6 +55,12 @@ FAIL_COUNTER_COLUMNS = [f"f_{name}" for name in SENSOR_BITS]   # failed rows sin
 # to give up since it was last empty; cycle_ms: how long the row BEFORE this one took.
 LOGGER_V2_COLUMNS = ["T6", "T7", "pyr_mV", "sens_fail", *FAIL_COUNTER_COLUMNS,
                      "ring_rows", "ring_dropped", "cycle_ms"]
+
+# CSV v3 (2026-11-21): appended after cycle_ms. bat_V: the 12 V battery's voltage, the bus
+# voltage of the pump INA226 (PaHub port 1), read at every row; empty = no reading. With
+# the daily PWM charge controller a full battery makes the controller cut the module's
+# current, which heats the module: analysis/ingest.py flags those rows (charge_limited).
+LOGGER_V3_COLUMNS = ["bat_V"]
 
 # Bits of the `alarm` column: one bit per on-board detector, name -> bit number. A row
 # reads 0 (no alarm) or the sum of the detectors that alarmed at it: 1 = NASIM-GBT only,

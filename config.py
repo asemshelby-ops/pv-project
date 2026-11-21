@@ -84,6 +84,14 @@ GAMMA_P = -0.004            # [EST] illustrative -0.4 %/degC, NOT this module's 
 # central value with both bounds beside it. Never present these as measured.
 GAMMA_LIT = -0.0040                   # [ASSUMPTION] central, inside the literature range
 GAMMA_LIT_RANGE = (-0.0030, -0.0050)  # [LIT range, widened to -0.50] sensitivity bounds
+
+# --- Battery and charge controller (decision 2026-11-21, supervisor) -------------
+# Daily load: PWM charge controller + 12 V 9 Ah battery + 12 V lamp. When the battery is
+# full the controller cuts the module's current: the module heats for an electrical reason.
+# analysis/ingest.py flags a row charge_limited = 1 when bat_V (CSV v3) stays at or above
+# CHARGE_LIMIT_V for more than CHARGE_LIMIT_ROWS rows in a row.
+CHARGE_LIMIT_V = 13.7                 # [ASSUMPTION] V; set from the controller's manual
+CHARGE_LIMIT_ROWS = 2                 # rows; a run of 3 or more is flagged
 BETA_VMP = -0.0035          # [ASSUMPTION] Vmp temperature coefficient, 1/degC
 VMP_LOG_G = 0.05            # [ASSUMPTION] Vmp change per ln(G/1000)
 CELL_MINUS_BACK_C = 3.0     # [LIT] cell - back-sheet ~3 degC at 1000 W/m2

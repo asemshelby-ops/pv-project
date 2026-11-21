@@ -14,7 +14,7 @@ import pathlib
 from dataclasses import asdict, dataclass
 
 from data.schema import (ALARM_BITS, BACK_SENSORS, COLUMNS, LOGGER_EXTRA_COLUMNS,
-                         LOGGER_V2_COLUMNS, SENSOR_BITS, STATUS_BITS)
+                         LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, SENSOR_BITS, STATUS_BITS)
 
 # The row formats a file can have. The logger wrote FORMAT_OLD until 2026-11-12, FORMAT_NEW
 # from then on and writes FORMAT_V2 (CSV v2: 20 more columns appended) since 2026-11-21;
@@ -25,7 +25,8 @@ FORMAT_SCHEMA = list(COLUMNS)
 FORMAT_OLD = FORMAT_SCHEMA + ["p", "alarm"]
 FORMAT_NEW = FORMAT_OLD + list(LOGGER_EXTRA_COLUMNS)
 FORMAT_V2 = FORMAT_NEW + list(LOGGER_V2_COLUMNS)
-FORMATS = {len(f): f for f in (FORMAT_SCHEMA, FORMAT_OLD, FORMAT_NEW, FORMAT_V2)}
+FORMAT_V3 = FORMAT_V2 + list(LOGGER_V3_COLUMNS)   # CSV v3 (2026-11-21): + bat_V, not a tag yet
+FORMATS = {len(f): f for f in (FORMAT_SCHEMA, FORMAT_OLD, FORMAT_NEW, FORMAT_V2, FORMAT_V3)}
 
 LOAD_MODES = {  # the `load_mode` column (docs/paper/07 sec. 7)
     "none": "no load fitted",
@@ -329,6 +330,7 @@ def tag_list_markdown():
         "",
         "| Format | Columns | Header |",
         "|---|---|---|",
+        f"| CSV v3 (logger since 2026-11-21 evening: + bat_V) | {len(FORMAT_V3)} | `{','.join(FORMAT_V3)}` |",
         f"| CSV v2 (logger since 2026-11-21) | {len(FORMAT_V2)} | `{','.join(FORMAT_V2)}` |",
         f"| new (logger since 2026-11-12) | {len(FORMAT_NEW)} | `{','.join(FORMAT_NEW)}` |",
         f"| old (logger before 2026-11-12) | {len(FORMAT_OLD)} | `{','.join(FORMAT_OLD)}` |",

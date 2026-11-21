@@ -23,7 +23,8 @@ static const char HEADER[] =
     "D,load_mode,sweep_id,uptime_ms,status,"
     "T6,T7,pyr_mV,sens_fail,"
     "f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,"
-    "ring_rows,ring_dropped,cycle_ms";
+    "ring_rows,ring_dropped,cycle_ms,"
+    "bat_V";
 
 const char *pvlog_header(void) { return HEADER; }
 
@@ -339,7 +340,7 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
   int ok;
   memset(r, 0, sizeof(*r));
   r->p = (double)NAN;
-  r->ta = r->rh = r->g = r->v = r->i = r->p_el = r->pyr_mv = r->d = NAN;
+  r->ta = r->rh = r->g = r->v = r->i = r->p_el = r->pyr_mv = r->d = r->bat_v = NAN;
   for (int k = 0; k < PVLOG_N_T; k++) r->t[k] = NAN;
   L->cycle_start_ms = r->uptime_ms = io->millis(io->ctx);
 
@@ -502,6 +503,8 @@ int pvlog_format_row(const pvlog_t *L, const pvlog_row_t *r, uint32_t ring_rows,
   put_uint(&t, ring_rows);
   put_uint(&t, ring_dropped);
   put_uint(&t, L->cycle_ms);
+  /* appended in CSV v3 */
+  put_num(&t, r->bat_v, 3);
   return t.overflow ? 0 : t.n;
 }
 
