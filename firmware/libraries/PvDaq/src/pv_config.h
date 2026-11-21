@@ -131,6 +131,19 @@ constexpr uint32_t PUMP_INA_FAIL_LIMIT = 3;    // failed readings in a row that 
 constexpr uint8_t CTRL_ARMS[] = {0, 30, 50, 70, 100};   // percent duty; 0 = no spray (control)
 constexpr uint32_t CTRL_SPRAY_S = 60;          // [ASSUMPTION] length of one event, soft start
                                                // included; to be set from the cooling tests
+// Gates and caps (pv_ctrl_logic.h). An alarm that fails one is logged as skipped, uses no arm.
+constexpr uint32_t CTRL_LOCKOUT_MIN = 15;      // [ASSUMPTION] no new event this long after the
+                                               // last one's spray: the re-heat after its own
+                                               // cooling (thermal tau ~6 min) is not a spike
+constexpr float CTRL_G_MIN = 400.0f;           // [ASSUMPTION] W/m2: below it a spike costs little
+constexpr float CTRL_BAT_MIN_V = 12.2f;        // [ASSUMPTION] resting voltage of a 12 V AGM at
+                                               // roughly half charge; not from our battery's sheet
+constexpr uint32_t CTRL_MAX_EVENTS_DAY = 12;   // [ASSUMPTION] events per UTC day, every arm
+constexpr uint32_t CTRL_MAX_SPRAY_S_DAY = 900; // [ASSUMPTION] spray seconds per UTC day
+constexpr uint32_t CTRL_FLOW_CHECK_S = 15;     // [ASSUMPTION] spraying this long with no flow
+                                               // pulse = no flow (above PUMP_PRIME_MS 10 s)
+constexpr uint32_t CTRL_MARK_VALID_MIN = 30;   // [ASSUMPTION] a marker press tags an alarm
+                                               // this long after it (shade test ~20 min)
 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures

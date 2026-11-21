@@ -116,6 +116,7 @@ int ctrl_load(ctrl_t *C, const void *blob, uint32_t n) {
 
 const char *ctrl_auto_refusal(const ctrl_t *C) {
   if (C->s.n_arms < 2) return "no arms set (ARMS)";
+  if (!C->cfg.has_flow) return "AUTO needs the flow sensor (HAS_FLOW 1): litres and the no-flow stop";
   for (int k = 0; k < C->s.n_arms; k++)
     if (C->s.arm_pct[k] > 0 && C->s.arm_pct[k] < C->cfg.d_min * 100.0f - 1e-3f)
       return "an arm is below the pump's lowest running duty PUMP_D_MIN: change ARMS, or set "
@@ -130,39 +131,74 @@ int ctrl_next_arm(const ctrl_t *C) {
   return order[C->s.pos];
 }
 
-static void skip(ctrl_event_t *ev, uint32_t now_ms, float score, uint32_t why) {
+/* The record of an alarm as it arrived (no arm yet). */
+static void record(ctrl_event_t *ev, const ctrl_in_t *in, uint32_t controlled) {
   memset(ev, 0, sizeof(*ev));
   ev->arm = -1;
-  ev->start_ms = now_ms;
-  ev->score = score;
-  ev->skip = why;
+  ev->start_ms = in->now_ms;
+  ev->unix_s = in->have_time ? in->unix_s : 0;
+  ev->score = in->score;
+  ev->g = in->g;
+  ev->bat_v = in->bat_v;
+  ev->controlled = controlled;
 }
 
-int ctrl_alarm(ctrl_t *C, int mode, uint32_t now_ms, float score, ctrl_event_t *ev) {
+static uint32_t spray_s_planned(const ctrl_t *C) { return (C->cfg.spray_ms + 999u) / 1000u; }
+
+/* The first gate that fails, CTRL_SKIP_NONE if all hold. None of them looks at the arm. */
+static uint32_t gate(ctrl_t *C, const ctrl_in_t *in) {
+  if (C->active) return CTRL_SKIP_BUSY;
+  if (!in->have_time) return CTRL_SKIP_NO_TIME;
+  const uint32_t day = in->unix_s / 86400u;
+  if (day != C->s.day) {  /* a new UTC day: the caps start again */
+    C->s.day = day;
+    C->s.events_day = C->s.spray_ms_day = 0;
+    C->dirty = 1;
+  }
+  if (in->unix_s < C->s.lock_until_s) return CTRL_SKIP_LOCKOUT;
+  if (C->s.events_day >= C->cfg.max_events_day) return CTRL_SKIP_CAP_EVENTS;
+  if ((uint64_t)C->s.spray_ms_day + C->cfg.spray_ms > (uint64_t)C->cfg.max_spray_s_day * 1000u)
+    return CTRL_SKIP_CAP_SPRAY;
+  if (!(in->g >= C->cfg.g_min)) return CTRL_SKIP_G_LOW;          /* NaN fails too */
+  if (!(in->bat_v >= C->cfg.bat_min_v)) return CTRL_SKIP_BAT_LOW;
+  if (in->pump_fault) return CTRL_SKIP_PUMP_FAULT;
+  if (C->cfg.has_flow && (!in->flow_ok || C->flow_fault)) return CTRL_SKIP_FLOW;
+  return CTRL_SKIP_NONE;
+}
+
+int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
   if (mode != CTRL_AUTO || ctrl_auto_refusal(C)) return CTRL_IGNORED;
-  if (C->active) {
-    skip(ev, now_ms, score, CTRL_SKIP_BUSY);
+  /* the marker tag belongs to this alarm, started or skipped, if it is recent enough */
+  const uint32_t controlled = C->mark_pending && in->now_ms - C->mark_ms <= C->cfg.mark_valid_ms;
+  C->mark_pending = 0;
+  const uint32_t why = gate(C, in);
+  if (why != CTRL_SKIP_NONE) {
+    record(ev, in, controlled);
+    ev->skip = why;
     return CTRL_SKIPPED;
   }
   ctrl_event_t *e = &C->ev;
-  memset(e, 0, sizeof(*e));
+  record(e, in, controlled);
   e->arm = ctrl_next_arm(C);
   e->pct = C->s.arm_pct[e->arm];
   e->block = C->s.block;
   e->pos = C->s.pos;
   e->seed = C->s.seed;
   e->id = C->s.next_event_id++;
-  e->start_ms = now_ms;
-  e->score = score;
-  /* the arm is used up now, before the pump runs: saved by the caller (dirty) */
+  /* the arm is used up now, before the pump runs: saved by the caller (dirty). The lockout
+   * and the caps are booked now too, so a reboot during the event cannot lift them. */
   if (++C->s.pos >= C->s.n_arms) {
     C->s.pos = 0;
     C->s.block++;
   }
   C->s.open_event = e->id;
+  C->s.lock_until_s = in->unix_s + spray_s_planned(C) + C->cfg.lockout_s;
+  C->s.events_day++;
+  if (e->pct > 0) C->s.spray_ms_day += C->cfg.spray_ms;
   C->dirty = 1;
   C->active = 1;
-  C->last_ms = now_ms;
+  C->last_ms = in->now_ms;
+  C->flow_start = in->flow_pulses;
   C->duty = (float)e->pct / 100.0f;
   *ev = *e;
   return CTRL_STARTED;
@@ -173,18 +209,37 @@ static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
   C->active = 0;
   C->duty = 0.0f;
   C->s.open_event = 0;
+  if (C->ev.pct > 0 && C->s.spray_ms_day >= C->cfg.spray_ms)  /* planned -> what ran */
+    C->s.spray_ms_day = C->s.spray_ms_day - C->cfg.spray_ms + C->ev.sprayed_ms;
   C->dirty = 1;
   *done = C->ev;
 }
 
-int ctrl_service(ctrl_t *C, uint32_t now_ms, int pump_on, ctrl_event_t *done) {
+int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
   if (!C->active) return 0;
-  if (pump_on) C->ev.sprayed_ms += now_ms - C->last_ms;  /* wrap-around safe */
-  C->last_ms = now_ms;
-  if (now_ms - C->ev.start_ms < C->cfg.spray_ms) return 0;
+  if (t->pump_on) C->ev.sprayed_ms += t->now_ms - C->last_ms;  /* wrap-around safe */
+  C->last_ms = t->now_ms;
+  if (C->ev.pct > 0 && t->pump_fault) {
+    finish(C, CTRL_END_PUMP_FAULT, done);
+    return 1;
+  }
+  if (C->ev.pct > 0 && C->cfg.has_flow && C->ev.sprayed_ms >= C->cfg.flow_check_ms &&
+      t->flow_pulses == C->flow_start) {
+    C->flow_fault = 1;  /* latched: no new event until PUMP RESET */
+    finish(C, CTRL_END_NO_FLOW, done);
+    return 1;
+  }
+  if (t->now_ms - C->ev.start_ms < C->cfg.spray_ms) return 0;
   finish(C, CTRL_END_DONE, done);
   return 1;
 }
+
+void ctrl_mark(ctrl_t *C, uint32_t now_ms) {
+  C->mark_pending = 1;
+  C->mark_ms = now_ms;
+}
+
+void ctrl_clear_fault(ctrl_t *C) { C->flow_fault = 0; }
 
 int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
   if (!C->active) return 0;
@@ -195,12 +250,15 @@ int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
 
 const char *ctrl_end_text(uint32_t why) {
   static const char *const T[CTRL_END_N] = {"", "done", "mode change", "operator stop",
-                                            "reboot"};
+                                            "reboot", "pump fault", "no flow"};
   return why < CTRL_END_N ? T[why] : "?";
 }
 
 const char *ctrl_skip_text(uint32_t why) {
-  static const char *const T[CTRL_SKIP_N] = {"", "event running"};
+  static const char *const T[CTRL_SKIP_N] = {"", "event running", "no RTC time", "lockout",
+                                             "daily event cap", "daily spray cap",
+                                             "irradiance below G_MIN", "battery below BAT_MIN",
+                                             "pump fault", "flow sensor or no-flow stop"};
   return why < CTRL_SKIP_N ? T[why] : "?";
 }
 

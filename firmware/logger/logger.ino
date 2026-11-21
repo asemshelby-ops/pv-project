@@ -54,6 +54,10 @@
 // In AUTO a NASIM alarm takes the next arm of the randomized design (ARMS; block
 // randomization, seed and position kept in NVS key "ctrl_state") and runs the pump at that
 // arm's duty for CTRL_SPRAY_S with the pump's soft start; arm 0 = an event without spray.
+// Only if every gate holds (pv_config.h control block): no lockout, daily caps not reached,
+// irradiance >= CTRL_G_MIN, bat_V >= CTRL_BAT_MIN_V, pump not tripped, flow sensor answering.
+// Otherwise the alarm is logged as skipped with its reason. A pump trip or no flow ends an
+// event. The marker button in AUTO tags the next alarm as a controlled spike (shade cloth).
 //
 // SAFETY: the pump output is held LOW while ENABLE_PUMP is 0; with ENABLE_PUMP 1 it starts
 // LOW, and in modes OFF and MANUAL nothing in this sketch pumps by itself (no alarm, no
@@ -255,7 +259,7 @@ float batteryVolts() {
   return pump_ina.read() ? pump_ina.busV : NAN;
 }
 void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms);
-void ctrlAlarm(float score);
+void ctrlAlarm(const pvlog_row_t &row, float score);
 
 // ---- the driver table of pv_log_logic.c: each function is one bounded driver call -------------
 // Longest time each can take is listed in docs/paper/13-logger-robustness.md, section 2.
@@ -524,7 +528,7 @@ void sample(uint32_t n) {
   // keep their defaults (NaN, 0): the logger controls no load.
   row.load_mode = loadModeText(load_mode);
   row.ctrl_mode = ctrl_mode_text(ctrl_mode);
-  if (alarm & NASIM_ALARM_NASIM) ctrlAlarm((float)p);  // acts only in CTRL AUTO
+  if (alarm & NASIM_ALARM_NASIM) ctrlAlarm(row, (float)p);  // acts only in CTRL AUTO
   row.p = p;
   row.alarm = alarm;
 #if HAS_ANEMOMETER
@@ -616,6 +620,10 @@ void logMarker() {
   uint32_t ms = mark_ms;
   mark_ms = 0;
   writeMarker(ms, nullptr);
+  if (ctrl_mode == CTRL_AUTO) {  // in AUTO the button also says: a controlled spike starts
+    ctrl_mark(&ctrl, ms);
+    pvlog_event(&plog, "ctrl_mark", "marker in AUTO: the next alarm is a controlled spike");
+  }
 }
 
 // One event line (mode change, trip, command) to Serial and to an event file on the card.
@@ -646,30 +654,52 @@ void ctrlEndEvent(const ctrl_event_t &e) {
   pumpLog(text);
 }
 
-// A NASIM alarm at a row: in AUTO the next arm starts (or the alarm is logged as skipped).
-void ctrlAlarm(float score) {
+bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok(); }
+uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
+
+// A NASIM alarm at a row: in AUTO the next arm starts, or the alarm is logged as skipped with
+// the first gate that failed (pv_ctrl_logic.c). The gates use this row's readings.
+void ctrlAlarm(const pvlog_row_t &row, float score) {
+  ctrl_in_t in = {};
+  in.now_ms = millis();
+  in.have_time = row.have_time;
+  in.unix_s = row.unix_s;
+  in.score = score;
+  in.g = row.g;
+  in.bat_v = row.bat_v;
+  in.pump_fault = ENABLE_PUMP ? pumpFault() : 1;
+  in.flow_ok = HAS_FLOW && flow.ok();
+  in.flow_pulses = flowCount();
   ctrl_event_t e;
-  const int r = ctrl_alarm(&ctrl, ctrl_mode, millis(), score, &e);
+  const int r = ctrl_alarm(&ctrl, ctrl_mode, &in, &e);
   saveCtrl();  // the arm is used up in NVS before the pump is asked to run
-  char text[120];
+  char text[128];
   if (r == CTRL_STARTED) {
-    snprintf(text, sizeof(text), "id %lu start: arm %ld = %u %%; block %lu pos %lu; seed %lu; "
-             "score %.3f", (unsigned long)e.id, (long)e.arm, (unsigned)e.pct,
-             (unsigned long)e.block, (unsigned long)e.pos, (unsigned long)e.seed, (double)score);
+    snprintf(text, sizeof(text), "id %lu start (%s): arm %ld = %u %%; block %lu pos %lu; "
+             "seed %lu; score %.3f", (unsigned long)e.id, e.controlled ? "controlled" : "natural",
+             (long)e.arm, (unsigned)e.pct, (unsigned long)e.block, (unsigned long)e.pos,
+             (unsigned long)e.seed, (double)score);
     pvlog_event(&plog, "ctrl_event", text);
     pumpLog(text);
     if (ENABLE_PUMP && ctrl.duty > 0.0f) pump.request(ctrl.duty);  // the pump's soft start
   } else if (r == CTRL_SKIPPED) {
-    snprintf(text, sizeof(text), "alarm skipped: %s; score %.3f", ctrl_skip_text(e.skip),
-             (double)score);
+    snprintf(text, sizeof(text), "alarm skipped (%s): %s; score %.3f; G %.0f; bat_V %.2f",
+             e.controlled ? "controlled" : "natural", ctrl_skip_text(e.skip), (double)score,
+             (double)e.g, (double)e.bat_v);
     pvlog_event(&plog, "ctrl_skip", text);
   }
 }
 
-// Every loop pass (ENABLE_PUMP 1): the running event's clock; at its end the pump stops.
+// Every loop pass (ENABLE_PUMP 1): the running event's clock, the pump-fault and no-flow
+// stops; at its end the pump stops. The pump protection itself runs in pumpLoop() first.
 void ctrlLoop() {
+  ctrl_tick_t t = {};
+  t.now_ms = millis();
+  t.pump_on = pump.P.d > 0.0f;
+  t.pump_fault = pump.P.state == PUMP_TRIP;
+  t.flow_pulses = flowCount();
   ctrl_event_t e;
-  if (ctrl_service(&ctrl, millis(), pump.P.d > 0.0f, &e)) {
+  if (ctrl_service(&ctrl, &t, &e)) {
     pump.off();
     ctrlEndEvent(e);
   }
@@ -744,6 +774,7 @@ void pumpCommand(const char *c) {
     pumpLog("command PUMP OFF");
   } else if (!strcmp(c, "RESET")) {
     pump.clear();
+    ctrl_clear_fault(&ctrl);  // the controller's no-flow latch too
     pumpLog("command PUMP RESET");
   } else if (isdigit((unsigned char)*c)) {
     const float d = constrain(atol(c), 0L, 100L) / 100.0f;
@@ -996,7 +1027,10 @@ void setup() {
     pvlog_event(&plog, "load_mode", text);
     // The controller's design (arms, seed, block, position): the saved one, or a new design
     // with the default arms and a new seed. An event the reset cut short is reported once.
-    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u, PUMP_D_MIN};
+    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u, PUMP_D_MIN, HAS_FLOW, CTRL_LOCKOUT_MIN * 60u,
+                             CTRL_G_MIN, CTRL_BAT_MIN_V, CTRL_MAX_EVENTS_DAY,
+                             CTRL_MAX_SPRAY_S_DAY, CTRL_FLOW_CHECK_S * 1000u,
+                             CTRL_MARK_VALID_MIN * 60000u};
     ctrl_init(&ctrl, &ccfg);
     ctrl_saved_t blob;
     const bool loaded = nvs_ok && nvs.getBytes("ctrl_state", &blob, sizeof(blob)) == sizeof(blob) &&

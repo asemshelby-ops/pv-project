@@ -38,6 +38,12 @@ bool PvFlow::begin() {
   return setStatus(PvStatus::Ok, filtered ? "" : "no glitch filter");
 }
 
+uint32_t PvFlow::runningCount() {
+  int count = 0;
+  if (!unit_ || pcnt_unit_get_count(unit_, &count) != ESP_OK) return totalPulses;
+  return totalPulses + flow_pulses_since(count, last_count_, LIMIT);
+}
+
 bool PvFlow::read() {
   int count = 0;
   if (!unit_ || pcnt_unit_get_count(unit_, &count) != ESP_OK) {

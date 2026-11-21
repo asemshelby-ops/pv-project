@@ -18,28 +18,53 @@ MAX_ARMS = 8
 
 class Saved(ctypes.Structure):          # mirrors ctrl_saved_t (pv_ctrl_logic.h), same order
     _fields_ = [("magic", u32), ("seed", u32), ("block", u32), ("pos", u32),
-                ("next_event_id", u32), ("open_event", u32), ("n_arms", u8),
+                ("next_event_id", u32), ("open_event", u32), ("lock_until_s", u32),
+                ("day", u32), ("events_day", u32), ("spray_ms_day", u32), ("n_arms", u8),
                 ("arm_pct", u8 * MAX_ARMS), ("pad", u8 * 3)]
 
 
 class Cfg(ctypes.Structure):            # mirrors ctrl_cfg_t
-    _fields_ = [("spray_ms", u32), ("d_min", f32)]
+    _fields_ = [("spray_ms", u32), ("d_min", f32), ("has_flow", u32), ("lockout_s", u32),
+                ("g_min", f32), ("bat_min_v", f32), ("max_events_day", u32),
+                ("max_spray_s_day", u32), ("flow_check_ms", u32), ("mark_valid_ms", u32)]
+
+
+class In(ctypes.Structure):             # mirrors ctrl_in_t
+    _fields_ = [("now_ms", u32), ("unix_s", u32), ("have_time", i32), ("score", f32),
+                ("g", f32), ("bat_v", f32), ("pump_fault", i32), ("flow_ok", i32),
+                ("flow_pulses", u32)]
+
+
+class Tick(ctypes.Structure):           # mirrors ctrl_tick_t
+    _fields_ = [("now_ms", u32), ("pump_on", i32), ("pump_fault", i32), ("flow_pulses", u32)]
 
 
 class Event(ctypes.Structure):          # mirrors ctrl_event_t
     _fields_ = [("id", u32), ("arm", i32), ("pct", u32), ("block", u32), ("pos", u32),
-                ("seed", u32), ("start_ms", u32), ("score", f32), ("sprayed_ms", u32),
+                ("seed", u32), ("start_ms", u32), ("unix_s", u32), ("score", f32),
+                ("g", f32), ("bat_v", f32), ("controlled", u32), ("sprayed_ms", u32),
                 ("end", u32), ("skip", u32)]
 
 
 class Ctrl(ctypes.Structure):           # mirrors ctrl_t
     _fields_ = [("cfg", Cfg), ("s", Saved), ("dirty", u32), ("interrupted", u32),
-                ("active", u32), ("duty", f32), ("last_ms", u32), ("ev", Event)]
+                ("active", u32), ("duty", f32), ("last_ms", u32), ("flow_fault", u32),
+                ("flow_start", u32), ("mark_pending", u32), ("mark_ms", u32), ("ev", Event)]
 
 
 OFF, MANUAL, AUTO = 0, 1, 2
 IGNORED, STARTED, SKIPPED = 0, 1, 2
-END = {0: "", 1: "done", 2: "mode change", 3: "operator stop", 4: "reboot"}
+END = {0: "", 1: "done", 2: "mode change", 3: "operator stop", 4: "reboot", 5: "pump fault",
+       6: "no flow"}
+SKIP = {0: "", 1: "busy", 2: "no_time", 3: "lockout", 4: "cap_events", 5: "cap_spray",
+        6: "g_low", 7: "bat_low", 8: "pump_fault", 9: "flow"}
+
+# The defaults of pv_config.h (the control-loop block). Every one is an [ASSUMPTION]; d_min
+# here is 0.30, NOT the firmware's assumed 0.50: with 0.50 the 30 % arm refuses AUTO, so the
+# simulation stands for the case "the bucket test found that 30 % runs the pump".
+DEFAULTS = dict(spray_s=60.0, d_min=0.30, has_flow=1, lockout_min=15.0, g_min=400.0,
+                bat_min_v=12.2, max_events_day=12, max_spray_s_day=900, flow_check_s=15.0,
+                mark_valid_min=30.0)
 
 
 def find_gcc():
@@ -71,8 +96,10 @@ def lib():
     so.ctrl_auto_refusal.argtypes = [P]
     so.ctrl_block_order.argtypes = [u32, u32, ctypes.c_int, ctypes.POINTER(u8)]
     so.ctrl_next_arm.argtypes = [P]
-    so.ctrl_alarm.argtypes = [P, ctypes.c_int, u32, f32, E]
-    so.ctrl_service.argtypes = [P, u32, ctypes.c_int, E]
+    so.ctrl_alarm.argtypes = [P, ctypes.c_int, ctypes.POINTER(In), E]
+    so.ctrl_service.argtypes = [P, ctypes.POINTER(Tick), E]
+    so.ctrl_mark.argtypes = [P, u32]
+    so.ctrl_clear_fault.argtypes = [P]
     so.ctrl_abort.argtypes = [P, u32, u32, E]
     for f in (so.ctrl_arms_error_text, so.ctrl_auto_refusal, so.ctrl_end_text, so.ctrl_skip_text):
         f.restype = ctypes.c_char_p
@@ -90,9 +117,16 @@ class Controller:
     """One ctrl_t, as the logger holds it. `saved` is the NVS blob (bytes) after the last
     save: the logger writes it whenever the logic sets `dirty`."""
 
-    def __init__(self, arms=(0, 30, 50, 70, 100), seed=1, spray_s=60.0, d_min=0.30, so=None):
+    def __init__(self, arms=(0, 30, 50, 70, 100), seed=1, so=None, **cfg):
         self.so = so or lib()
-        self.cfg = Cfg(spray_ms=int(round(spray_s * 1000)), d_min=d_min)
+        k = {**DEFAULTS, **cfg}
+        self.kw = k
+        self.cfg = Cfg(spray_ms=int(round(k["spray_s"] * 1000)), d_min=k["d_min"],
+                       has_flow=k["has_flow"], lockout_s=int(round(k["lockout_min"] * 60)),
+                       g_min=k["g_min"], bat_min_v=k["bat_min_v"],
+                       max_events_day=k["max_events_day"], max_spray_s_day=k["max_spray_s_day"],
+                       flow_check_ms=int(round(k["flow_check_s"] * 1000)),
+                       mark_valid_ms=int(round(k["mark_valid_min"] * 60000)))
         self.C = Ctrl()
         self.so.ctrl_init(ctypes.byref(self.C), ctypes.byref(self.cfg))
         if arms is not None:
@@ -112,25 +146,43 @@ class Controller:
             self.C.dirty = 0
 
     @classmethod
-    def reboot(cls, blob, spray_s=60.0, d_min=0.30, so=None):
+    def reboot(cls, blob, so=None, **cfg):
         """A board restart: a fresh ctrl_t and the blob read back from NVS."""
-        c = cls(arms=None, spray_s=spray_s, d_min=d_min, so=so)
+        c = cls(arms=None, so=so, **cfg)
         buf = ctypes.create_string_buffer(blob, len(blob))
         assert c.so.ctrl_load(ctypes.byref(c.C), buf, len(blob)) == 1
         c.save()
         return c
 
-    def alarm(self, now_ms, score=0.9, mode=AUTO):
+    def alarm(self, now_ms, score=0.9, mode=AUTO, unix_s=None, g=800.0, bat_v=12.8,
+              pump_fault=False, flow_ok=True, flow_pulses=0):
+        """unix_s None: a UTC time made from now_ms (day 2026-11-25 06:00 UTC + now_ms)."""
+        if unix_s is None:
+            unix_s = 1795586400 + now_ms // 1000
+        x = In(now_ms=now_ms % 2 ** 32, unix_s=max(unix_s, 0), have_time=int(unix_s > 0),
+               score=score, g=g, bat_v=bat_v, pump_fault=int(pump_fault), flow_ok=int(flow_ok),
+               flow_pulses=flow_pulses)
         ev = Event()
-        r = self.so.ctrl_alarm(ctypes.byref(self.C), mode, now_ms, score, ctypes.byref(ev))
+        r = self.so.ctrl_alarm(ctypes.byref(self.C), mode, ctypes.byref(x), ctypes.byref(ev))
         self.save()
         return r, ev
 
-    def service(self, now_ms, pump_on):
+    def service(self, now_ms, pump_on, pump_fault=False, flow_pulses=None):
+        """flow_pulses None: water flows (a count that rises with the spray time)."""
+        if flow_pulses is None:
+            flow_pulses = now_ms // 100
+        t = Tick(now_ms=now_ms % 2 ** 32, pump_on=int(pump_on), pump_fault=int(pump_fault),
+                 flow_pulses=flow_pulses % 2 ** 32)
         ev = Event()
-        r = self.so.ctrl_service(ctypes.byref(self.C), now_ms, int(pump_on), ctypes.byref(ev))
+        r = self.so.ctrl_service(ctypes.byref(self.C), ctypes.byref(t), ctypes.byref(ev))
         self.save()
         return ev if r else None
+
+    def mark(self, now_ms):
+        self.so.ctrl_mark(ctypes.byref(self.C), now_ms % 2 ** 32)
+
+    def clear_fault(self):
+        self.so.ctrl_clear_fault(ctypes.byref(self.C))
 
     def abort(self, now_ms, why):
         ev = Event()

@@ -245,7 +245,7 @@ def test_the_pump_stays_off_by_default_and_starts_only_by_command_or_in_ctrl_aut
     assert ino.count("pump.request(") == 2
     typed = ino.split("void pumpCommand(const char *c) {")[1].split("\n}\n")[0]
     assert "pump.request(d);" in typed and "ctrl_manual_pump_allowed(ctrl_mode)" in typed
-    auto = ino.split("void ctrlAlarm(float score) {")[1].split("\n}\n")[0]
+    auto = ino.split("void ctrlAlarm(const pvlog_row_t &row, float score) {")[1].split("\n}\n")[0]
     assert "if (r == CTRL_STARTED) {" in auto and "pump.request(ctrl.duty)" in auto
     assert "int ctrl_mode = CTRL_OFF;" in ino
     assert ino.split("void setup() {")[1].lstrip().startswith("pvOutputsOff();")

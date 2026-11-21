@@ -20,6 +20,8 @@ class PvFlow : public PvDevice {
   explicit PvFlow(int pin = pins::FLOW_PULSE) : pin_(pin) {}
   bool begin() override;   // set up the counter and start it
   bool read() override;    // pulses and flow since the last read()
+  uint32_t runningCount();  // pulses since begin(), the ones after the last read() included;
+                            // changes nothing (the controller's no-flow check, every pass)
   const char *name() const override { return "flow sensor"; }
 
   uint32_t pulses = 0;     // in the interval that ended at the last read()

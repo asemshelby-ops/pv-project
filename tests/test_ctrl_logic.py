@@ -101,6 +101,7 @@ def test_every_row_carries_the_mode_in_the_last_column():
 # --- STEP 2: arms and block randomization ---------------------------------------------------------
 
 ARMS = [0, 30, 50, 70, 100]
+NO_CAPS = dict(max_events_day=10 ** 6, max_spray_s_day=10 ** 9)   # step 2: balance only
 
 
 def _run_events(c, n, t0=0, spray_ms=60000, gap_ms=900000, pump_on=True):
@@ -137,7 +138,7 @@ def test_every_block_is_a_permutation_and_the_orders_are_uniform(lib):
 
 
 def test_each_block_uses_every_arm_once_and_50_events_are_balanced(lib):
-    c = clib.Controller(ARMS, seed=4242)
+    c = clib.Controller(ARMS, seed=4242, **NO_CAPS)
     events, _ = _run_events(c, 50)
     duties = [e.pct for e in events]
     for b in range(10):
@@ -150,13 +151,13 @@ def test_each_block_uses_every_arm_once_and_50_events_are_balanced(lib):
 
 def test_the_logged_seed_reproduces_the_arm_sequence(lib):
     from control import design
-    c = clib.Controller(ARMS, seed=99)
+    c = clib.Controller(ARMS, seed=99, **NO_CAPS)
     events, _ = _run_events(c, 12)
     assert [e.pct for e in events] == [d for _, _, d in design.sequence(99, ARMS, 12)]
 
 
 def test_arm_0_is_an_event_without_the_pump(lib):
-    c = clib.Controller(ARMS, seed=3)
+    c = clib.Controller(ARMS, seed=3, **NO_CAPS)
     events, _ = _run_events(c, 15)
     zero = [e for e in events if e.pct == 0]
     assert len(zero) == 3 and all(e.sprayed_ms == 0 and e.end == 1 for e in zero)
@@ -189,14 +190,16 @@ def test_nothing_happens_outside_auto(lib):
 
 
 def test_a_reboot_mid_block_keeps_the_balance_and_reports_the_cut_event(lib):
-    c = clib.Controller(ARMS, seed=2024)
+    c = clib.Controller(ARMS, seed=2024, **NO_CAPS)
     events, t = _run_events(c, 7)                               # block 1, position 2 next
     r, cut = c.alarm(t)                                         # event 8 starts ...
     c.service(t + 5000, True)
     blob = c.saved                                              # ... and the board resets
-    c2 = clib.Controller.reboot(blob)
+    c2 = clib.Controller.reboot(blob, **NO_CAPS)
     assert c2.C.interrupted == cut.id and c2.C.s.open_event == 0 and not c2.C.active
-    more, _ = _run_events(c2, 50 - 8, t0=t + 30000)
+    r, ev = c2.alarm(t + 30000)                                 # the lockout survived the reset
+    assert r == clib.SKIPPED and clib.SKIP[ev.skip] == "lockout"
+    more, _ = _run_events(c2, 50 - 8, t0=t + 17 * 60000)
     duties = [e.pct for e in events] + [cut.pct] + [e.pct for e in more]
     assert {a: duties.count(a) for a in ARMS} == {a: 10 for a in ARMS}   # nothing repeated
     assert [e.id for e in more] == list(range(9, 51))
@@ -242,8 +245,8 @@ def test_a_damaged_or_old_blob_is_not_taken(lib):
 
 def test_the_sketch_wires_the_alarm_the_clock_and_the_nvs_blob():
     sample = _body("void sample(uint32_t n) {")
-    assert "if (alarm & NASIM_ALARM_NASIM) ctrlAlarm((float)p);" in sample
-    alarm = _body("void ctrlAlarm(float score) {")
+    assert "if (alarm & NASIM_ALARM_NASIM) ctrlAlarm(row, (float)p);" in sample
+    alarm = _body("void ctrlAlarm(const pvlog_row_t &row, float score) {")
     assert alarm.index("saveCtrl();") < alarm.index("pump.request(ctrl.duty)")   # NVS first
     assert 'nvs.putBytes("ctrl_state", &ctrl.s, sizeof(ctrl.s))' in SKETCH
     loop = _body("void loop() {")
@@ -254,3 +257,183 @@ def test_the_sketch_wires_the_alarm_the_clock_and_the_nvs_blob():
     assert "if (!why && want == CTRL_AUTO) why = ctrl_auto_refusal(&ctrl);" in cmd
     assert "constexpr uint8_t CTRL_ARMS[] = {0, 30, 50, 70, 100};" in (
         ROOT / "firmware/libraries/PvDaq/src/pv_config.h").read_text()
+
+
+# --- STEP 3: gates, lockout, caps, safety, the marker ------------------------------------------------
+
+MIN = 60000
+
+
+def _one_event(c, t, **alarm):
+    r, ev = c.alarm(t, **alarm)
+    assert r == clib.STARTED, clib.SKIP[ev.skip]
+    while True:
+        t += 100
+        done = c.service(t, ev.pct > 0)
+        if done:
+            return done, t
+
+
+def test_lockout_ignores_alarms_after_an_event_and_lets_one_through_after_it(lib):
+    c = clib.Controller(ARMS, seed=1)
+    ev, t_end = _one_event(c, 0)
+    for t in (t_end + 1 * MIN, t_end + 10 * MIN, 15 * MIN):      # the re-heat: ignored
+        r, s = c.alarm(t)
+        assert r == clib.SKIPPED and clib.SKIP[s.skip] == "lockout" and s.id == 0
+    assert c.C.s.next_event_id == 2 and (c.C.s.block, c.C.s.pos) == (0, 1)   # no arm used
+    r, _ = c.alarm(60 * 1000 + 15 * MIN)                        # planned spray end + 15 min
+    assert r == clib.STARTED
+
+
+def test_arm_0_starts_a_lockout_and_counts_in_the_caps_like_every_arm(lib):
+    c = _first_arm_zero(lib)
+    ev, t = _one_event(c, 0)
+    assert ev.pct == 0 and c.C.s.events_day == 1 and c.C.s.spray_ms_day == 0
+    r, s = c.alarm(t + MIN)
+    assert r == clib.SKIPPED and clib.SKIP[s.skip] == "lockout"
+
+
+def ctypes_ref(c):
+    import ctypes
+    return ctypes.byref(c.C)
+
+
+def _first_arm_zero(lib, **cfg):
+    """A two-arm design {0, 50} whose first event gets arm 0 (the seed is searched)."""
+    seed = 1
+    while clib.block_order(seed, 0, 2)[0] != 0:
+        seed += 1
+    c = clib.Controller([0, 50], seed=seed, **cfg)
+    assert c.arms()[lib.ctrl_next_arm(ctypes_ref(c))] == 0
+    return c
+
+
+@pytest.mark.parametrize("change,reason", [
+    (dict(g=399.0), "g_low"), (dict(g=float("nan")), "g_low"),
+    (dict(bat_v=12.1), "bat_low"), (dict(bat_v=float("nan")), "bat_low"),
+    (dict(pump_fault=True), "pump_fault"), (dict(flow_ok=False), "flow"),
+    (dict(unix_s=0), "no_time"),
+])
+def test_each_gate_skips_the_alarm_and_uses_no_arm(lib, change, reason):
+    c = clib.Controller(ARMS, seed=1)
+    r, ev = c.alarm(0, **change)
+    assert r == clib.SKIPPED and clib.SKIP[ev.skip] == reason
+    assert c.C.s.next_event_id == 1 and (c.C.s.block, c.C.s.pos) == (0, 0) and c.C.duty == 0
+    assert c.alarm(10000)[0] == clib.STARTED                    # all gates hold again
+
+
+def test_the_gates_do_not_look_at_the_arm(lib):
+    """The same alarm conditions give the same decision whichever arm is next."""
+    for seed in range(20):
+        c = clib.Controller(ARMS, seed=seed)
+        r, ev = c.alarm(0, g=399.0)
+        assert r == clib.SKIPPED and ev.arm == -1
+
+
+def test_daily_event_cap(lib):
+    c = clib.Controller(ARMS, seed=1, max_events_day=3, max_spray_s_day=10 ** 6, lockout_min=0)
+    t, got = 0, []
+    for _ in range(5):
+        r, ev = c.alarm(t)
+        if r == clib.STARTED:
+            _, t = _one_event_after(c, t, ev)
+        got.append(clib.SKIP[ev.skip] if r == clib.SKIPPED else "started")
+        t += MIN
+    assert got == ["started"] * 3 + ["cap_events"] * 2
+    assert c.alarm(24 * 3600 * 1000)[0] == clib.STARTED         # the next UTC day
+
+
+def _one_event_after(c, t, ev):
+    while True:
+        t += 100
+        done = c.service(t, ev.pct > 0)
+        if done:
+            return done, t
+
+
+def test_daily_spray_cap_counts_what_ran_and_blocks_before_the_arm_is_known(lib):
+    c = clib.Controller([50, 100], seed=1, max_spray_s_day=150, lockout_min=0)
+    t = 0
+    for _ in range(2):                                          # 2 x 60 s = 120 s sprayed
+        ev, t = _one_event(c, t)
+        t += MIN
+    assert abs(c.C.s.spray_ms_day - 120000) <= 200
+    r, ev = c.alarm(t)                                          # 120 + 60 > 150
+    assert r == clib.SKIPPED and clib.SKIP[ev.skip] == "cap_spray"
+
+
+def test_a_pump_trip_ends_the_event_and_blocks_the_next(lib):
+    c = clib.Controller([50, 100], seed=1, lockout_min=0)
+    r, ev = c.alarm(0)
+    c.service(5000, True)
+    done = c.service(5100, False, pump_fault=True)              # the protection tripped
+    assert clib.END[done.end] == "pump fault" and c.C.duty == 0 and not c.C.active
+    assert abs(done.sprayed_ms - 5000) <= 100
+    r, s = c.alarm(10 * MIN, pump_fault=True)
+    assert r == clib.SKIPPED and clib.SKIP[s.skip] == "pump_fault"
+
+
+def test_no_flow_ends_the_event_and_latches_until_pump_reset(lib):
+    c = clib.Controller([50, 100], seed=1, lockout_min=0)
+    c.alarm(0, flow_pulses=500)
+    t, done = 0, None
+    while done is None:
+        t += 100
+        done = c.service(t, True, flow_pulses=500)              # no pulse arrives
+    assert clib.END[done.end] == "no flow" and abs(t - 15000) <= 100 and c.C.flow_fault
+    r, s = c.alarm(10 * MIN)
+    assert r == clib.SKIPPED and clib.SKIP[s.skip] == "flow"
+    c.clear_fault()                                             # PUMP RESET
+    assert c.alarm(11 * MIN)[0] == clib.STARTED
+
+
+def test_arm_0_needs_no_flow_and_is_not_stopped_by_it(lib):
+    c = _first_arm_zero(lib)
+    c.alarm(0, flow_pulses=7)
+    t, done = 0, None
+    while done is None:
+        t += 100
+        done = c.service(t, False, flow_pulses=7)
+    assert clib.END[done.end] == "done" and done.pct == 0 and not c.C.flow_fault
+
+
+def test_auto_needs_the_flow_sensor(lib):
+    assert lib.ctrl_auto_refusal(clib.Controller(ARMS, has_flow=0).C) is not None
+
+
+def test_the_marker_tags_the_next_alarm_only_and_expires(lib):
+    c = clib.Controller(ARMS, seed=1, lockout_min=0)
+    c.mark(0)
+    r, ev = c.alarm(10 * MIN)
+    assert r == clib.STARTED and ev.controlled == 1
+    _, t = _one_event_after(c, 10 * MIN, ev)
+    r, ev = c.alarm(t + MIN)
+    assert ev.controlled == 0                                   # one alarm per press
+    c.mark(t + 2 * MIN)
+    r, ev = c.alarm(t + 2 * MIN + 31 * MIN)                     # > CTRL_MARK_VALID_MIN later
+    assert ev.controlled == 0
+    c2 = clib.Controller(ARMS, seed=1)
+    c2.mark(0)
+    r, ev = c2.alarm(MIN, g=100.0)                              # a skipped alarm keeps the tag
+    assert r == clib.SKIPPED and ev.controlled == 1
+    assert c2.alarm(2 * MIN)[1].controlled == 0                 # and uses it up
+
+
+def test_the_sketch_feeds_the_gates_and_never_clears_a_pump_trip():
+    alarm = _body("void ctrlAlarm(const pvlog_row_t &row, float score) {")
+    for field in ("in.g = row.g;", "in.bat_v = row.bat_v;", "in.unix_s = row.unix_s;",
+                  "in.pump_fault = ENABLE_PUMP ? pumpFault() : 1;", "in.flow_ok = HAS_FLOW && flow.ok();"):
+        assert field in alarm
+    loop = _body("void ctrlLoop() {")
+    assert "t.pump_fault = pump.P.state == PUMP_TRIP;" in loop and "clear" not in loop
+    assert SKETCH.count("pump.clear();") == 1                   # PUMP RESET only, by a person
+    reset = _body("void pumpCommand(const char *c) {")
+    assert "ctrl_clear_fault(&ctrl);" in reset
+    loopfn = _body("void loop() {")
+    assert loopfn.index("pumpLoop();") < loopfn.index("ctrlLoop();")   # protection first
+    marker = _body("void logMarker() {")
+    assert "if (ctrl_mode == CTRL_AUTO) {" in marker and "ctrl_mark(&ctrl, ms);" in marker
+    config = (ROOT / "firmware/libraries/PvDaq/src/pv_config.h").read_text()
+    for line in ("CTRL_LOCKOUT_MIN = 15;", "CTRL_G_MIN = 400.0f;", "CTRL_BAT_MIN_V = 12.2f;",
+                 "CTRL_MAX_EVENTS_DAY = 12;", "CTRL_MAX_SPRAY_S_DAY = 900;"):
+        assert line in config
