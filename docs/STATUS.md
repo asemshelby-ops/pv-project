@@ -1,6 +1,8 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-11-22, by the Workshop chat: γ range decided (MAIN, 2026-11-21). Before: daily load = charge controller + battery + lamp; bat_V; LOAD C/R.
+**Updated:** 2026-11-22, by a Claude Code cloud session: control-loop PROPOSAL on branch
+`control-loop` (§11; not merged, pending the supervisor). Before (Workshop): γ range decided
+(MAIN, 2026-11-21); daily load = charge controller + battery + lamp; bat_V; LOAD C/R.
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
 in this repository** (including the repo's `PROJECT_STATE.md`, which is an old copy).
@@ -36,6 +38,10 @@ Whoever finishes a task updates this file before ending it.
   the fixed ≈ 3 Ω resistor (2 × 1.5 Ω 100 W in series on an aluminium plate, shade, ≥ 1.5 m,
   downwind; `BRINGUP.md` §12), then back. Rows: `load_mode = resistor` (`LOAD R`).
   **Still cancelled:** the PWM measurement load, LAMP_RELAY, a third INA226.
+- **Control loop ("decide" step) — PROPOSAL, `[PENDING — supervisor]`, branch `control-loop`
+  only:** NASIM alarm → randomized spray arm (duty 0/30/50/70/100 %, 60 s, block
+  randomization) with lockout, gates and daily caps; OFF by default. Details §11 and
+  `firmware/BRINGUP.md` §16. Not a decision until the supervisor agrees.
 - **γ = literature value + sensitivity** (decision MAIN, 2026-11-21): central −0.40 %/°C
   (assumed, never "measured"), sensitivity range −0.30 to −0.50 %/°C (`docs/paper/02` §9;
   `config.GAMMA_LIT`, `GAMMA_LIT_RANGE`). The supervisor
@@ -105,6 +111,7 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 | `twin-showcase` | demo | optional |
 | `bench-bringup` | T_ROM of 18 Nov | delete after the ROMS output is compared with it |
 | `claude/charming-davinci` | merged into `integration` | — |
+| `control-loop` | `integration` + the control-loop PROPOSAL (7 commits, §11) | merge into `integration` only after the supervisor's OK |
 | to delete on GitHub | logger-robustness-followup, claude/kind-faraday, claude/magical-davinci, claude/two-branch-load-shopping-list, paper-package, scada-prep, twin-sim, claude/vibrant-bardeen | not deleted yet |
 
 ## 6. Open items
@@ -132,6 +139,15 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 **Decisions / actions:**
 - Supervisor: confirm the paper focus (detection + flow-rate control); OK for the resistor on
   spray-test days
+- Supervisor (PROPOSAL, branch `control-loop`): OK for the event-triggered randomized spray
+  experiment; agree the arms (0/30/50/70/100 %), `CTRL_SPRAY_S` 60 s, lockout 15 min,
+  G_MIN 400 W/m², BAT_MIN 12.2 V, caps 12 events / 900 s per day (all `[ASSUMPTION]`)
+- Before any AUTO run: the bucket test must set `PUMP_D_MIN` (AUTO is refused while the 30 %
+  arm is below the assumed 0.50) and `PUMP_I_DRY_A` (the assumed 0.20 A is above the twin
+  pump's ≈ 0.17 A at 30 %, simulation: it would trip the low arms)
+- On `LOAD R` days the measured power cannot show the cooling gain (simulation: the 3 Ω point
+  is on the current-source side of the I-V curve below ≈ 950 W/m²): the energy result of the
+  spray tests has to come from γ (literature range) — confirm with MAIN
 - Asim: tell the team the new load plan (daily controller + battery + lamp; resistor on spray days)
 - Choose the site; then buy Stage 1 parts locally
 - `paper/main.tex`: 6 places still describe the PWM load / measured γ (marked `\todo`); rewrite
@@ -170,3 +186,46 @@ CLAUDE.md, PINMAP. Checked: ESP32 builds 11/11 OK (logger 549 278 B flash = 41 %
 MAIN decision (2026-11-21): γ central −0.40 %/°C, sensitivity −0.30 to −0.50 %/°C (the repo's
 values; no code change). §2 and §6 of this file and `docs/paper/02` §9 updated; the mismatch
 note is closed; new open item: read two primary γ sources in full before the paper.
+
+## 11. Last task (2026-11-22, Claude Code cloud session): control loop — PROPOSAL
+
+**Branch `control-loop`** (from `origin/integration`; `integration` untouched; not merged).
+Everything is OFF by default and nothing here is a decision until the supervisor agrees.
+One commit per step:
+
+1. **Modes** `CTRL OFF` (default) | `MANUAL` (typed PUMP commands only; the bucket test now
+   types `CTRL MANUAL` first, BRINGUP §14) | `AUTO`. NVS key `ctrl_mode`, an event per change
+   and per boot, `ctrl_mode` column (**CSV v4**). AUTO only with `ENABLE_PUMP 1`, never in the
+   bucket build; the normal `logger` build is unchanged in behaviour (no pump).
+2. **Randomized arms** `ARMS` (default 0/30/50/70/100 %): block randomization, block order =
+   f(seed, block), seed/block/position in NVS (`ctrl_state`); arm used up before the pump runs;
+   AUTO refused while an arm is below `PUMP_D_MIN`. Spray `CTRL_SPRAY_S` 60 s `[ASSUMPTION]`.
+3. **Gates and safety**: lockout 15 min, G ≥ 400 W/m², bat_V ≥ 12.2 V, pump not tripped, flow
+   sensor answering, daily caps 12 events / 900 s (all `[ASSUMPTION]`, `pv_config.h`); gates
+   checked before the arm is drawn and blind to it; pump trip or no flow ends an event;
+   marker in AUTO tags the next alarm `controlled`.
+4. **Logging**: `event_id`, `arm` on every row (**CSV v5**); `/ctrl_events.csv` (one line per
+   event, per skipped alarm with its reason, per event cut by a reboot) through the same
+   card/LittleFS store as the rows.
+5. **Simulation** (`control/sim.py`, SYNTHETIC): twin plant + the firmware's own C code
+   (NASIM, pump protection, controller). Shown: arms balanced after 50 events, arm 0 never
+   pumps, lockout catches NASIM's re-heat alarm ≈ 10 min after each spray, caps and gates stop
+   spraying, a pump fault ends the event, a reboot mid-event keeps the balance.
+6. **Analysis** (`control/analyze.py`): per event temperature drop (main outcome) and its
+   difference from arm 0, net energy (γ in `LOAD C`, measured power in `LOAD R`), litres; per-arm
+   table and figure, labelled SYNTHETIC (`docs/control/per-arm-synthetic.md`).
+7. **Docs**: `firmware/BRINGUP.md` §16 (AUTO in the field), this file.
+
+Checked after step 6 (docs only in step 7): ESP32 builds 11/11 OK, no own warnings (logger
+557 478 B flash = 42 %, 36 024 B RAM = 10 %; logger_pump 572 817 B / 36 224 B; logger_bucket
+572 997 B); PC tests 587 passed. Built and tested on Linux (arduino-cli 1.6.0, esp32 core
+3.3.8; Python 3.13 with requirements-lock.txt). **Nothing run on a board.**
+
+**For MAIN** (paste):
+- Control-loop proposal on branch `control-loop`, off by default, pending the supervisor.
+- AUTO cannot run until the bucket test sets `PUMP_D_MIN` and `PUMP_I_DRY_A` (the 30 % arm).
+- Simulation (synthetic): the lockout is needed — NASIM alarms again on the module's re-heat
+  ≈ 10 min after each spray; without it the re-heat would start new events.
+- Simulation (synthetic): at the fixed 3 Ω resistor the measured power barely responds to
+  cooling; on spray days the energy result must come from γ (literature range).
+- CSV is now v5 on that branch (`ctrl_mode`, `event_id`, `arm`) + `/ctrl_events.csv`.

@@ -697,3 +697,83 @@ lamp power, and whether the lamp may follow the controller's LVD or a timer at n
 **First check (10 min):** type `LOAD` → `controller`; rows show `load_mode = controller` and a
 plausible `bat_V`; `/events.csv` has a `load_mode` line at the boot. Type `LOAD R`, then
 `LOAD C`: two events, and the rows follow. Reset the ESP32: the mode is kept.
+
+## 16. Control loop in the field — `CTRL AUTO` (PROPOSAL, pending the supervisor's OK)
+
+**Not to be run before the supervisor agrees.** Everything stays off by default: `CTRL OFF` is
+the default and the mode stored in a fresh board, the normal `logger` build has no pump at all,
+and `CTRL AUTO` is refused by the bucket build. What AUTO does: at a NASIM alarm it takes the
+next arm of a randomized design and sprays at that arm's duty for `CTRL_SPRAY_S` (60 s
+`[ASSUMPTION]`), with the pump's soft start; arm 0 = an event without spray (the control).
+Code: `PvDaq/src/pv_ctrl_logic.h` (rules), `control/` (PC copy, simulation, analysis).
+
+**Before the first AUTO day — all of these, or AUTO stays off:**
+
+| # | Check | Why |
+|---|---|---|
+| 1 | Bucket test done (§14); `PUMP_D_MIN`, `PUMP_I_DRY_A`, `FLOW_PULSES_PER_L` set from it in `pv_config.h` | AUTO is **refused** while an arm above 0 is below `PUMP_D_MIN` (the 30 % arm against the assumed 0.50). The assumed dry-run current (0.20 A) is also above what the twin's pump draws at 30 % (≈ 0.17 A, simulation): it would trip the low arms |
+| 2 | Build `logger_pump` (`ENABLE_PUMP 1`, `HAS_FLOW 1`), never `logger_bucket` | AUTO needs the pump driver and the flow sensor (litres, no-flow stop) |
+| 3 | The gate values in `pv_config.h` (control block) agreed: `CTRL_LOCKOUT_MIN` 15, `CTRL_G_MIN` 400 W/m², `CTRL_BAT_MIN_V` 12.2 V, `CTRL_MAX_EVENTS_DAY` 12, `CTRL_MAX_SPRAY_S_DAY` 900 s, `CTRL_FLOW_CHECK_S` 15 s — all `[ASSUMPTION]` | each is a rule of the experiment, written in the paper |
+| 4 | `ARMS` agreed (default `0 30 50 70 100`): only duties that cover the glass in the bucket test, plus 0 | the arms are the experiment's treatments |
+| 5 | Spray hose, gutter, tank, fuse; PYR20 out of the spray; tank DS18B20 | §13 |
+| 6 | Load: `LOAD R` on spray-test days (fixed resistor, §12) or `LOAD C`; the rows say which | the analysis picks the energy method by `load_mode` (below) |
+
+**Commands.**
+
+| Command | Does |
+|---|---|
+| `CTRL` | prints the mode |
+| `CTRL OFF` / `CTRL MANUAL` / `CTRL AUTO` | sets it (saved in NVS, an event in `/events.csv`); a change stops the pump and ends a running event (`end = mode_change`) |
+| `ARMS` | the design: arms, seed, block, position, next arm, next event id, and whether AUTO is possible |
+| `ARMS 0 30 50 70 100` | a NEW design (2–8 duties): new seed, block 0. Refused in AUTO. Do it once, before the first AUTO day, and then leave it |
+| `PUMP OFF` | stops the pump at once; in AUTO also ends the running event (`end = operator_stop`) |
+| `PUMP RESET` | after a trip or a no-flow stop, once the cause is found; AUTO then sprays again |
+| marker button | in AUTO: the **next alarm** within 30 min is tagged `controlled` (shade-cloth test); the press is in `/markers.csv` as always |
+
+**A field day.**
+1. Morning: clean the module and the PYR20 dome with the two marker presses **before** typing
+   `CTRL AUTO` — in AUTO a press tags the next alarm as a controlled spike.
+2. Type `ARMS` (check: AUTO possible), then `CTRL AUTO`. Serial: `# ctrl mode: off -> auto`.
+3. Controlled spikes: press the marker, put the 20 % shade mesh over the module **and** the
+   PYR20 for ≈ 20 min, take it off; the rise after it is the spike (the supervisor counts it).
+   Write the times on the day's sheet.
+4. Leave it. Each alarm → an event (≈ 6 rows with `event_id`/`arm`) or a skipped alarm with its
+   reason in `/ctrl_events.csv`. Re-heat alarms after a spray are skipped as `lockout`.
+5. Evening: `CTRL OFF`. Copy the card: the day files, `/ctrl_events.csv`, `/events.csv`,
+   `/pump_log.csv`, `/PP*.csv`, `/markers.csv`. Weigh the tank.
+
+**What stops a spray** (each is in the events file):
+
+| Before an event (alarm skipped, no arm used) | During an event (event ends) |
+|---|---|
+| `busy` · `no_time` (RTC) · `lockout` · `cap_events` · `cap_spray` · `g_low` · `bat_low` · `pump_fault` · `flow` | `pump_fault` (the pump protection tripped — it always wins) · `no_flow` (no pulse after 15 s; latched until `PUMP RESET`) · `mode_change` · `operator_stop` · `reboot` (written at the next boot) |
+
+The gates are checked **before** the arm is drawn and never look at it; arm 0 events pass the
+same gates, count in the caps and start a lockout like the rest — so a skip cannot favour an arm.
+A reboot keeps the design, the position in the block, the lockout and the day's caps (NVS key
+`ctrl_state`); the arm of the event it cut is used up, not repeated.
+
+**Files.** Rows (CSV v5): `ctrl_mode`, `event_id`, `arm` at the end. `/ctrl_events.csv`: one line
+per event at its end, per skipped alarm, and per event cut by a reboot:
+`event_id,date,time,uptime_ms,origin,arm,duty_pct,block,pos,seed,score,G,bat_V,load_mode,sprayed_s,flow_pulses,litres,pump_Wh,end,skip`
+(UTC; `litres` empty until `FLOW_PULSES_PER_L` is set). The arm sequence can be checked from
+the logged seed: `python -m control.design <seed> 0 30 50 70 100`.
+
+**Analysis.** `python -m control.analyze <folder> --real` (the folder with the day files and
+`ctrl_events.csv`): per event the temperature drop (mean T1..T5, 3 min before the trigger
+against 1–3 min after it), its difference from the arm-0 mean, the energy gained over 15 min
+against the arm-0 course, pump energy, litres; per arm mean and SD, and a figure. Energy method:
+`LOAD C` → γ-based (literature γ and its range); `LOAD R` → measured power, irradiance taken out
+with an exponent fitted on the same files. **Simulation finding (synthetic, `docs/control/`):**
+at the fixed 3 Ω resistor the measured power hardly responds to cooling — below ≈ 950 W/m² the
+operating point is on the current-source side of the I-V curve — so on `LOAD R` days the
+measured net energy is ≈ minus the pump energy whatever the cooling; report the γ-based gain
+(the column "gain by gamma") beside it, as §13 test 3 already says.
+
+**First check on the bench (no module, 20 min, `logger_pump`, pump in a bucket):** `CTRL` →
+`off`; `PUMP 50` → refused; `CTRL MANUAL`, `PUMP 50` → runs; `CTRL AUTO` → refused while
+check 1 is open (the message names `PUMP_D_MIN`); with a test `ARMS 0 50 100` → `CTRL AUTO`
+accepted. An alarm cannot be made on the bench without heating the probes: warm the five
+DS18B20 by hand (≈ +3 °C in a few minutes) in daylight hours with the PYR20 above 400 W/m²,
+or skip this part. Reset the ESP32 during an event: after the boot `/ctrl_events.csv` has the
+line with `end = reboot`, `ARMS` shows the next position, `CTRL` is still `auto`.
