@@ -38,13 +38,13 @@ field and the text `NaN` are both stored as NULL.
 | `irradiance` | analog | W/m2 | 0 .. 1400 | csv:irradiance | In-plane irradiance, PYR20 over Modbus (resolution 1 W/m2). |
 | `voltage` | analog | V | 0 .. 30 | csv:voltage | Module voltage, panel INA226 (bus range 0-30 V). |
 | `current` | analog | A | 0 .. 10 | csv:current | Module current, panel INA226 (range +/-10 A). |
-| `power` | analog | W | 0 .. 120 | csv:power | Module power into the fixed ~3 ohm resistor (not P_mp: the resistor is on the MPP only near ~950 W/m2, simulation). |
+| `power` | analog | W | 0 .. 120 | csv:power | Module power into the PWM charge controller (daily mode; not P_mp: the controller does not track the MPP). Power gains are gamma-based. |
 | `wind` | analog | m/s | 0 .. 15 | csv:wind | Wind speed. 'NaN' while no anemometer is fitted (HAS_ANEMOMETER 0). |
 | `p` | analog | - | 0 .. 1 | csv:p | NASIM-GBT probability. Empty while its 10-min buffers fill or the row was skipped. |
 | `alarm` | bitfield | - | 0 .. 7 | csv:alarm | One bit per on-board detector; values add up. Decoded into the ALM.* tags. |
 | `D` | analog | - | 0 .. 1 | csv:D | Always 'NaN' since 2026-11-21: the logger controls no load; kept for the CSV format. |
-| `load_mode` | enum | controller/resistor/none/off/hold/sweep/trip |  | csv:load_mode | What the module feeds: 'controller' (daily) or 'resistor' (spray-test days), set by LOAD C / LOAD R; off/hold/sweep/trip belong to the dropped PWM load. |
-| `sweep_id` | counter | - |  | csv:sweep_id | Always 0 since 2026-11-21 (no I-V sweeps with the fixed resistor). |
+| `load_mode` | enum | controller/resistor/none/off/hold/sweep/trip |  | csv:load_mode | What the module feeds: 'controller' (daily, the only mode) or 'resistor' (dropped test mode, unused), set by LOAD C / LOAD R; off/hold/sweep/trip belong to the dropped PWM load. |
+| `sweep_id` | counter | - |  | csv:sweep_id | Always 0 since 2026-11-21 (no I-V sweeps: no PWM load). |
 | `uptime_ms` | counter | ms |  | csv:uptime_ms | millis() at the row. A fall = the board restarted. Wraps after 49.7 days. |
 | `status` | bitfield | - | 0 .. 1023 | csv:status | Health bits of the row; 0 = nothing to report. Decoded into the ST.* tags. Not recorded in files written before 2026-11-12. |
 | `sens_fail` | bitfield | - | 0 .. 8191 | csv:sens_fail | One bit per sensor that failed at this row (data/schema.py SENSOR_BITS); bit 12 (4096) = sd: the row did not reach the card at once. CSV v2 only. |
@@ -72,7 +72,7 @@ field and the text `NaN` are both stored as NULL.
 | Value | Meaning |
 |---|---|
 | `controller` | daily: module -> PWM charge controller + 12 V battery + lamp (LOAD C) |
-| `resistor` | spray-test days: module -> fixed ~3 ohm resistor (LOAD R) |
+| `resistor` | dropped test mode (MAIN 2026-11-22): module -> fixed ~3 ohm resistor (LOAD R, unused) |
 | `none` | no load fitted (files before 2026-11-21 evening) |
 | `off` | load fitted, both branches off (open circuit) |
 | `hold` | holding the operating point of the last sweep |

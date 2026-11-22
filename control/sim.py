@@ -49,7 +49,6 @@ DT_ROW_S = 10
 UTC_OFFSET_S = 3 * 3600
 START_LOCAL = "2026-12-01"            # first simulated day (local date)
 FLOW_PPL_SIM = 5000.0                 # [SIM placeholder] pulses per litre; our YF-S401's is NOT known
-R_LOAD_OHM = 3.0                      # [EST] two 1.5 ohm in series (docs/STATUS.md)
 T_WATER_C = 30.0                      # [ASSUMPTION] tank water = 30 degC (CLAUDE.md team simulation)
 RH_PCT = 20.0                         # [ASSUMPTION] hot-dry afternoon
 SENSOR_SD_C = 0.05                    # DS18B20 noise in the simulation
@@ -127,7 +126,7 @@ class Scenario:
     natural_per_day: int = 6                  # wind lulls
     controlled_per_day: int = 1               # shade-cloth tests with a marker press
     lull_wind: float = 0.8                    # m/s during a lull (base 2 m/s)
-    load_mode: str = "resistor"               # spray-test days (LOAD R); "controller" = LOAD C
+    load_mode: str = "controller"             # daily mode, the only one (MAIN 2026-11-22)
     fault_event: int = 14                     # this event's pump draws 2.5 A: over-current
     low_battery: tuple = (5, "11:00", "13:30")  # (day, from, to): bat_V 12.0 V
     reboot_event: int = 24                    # the board resets 20 s into this event
@@ -162,21 +161,6 @@ def _twin():
     curve = [(0.30, q0 * k, w0 * k)] + curve if d0 > 0.30 else curve
     return p.replace(tag="[SIM ASSUMPTION]", source="control/sim.py", pump_curve=tuple(curve),
                      pump_min_duty=0.30)
-
-
-def resistor_point(p, g, t):
-    """Module (V, I, P) at the fixed resistor, V = I R on the single-diode curve; arrays.
-    Bisection on the current (the curve falls with I, I R rises)."""
-    g, t = np.broadcast_arrays(np.maximum(np.asarray(g, dtype=float), 1.0),
-                               np.asarray(t, dtype=float))
-    il, io, rs, rsh, a = electrical.desoto(p, g, t)
-    lo, hi = np.zeros(g.shape), np.array(il, dtype=float)
-    for _ in range(40):
-        i = 0.5 * (lo + hi)
-        above = electrical.v_from_i(i, il, io, rs, rsh, a) > i * R_LOAD_OHM
-        lo, hi = np.where(above, i, lo), np.where(above, hi, i)
-    v = electrical.v_from_i(lo, il, io, rs, rsh, a)
-    return v, lo, v * lo
 
 
 def _place(rng, n, lo_s, hi_s, gap_s):
@@ -326,13 +310,12 @@ def run(sc=None):
         today = rows[-len(times):]                # the module's electrical side, all rows at once
         gg = np.array([r.pop("_g") for r in today])
         tt = np.array([r["T_module_true"] for r in today])
-        if sc.load_mode == "resistor":
-            v, i, pw = resistor_point(p, gg, tt)
-        else:                                     # LOAD C: not modelled; MPP as a stand-in
-            v, i, pw = np.full(len(gg), np.nan), np.full(len(gg), np.nan), \
-                electrical.module_mpp(p, gg, tt)[0]
+        # LOAD C: the charge controller is not modelled; the module's MPP stands in for the
+        # logged power (the analysis does not use it: the gain is gamma-based)
+        v, i, pw = np.full(len(gg), np.nan), np.full(len(gg), np.nan), \
+            electrical.module_mpp(p, gg, tt)[0]
         for r, a, b, c in zip(today, v, i, pw):
-            r.update(voltage=round(float(a), 4), current=round(float(b), 4), power=round(float(c), 4))
+            r.update(voltage=a, current=b, power=round(float(c), 4))
         ms = now                                  # 18:00: an event still running ends on time
         while ctrl.C.active:
             ms += 1000

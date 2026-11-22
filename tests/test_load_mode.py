@@ -1,5 +1,6 @@
 """LOAD C | LOAD R (decision 2026-11-21): the module feeds the PWM charge controller (daily)
-or a fixed ~3 ohm resistor (spray-test days). The sketch cannot run on the PC, so these are
+or a fixed ~3 ohm resistor. Since MAIN 2026-11-22 the daily mode is the only one; LOAD R is
+kept in the firmware but unused. The sketch cannot run on the PC, so these are
 text checks of logger.ino: where the mode comes from, where it is kept, where it is written."""
 import pathlib
 
@@ -28,3 +29,10 @@ def test_the_command_logs_an_event_and_is_read_in_every_build():
     command = SKETCH.split("void command(const char *c) {")[1].split("\n}\n")[0]
     assert 'else if (!strncmp(c, "LOAD", 4)) loadCommand(c + 4);' in command
     assert "#if" not in command                                      # no build switch around it
+
+
+def test_r_is_marked_unused_and_c_stays_the_default():
+    """MAIN 2026-11-22: the resistor test mode is dropped; the command stays, R is unused."""
+    assert "char load_mode = 'C';" in SKETCH
+    cmd = SKETCH.split("void loadCommand(const char *c) {")[1].split("\n}\n")[0]
+    assert "LOAD R = resistor, unused" in cmd and "LOAD R (fixed resistor, unused)" in cmd

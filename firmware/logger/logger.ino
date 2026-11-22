@@ -4,8 +4,9 @@
 // NASIM-GBT probability; no wind, double precision) and alarm, then five columns:
 // D, load_mode, sweep_id, uptime_ms, status. D and sweep_id are always NaN and 0 (the logger
 // controls no load). load_mode says what the module feeds (decision 2026-11-21): "controller"
-// (daily: PWM charge controller + battery + lamp) or "resistor" (spray-test days: fixed
-// ~3 ohm), set by the serial command LOAD C | LOAD R and kept in NVS across reboots.
+// (daily: PWM charge controller + battery + lamp, the only mode since MAIN 2026-11-22) or
+// "resistor" (the dropped fixed ~3 ohm test mode: LOAD R is kept but UNUSED), set by the serial
+// command LOAD C | LOAD R and kept in NVS across reboots.
 // alarm holds one bit per on-board detector (data/schema.py ALARM_BITS): 1 = NASIM-GBT,
 // 2 = threshold rule, 4 = CUSUM; values add up, 0 = no alarm. All three see the same rows.
 // CSV v2 (2026-11-21) appends, after status: T6, T7, pyr_mV, sens_fail, one fail counter
@@ -64,7 +65,7 @@
 //
 // SAFETY: the pump output is held LOW while ENABLE_PUMP is 0; with ENABLE_PUMP 1 it starts
 // LOW, and in modes OFF and MANUAL nothing in this sketch pumps by itself (no alarm, no
-// temperature): only a typed command in MANUAL turns it on. The PV load is a fixed ~3 ohm resistor with no GPIO (2026-11-21).
+// temperature): only a typed command in MANUAL turns it on. The PV load (charge controller, daily) has no GPIO.
 // The alarms are only logged; NASIM is trained and the baselines are tuned on SYNTHETIC
 // data: all must be redone on real data before they drive anything.
 #include <PvDaq.h>
@@ -187,7 +188,8 @@ uint32_t anchor_ms = 0;
 
 // ---- PV load mode (LOAD C | LOAD R; decision 2026-11-21) ----------------------------------------
 // What the module feeds, typed by hand when the MC4 plug is moved: 'C' = PWM charge controller
-// (daily), 'R' = fixed ~3 ohm resistor (spray-test days). Kept in NVS (namespace "pvdaq", key
+// (daily, the ONLY mode since MAIN 2026-11-22), 'R' = fixed ~3 ohm resistor (test mode DROPPED:
+// the command is kept so old files stay readable, but R is unused). Kept in NVS (namespace "pvdaq", key
 // "load_mode"), so it survives a reboot or a watchdog reset; 'C' when nothing was saved.
 Preferences nvs;
 char load_mode = 'C';
@@ -899,12 +901,13 @@ void romsCommand() {
 void loadCommand(const char *c) {
   while (*c == ' ') c++;
   if (!*c) {
-    Serial.printf("# load mode: %s (LOAD C = controller, LOAD R = resistor)\n", loadModeText(load_mode));
+    Serial.printf("# load mode: %s (LOAD C = controller, the daily mode; LOAD R = resistor, unused)\n",
+                  loadModeText(load_mode));
     return;
   }
   const char want = (!strcmp(c, "C")) ? 'C' : (!strcmp(c, "R")) ? 'R' : 0;
   if (!want) {
-    Serial.println("# load: LOAD C (charge controller) | LOAD R (fixed resistor) | LOAD");
+    Serial.println("# load: LOAD C (charge controller) | LOAD R (fixed resistor, unused) | LOAD");
     return;
   }
   char text[96];

@@ -48,10 +48,10 @@ the 10 kΩ gate pull-down before connecting the pump MOSFET.
 Build switches in `pv_config.h`: `ENABLE_PUMP 0` and `HAS_FLOW 0` — the pump and the flow
 sensor are not driven or counted until the bucket test (§11; build-checked as `logger_pump`);
 `HAS_ANEMOMETER 0` — no anemometer in this phase, so the logger writes `NaN` in the wind
-column. The PV load (decision 2026-11-21, supervisor): **daily** a PWM charge controller with
-the 12 V 9 Ah battery and a 12 V lamp (§15); **on spray-test days only** (pending his OK) the
-fixed ≈ 3 Ω resistor (§12). The logger controls neither: you tell it which with `LOAD C` /
-`LOAD R`, and every row carries it in `load_mode` (`controller` / `resistor`). `D` and
+column. The PV load (decision 2026-11-21, supervisor; MAIN 2026-11-22): a PWM charge controller
+with the 12 V 9 Ah battery and a 12 V lamp (§15), **every day — the only mode**. The fixed
+≈ 3 Ω resistor test mode (§12) is **dropped**. The logger controls no load: `LOAD C` (default)
+sets `load_mode = controller` on every row; `LOAD R` is kept in the firmware but unused. `D` and
 `sweep_id` stay `NaN` and `0` (the PWM measurement load was removed on 2026-11-21).
 
 ### Pinned build environment (every `sketch.yaml`)
@@ -215,7 +215,7 @@ report it.
 
 Range: ±10 A and 0–30 V bus (M5 docs). The 100 W module's Voc is 21.5 V and Isc 5.88 A,
 inside the range. The unit sees only the module's current, at most I_sc, with the controller
-(§15) or the resistor (§12). With a PWM controller that current is chopped when the battery
+(§15). With a PWM controller that current is chopped when the battery
 is full; the unit's conversion averages it (`[EST]`: the controller's PWM frequency is not
 known — read the manual).
 
@@ -406,8 +406,9 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
 - `wind` is `NaN` (not measured) while `HAS_ANEMOMETER` is 0; an empty field elsewhere means a failed read.
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
   first rows after every boot, start with the line `# nasim-logger-csv v2` and the header.
-- `D` and `sweep_id` are always `NaN` and `0`; `load_mode` is `controller` or `resistor` (what
-  `LOAD C` / `LOAD R` last set; kept across reboots; each change is an event in `/events.csv`);
+- `D` and `sweep_id` are always `NaN` and `0`; `load_mode` is `controller` (what `LOAD C` set;
+  `LOAD R` / `resistor` exists but is unused since 2026-11-22; kept across reboots; each change
+  is an event in `/events.csv`);
 - `bat_V` (last column, CSV v3): the battery voltage from the pump/battery INA226, every row;
   empty = no reading. The analysis flags rows where it stays ≥ 13.7 V for more than two rows
   (`charge_limited`, `config.CHARGE_LIMIT_V`): a full battery, the controller cuts the
@@ -491,7 +492,15 @@ wire connected to nothing, rotor still (blow gently until the reading is the hig
 Do not add a 10 kΩ pull-up to 5 V in front of the 10k/20k divider: the high level at the pin
 would be 5 V × 20/40 = 2.5 V, at the ESP32's input threshold (0.75 × 3.3 V = 2.475 V).
 
-## 12. Fixed resistor load — spray-test days only (pending the supervisor's OK)
+## 12. Fixed resistor load — DROPPED (MAIN, 2026-11-22); kept for the record only
+
+**Dropped 2026-11-22 (MAIN):** at 3 Ω and below ≈ 950 W/m² the module sits on the
+flat-current part of its I-V curve, so the measured power hides the cooling gain anyway
+(control-loop simulation, `docs/control/`; synthetic). Daily mode (§15) is the only mode, on
+spray days too; the main outcome of the spray tests is the temperature drop, and every power
+gain is γ-based (literature range). `LOAD R` stays in the firmware but is not used. Nothing
+below is to be built.
+
 
 **Changed 2026-11-21 (supervisor):** the daily load is the charge controller with battery and
 lamp (§15). The resistor is used **only on spray-test days**, if the supervisor agrees: the
@@ -566,8 +575,8 @@ E_gain = ∫ |γ| · P_mp,est · ΔT(t) dt over the recovery, with P_mp,est = 10
 no-spray course; E_pump = ∫ P_pump dt from the pump INA226; E_net = E_gain − E_pump.
 γ is the literature range (`docs/paper/02` §9): compute E_net at both ends and report the
 best (d, t) for each end — a result whose sign flips inside the range is reported as such.
-Measured power on the fixed resistor is used only as a cross-check, near ≈ 950 W/m²
-(simulation, above).
+The main outcome is the temperature drop; the power gain is γ-based only (MAIN 2026-11-22:
+no resistor days, and the charge controller's logged power is not P_mp).
 
 **Spray method (decision 2026-11-21, supervisor):** a garden hose, capped at its end, fixed
 along the module's top edge, with holes drilled along it facing the glass. The misting-nozzle
@@ -695,8 +704,8 @@ buck: once the battery is that low the logger loses power too. Decide with the s
 lamp power, and whether the lamp may follow the controller's LVD or a timer at night.
 
 **First check (10 min):** type `LOAD` → `controller`; rows show `load_mode = controller` and a
-plausible `bat_V`; `/events.csv` has a `load_mode` line at the boot. Type `LOAD R`, then
-`LOAD C`: two events, and the rows follow. Reset the ESP32: the mode is kept.
+plausible `bat_V`; `/events.csv` has a `load_mode` line at the boot. (Command check only:
+`LOAD R`, then `LOAD C` straight back — R is unused — two events, and the rows follow.) Reset the ESP32: the mode is kept.
 
 ## 16. Control loop in the field — `CTRL AUTO` (PROPOSAL, pending the supervisor's OK)
 
@@ -716,7 +725,7 @@ Code: `PvDaq/src/pv_ctrl_logic.h` (rules), `control/` (PC copy, simulation, anal
 | 3 | The gate values in `pv_config.h` (control block) agreed: `CTRL_LOCKOUT_MIN` 15, `CTRL_G_MIN` 400 W/m², `CTRL_BAT_MIN_V` 12.2 V, `CTRL_MAX_EVENTS_DAY` 12, `CTRL_MAX_SPRAY_S_DAY` 900 s, `CTRL_FLOW_CHECK_S` 15 s — all `[ASSUMPTION]` | each is a rule of the experiment, written in the paper |
 | 4 | `ARMS` agreed (default `0 30 50 70 100`): only duties that cover the glass in the bucket test, plus 0 | the arms are the experiment's treatments |
 | 5 | Spray hose, gutter, tank, fuse; PYR20 out of the spray; tank DS18B20 | §13 |
-| 6 | Load: `LOAD R` on spray-test days (fixed resistor, §12) or `LOAD C`; the rows say which | the analysis picks the energy method by `load_mode` (below) |
+| 6 | Load: daily mode, `LOAD C` (the only mode; `LOAD R` is unused) | rows say `load_mode = controller`; the battery feeds the pump |
 
 **Commands.**
 
@@ -760,15 +769,13 @@ per event at its end, per skipped alarm, and per event cut by a reboot:
 the logged seed: `python -m control.design <seed> 0 30 50 70 100`.
 
 **Analysis.** `python -m control.analyze <folder> --real` (the folder with the day files and
-`ctrl_events.csv`): per event the temperature drop (mean T1..T5, 3 min before the trigger
-against 1–3 min after it), its difference from the arm-0 mean, the energy gained over 15 min
-against the arm-0 course, pump energy, litres; per arm mean and SD, and a figure. Energy method:
-`LOAD C` → γ-based (literature γ and its range); `LOAD R` → measured power, irradiance taken out
-with an exponent fitted on the same files. **Simulation finding (synthetic, `docs/control/`):**
-at the fixed 3 Ω resistor the measured power hardly responds to cooling — below ≈ 950 W/m² the
-operating point is on the current-source side of the I-V curve — so on `LOAD R` days the
-measured net energy is ≈ minus the pump energy whatever the cooling; report the γ-based gain
-(the column "gain by gamma") beside it, as §13 test 3 already says.
+`ctrl_events.csv`): per event the temperature drop — **the main outcome** — (mean T1..T5,
+3 min before the trigger against 1–3 min after it) and its difference from the arm-0 mean; the
+energy gained over 15 min against the arm-0 course, **γ-based** (literature γ, central and
+range; P_ref = 100 W × G/1000 `[EST]`), minus the pump energy; litres; per arm mean and SD, and
+a figure. Decision MAIN 2026-11-22: the gain is γ-based everywhere — the charge controller's
+logged power is not P_mp, and the dropped resistor mode hid the gain (flat-current side of the
+I-V curve below ≈ 950 W/m², simulation).
 
 **First check on the bench (no module, 20 min, `logger_pump`, pump in a bucket):** `CTRL` →
 `off`; `PUMP 50` → refused; `CTRL MANUAL`, `PUMP 50` → runs; `CTRL AUTO` → refused while

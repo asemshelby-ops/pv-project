@@ -32,10 +32,11 @@
 #define HAS_FLOW 0         // 1 = the YF-S401 flow sensor is wired to GPIO35 (pv_flow.h).
 #endif                     // Keep 0 while nothing is connected: the pin has no pull-up or
                            // pull-down and would count noise.
-// PV load (decision 2026-11-21): a FIXED ~3 ohm resistor (two 1.5 ohm 100 W in series) with
-// no GPIO and no firmware. The PWM measurement load, the MPPT controller, the battery, the
-// lamp, LAMP_RELAY and a third INA226 were all cancelled; their code was removed from the
-// integration branch. Rows keep the columns D = NaN, load_mode = none, sweep_id = 0.
+// PV load (decision MAIN 2026-11-22): daily mode ONLY - PWM charge controller + 12 V battery +
+// lamp, with no GPIO and no firmware (LOAD C). The fixed ~3 ohm resistor test mode is dropped
+// (below ~950 W/m2 it held the module on the flat-current part of its I-V curve, so measured
+// power hid the cooling gain); LOAD R stays in the firmware but is unused. The PWM measurement
+// load, LAMP_RELAY and a third INA226 stay cancelled. Rows keep D = NaN, sweep_id = 0.
 
 // ---- GPIO (firmware/PINMAP.md) ----------------------------------------------
 namespace pins {

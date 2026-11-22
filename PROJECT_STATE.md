@@ -2,6 +2,27 @@
 
 # Graduation Project — Master State File
 
+## 0. Current state (2026-11-22) — overrides everything below that conflicts
+
+Repo copy of the master §0 (claude.ai project, MAIN chat); the longer copy is `docs/STATUS.md`.
+
+- **Load (MAIN 2026-11-22):** daily mode only — PWM charge controller + 12 V 9 Ah AGM battery +
+  12 V lamp, spray days included (`load_mode = controller`). The fixed ≈ 3 Ω resistor test mode
+  is **dropped**: below ≈ 950 W/m² it held the module on the flat-current part of its I-V
+  curve, so measured power hid the cooling gain (control-loop simulation, synthetic). The
+  `LOAD C | LOAD R` command stays in the firmware; R is unused. PWM measurement load: cancelled
+  (2026-11-21) — §4 below is history.
+- **Outcome (MAIN 2026-11-22):** the main outcome of the spray tests is the **temperature drop**;
+  the power gain is **γ-based everywhere** (literature γ −0.40 %/°C, range −0.30…−0.50, never
+  "measured"); net energy = γ-based gain − measured pump energy.
+- **Control loop, branch `control-loop` (Claude Code, pushed, NOT merged; the experiment is
+  `[PENDING — supervisor]`):** CTRL OFF (default) | MANUAL | AUTO; in AUTO a NASIM alarm takes the
+  next arm of a block-randomized design and sprays 60 s. Arms 0/30/50/70/100 % kept for now —
+  after the bucket test, drop every arm below the measured `PUMP_D_MIN`. Gates: lockout 15 min,
+  G ≥ 400 W/m², bat_V ≥ 12.2 V, pump not tripped, flow OK; caps 12 events and 900 s spray per
+  day — all `[ASSUMPTION]` until the first real week. CSV v5 (`ctrl_mode`, `event_id`, `arm`) +
+  `/ctrl_events.csv`. Field procedure: `firmware/BRINGUP.md` §16.
+
 **Last updated:** 2026-11-14
 **Governs:** all *status* questions (what is decided / pending / open). When this file conflicts with any other project file, chat, memory note, the team explainer page or the supervisor deck on status, **this file wins**.
 **Does not replace:** `literature-research-and-design-decisions.md` (its literature findings remain valid; §10 lists which of its status items and framings are overridden). The **Excel BOM** remains authoritative for part numbers, quantities, and prices.

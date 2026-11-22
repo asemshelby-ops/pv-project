@@ -481,12 +481,12 @@ def test_a_finished_event_line_has_every_figure(lib):
     while done is None:
         t += 100
         done = c.service(t, True, flow_pulses=1000 + (t - 1000) // 50, pump_w=6.0)
-    line = clib.event_line(done, "2026-11-25,09:00:01", "resistor", pulses_per_l=5000.0)
+    line = clib.event_line(done, "2026-11-25,09:00:01", "controller", pulses_per_l=5000.0)
     f = dict(zip(CTRL_EVENTS_COLUMNS, line.split(",")))
     assert f["event_id"] == "1" and f["date"] == "2026-11-25" and f["time"] == "09:00:01"
     assert f["origin"] == "controlled" and f["duty_pct"] in ("50", "100") and f["block"] == "0"
     assert f["score"] == "0.8750" and f["G"] == "812" and f["bat_V"] == "12.710"
-    assert f["load_mode"] == "resistor" and f["sprayed_s"] == "60.0"
+    assert f["load_mode"] == "controller" and f["sprayed_s"] == "60.0"
     assert f["flow_pulses"] == "1200" and f["litres"] == "0.240"     # 1200 / 5000
     assert abs(float(f["pump_Wh"]) - 6.0 * 60 / 3600) < 0.001        # 6 W x 60 s = 0.1 Wh
     assert f["end"] == "done" and f["skip"] == "" and f["seed"] == "1"

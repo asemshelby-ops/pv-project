@@ -79,7 +79,8 @@ GAMMA_P = -0.004            # [EST] illustrative -0.4 %/degC, NOT this module's 
 
 # --- Power temperature coefficient for the paper (decision 2026-11-21) ----------
 # Our module's gamma is unknown (no datasheet value; the I-V tracer loan was declined), and the
-# fixed ~3 ohm resistor gives no I-V sweeps. The paper uses a literature value for mono c-Si
+# daily load (charge controller; the resistor test mode was dropped 2026-11-22) gives no I-V
+# sweeps. Every power gain is gamma-based (decision MAIN 2026-11-22). The paper uses a literature value for mono c-Si
 # with a sensitivity range (docs/paper/02 section 9): every power cost is reported at the
 # central value with both bounds beside it. Never present these as measured.
 GAMMA_LIT = -0.0040                   # [ASSUMPTION] central, inside the literature range

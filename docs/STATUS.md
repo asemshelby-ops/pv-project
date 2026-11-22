@@ -1,8 +1,9 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-11-22, by a Claude Code cloud session: control-loop PROPOSAL on branch
-`control-loop` (§11; not merged, pending the supervisor). Before (Workshop): γ range decided
-(MAIN, 2026-11-21); daily load = charge controller + battery + lamp; bat_V; LOAD C/R.
+**Updated:** 2026-11-22, by a Claude Code cloud session, on branch `control-loop`: MAIN
+decisions of 22 Nov (§12: resistor mode dropped, daily mode only, outcome = temperature drop,
+γ-based power gain everywhere; control-loop arms and limits). Before: the control-loop PROPOSAL
+(§11); γ range decided (MAIN, 2026-11-21); daily load = charge controller + battery + lamp.
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
 in this repository** (including the repo's `PROJECT_STATE.md`, which is an old copy).
@@ -26,27 +27,33 @@ Whoever finishes a task updates this file before ending it.
 ## 2. Decisions in force
 
 - **Research focus:** spike detection on the ESP32 + **cooling flow-rate control** (pump PWM duty
-  and spray duration against net energy). Tests: bucket test at 30/50/70/100 % duty; flow
+  and spray duration). **Main outcome = the temperature drop; the power gain is γ-based
+  everywhere** (decision MAIN, 2026-11-22), net energy = γ-based gain − measured pump energy. Tests: bucket test at 30/50/70/100 % duty; flow
   steps on the module; the duty with the largest net gain (`firmware/BRINGUP.md` §13).
   `[PENDING — supervisor]` confirm this paper focus.
-- **PV load, daily (supervisor, 2026-11-21):** PWM charge controller + 12 V 9 Ah AGM battery +
+- **PV load — daily mode, the ONLY mode (supervisor 2026-11-21; MAIN 2026-11-22):** PWM charge controller + 12 V 9 Ah AGM battery +
   12 V lamp, the lamp always on and ≥ 1.5 m from the module. The battery feeds the logger
   (5 V buck) and later the pump. Wiring order battery → module → lamp; panel INA226 on the
   module's + wire between module and controller; battery fuse next to the battery; module
-  minus NOT tied to battery minus (`BRINGUP.md` §15). Rows: `load_mode = controller`.
-- **PV load, spray-test days only (pending the supervisor's OK):** the module's MC4 moves to
-  the fixed ≈ 3 Ω resistor (2 × 1.5 Ω 100 W in series on an aluminium plate, shade, ≥ 1.5 m,
-  downwind; `BRINGUP.md` §12), then back. Rows: `load_mode = resistor` (`LOAD R`).
+  minus NOT tied to battery minus (`BRINGUP.md` §15). Rows: `load_mode = controller`. Spray
+  days too.
+- **Resistor test mode DROPPED (MAIN, 2026-11-22):** at 3 Ω below ≈ 950 W/m² the module sits on
+  the flat-current part of its I-V curve, so measured power hides the cooling gain anyway
+  (control-loop simulation, synthetic). The `LOAD C | LOAD R` command stays; R is unused
+  (`BRINGUP.md` §12 kept for the record only).
   **Still cancelled:** the PWM measurement load, LAMP_RELAY, a third INA226.
-- **Control loop ("decide" step) — PROPOSAL, `[PENDING — supervisor]`, branch `control-loop`
-  only:** NASIM alarm → randomized spray arm (duty 0/30/50/70/100 %, 60 s, block
-  randomization) with lockout, gates and daily caps; OFF by default. Details §11 and
-  `firmware/BRINGUP.md` §16. Not a decision until the supervisor agrees.
+- **Control loop ("decide" step) — branch `control-loop` only, NOT merged; the experiment is
+  `[PENDING — supervisor]`:** NASIM alarm → randomized spray arm (block randomization), with
+  lockout, gates and daily caps; OFF by default. Details §11–12 and `firmware/BRINGUP.md` §16.
+  MAIN 2026-11-22: **arms 0/30/50/70/100 % kept for now; after the bucket test, drop every arm
+  below the measured `PUMP_D_MIN`** (`ARMS` command). **Limits stay `[ASSUMPTION]` until the
+  first real week:** spray 60 s, lockout 15 min, G ≥ 400 W/m², bat_V ≥ 12.2 V, 12 events and
+  900 s spray per day.
 - **γ = literature value + sensitivity** (decision MAIN, 2026-11-21): central −0.40 %/°C
   (assumed, never "measured"), sensitivity range −0.30 to −0.50 %/°C (`docs/paper/02` §9;
   `config.GAMMA_LIT`, `GAMMA_LIT_RANGE`). The supervisor
   **declined** the I-V tracer loan: no measured γ. The power cost of a spike is γ·ΔT_cell,
-  never read from logged power (the resistor is on the MPP only near ≈ 950 W/m², simulation).
+  never read from logged power (the charge controller does not hold the MPP).
   `[OPEN]` read at least two primary γ sources in full before the paper is written (§6).
 - **Rig:** BANINUAN 100 W (listing: Vmp 18 V, Imp 5.55 A, Voc 21.5 V, Isc 5.88 A), stand fixed
   at ≈ 20° facing south. Front-surface spray from **a hose capped at its end, fixed along the
@@ -126,7 +133,6 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 - YF-S401 output type (BRINGUP §11 table) and `FLOW_PULSES_PER_L` (0 = raw pulses only; BRINGUP §14)
 - `T_ROM` rows (ROMS on the bench); `LOOP_WDT_MS` 30 s against the slowest real pass; LittleFS
   ring capacity (≈ 11 h `[EST]`)
-- Resistor plate temperature and the derating curve of the resistors bought
 
 **Daily mode (BRINGUP §15):**
 - **Night energy risk:** a lamp that is always on can flatten the 9 Ah battery overnight, and
@@ -137,18 +143,17 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 - Spray hose: hole diameter, spacing, position (bucket test §14 checks the coverage).
 
 **Decisions / actions:**
-- Supervisor: confirm the paper focus (detection + flow-rate control); OK for the resistor on
-  spray-test days
-- Supervisor (PROPOSAL, branch `control-loop`): OK for the event-triggered randomized spray
-  experiment; agree the arms (0/30/50/70/100 %), `CTRL_SPRAY_S` 60 s, lockout 15 min,
-  G_MIN 400 W/m², BAT_MIN 12.2 V, caps 12 events / 900 s per day (all `[ASSUMPTION]`)
-- Before any AUTO run: the bucket test must set `PUMP_D_MIN` (AUTO is refused while the 30 %
-  arm is below the assumed 0.50) and `PUMP_I_DRY_A` (the assumed 0.20 A is above the twin
-  pump's ≈ 0.17 A at 30 %, simulation: it would trip the low arms)
-- On `LOAD R` days the measured power cannot show the cooling gain (simulation: the 3 Ω point
-  is on the current-source side of the I-V curve below ≈ 950 W/m²): the energy result of the
-  spray tests has to come from γ (literature range) — confirm with MAIN
-- Asim: tell the team the new load plan (daily controller + battery + lamp; resistor on spray days)
+- Supervisor: confirm the paper focus (detection + flow-rate control) and the event-triggered
+  randomized spray experiment (branch `control-loop`)
+- After the bucket test: set `PUMP_D_MIN` and `PUMP_I_DRY_A` (AUTO is refused while an arm is
+  below `PUMP_D_MIN`; the assumed 0.20 A dry current is above the twin pump's ≈ 0.17 A at 30 %,
+  simulation), then `ARMS` without every arm below the measured `PUMP_D_MIN` (MAIN 2026-11-22)
+- After the first real week: revisit the control-loop limits (spray 60 s, lockout 15 min,
+  G_MIN, BAT_MIN, caps) — all `[ASSUMPTION]` until then
+- Spray days run on the charge controller: a full battery cuts the module current and heats the
+  module (`charge_limited`); keep the battery below full on spray days `[OPEN]` (lamp power)
+- Asim: tell the team the load plan (daily controller + battery + lamp, every day; the resistor
+  mode is dropped)
 - Choose the site; then buy Stage 1 parts locally
 - `paper/main.tex`: 6 places still describe the PWM load / measured γ (marked `\todo`); rewrite
   after MAIN agrees the text
@@ -229,3 +234,34 @@ Checked after step 6 (docs only in step 7): ESP32 builds 11/11 OK, no own warnin
 - Simulation (synthetic): at the fixed 3 Ω resistor the measured power barely responds to
   cooling; on spray days the energy result must come from γ (literature range).
 - CSV is now v5 on that branch (`ctrl_mode`, `event_id`, `arm`) + `/ctrl_events.csv`.
+
+## 12. Last task (2026-11-22, Claude Code cloud session): MAIN decisions of 22 Nov, branch `control-loop`
+
+1. **Resistor test mode dropped; daily mode only.** Firmware: `LOAD C | LOAD R` kept, R marked
+   unused (comments, Serial text, `pv_config.h`); BRINGUP §12 marked DROPPED, §2/§10/§13/§15/§16
+   updated; SCADA tag text; `config.py` note.
+2. **Main outcome = temperature drop; power gain γ-based everywhere.** `control/analyze.py`: the
+   measured-power method and the fitted irradiance exponent removed; the gain is
+   |γ| · 100 W · G/1000 · cooling, central −0.40 %/°C with the −0.30…−0.50 range. The
+   simulation now runs in daily mode (`load_mode = controller`). Synthetic per-arm result
+   regenerated (`docs/control/`).
+3. **Control loop:** arms 0/30/50/70/100 % kept; drop arms below the measured `PUMP_D_MIN`
+   after the bucket test; limits stay `[ASSUMPTION]` until the first real week (§2, §6,
+   BRINGUP §16). No code change needed for this (the `ARMS` command does it).
+4. `PROJECT_STATE.md` (repo copy) gained a §0 with these decisions. The master §0 is in the
+   claude.ai project: **update it there by hand** (text in the For MAIN below).
+
+Nothing merged. Checked: see the commit message (builds and PC tests). Nothing run on a board.
+
+**For MAIN** (paste into PROJECT_STATE §0):
+- Load: daily mode (charge controller + battery + lamp) is the only mode, spray days included;
+  resistor test mode dropped; `LOAD C|R` kept in firmware, R unused.
+- Outcome: main outcome = temperature drop; power gain γ-based everywhere (literature γ −0.40,
+  range −0.30…−0.50 %/°C); net energy = γ-based gain − measured pump energy.
+- Branch `control-loop` (not merged; experiment pending the supervisor): CTRL OFF/MANUAL/AUTO,
+  randomized arms 0/30/50/70/100 % (drop arms below measured `PUMP_D_MIN` after the bucket
+  test), lockout 15 min, G ≥ 400 W/m², bat_V ≥ 12.2 V, caps 12 events / 900 s per day, spray
+  60 s — all `[ASSUMPTION]` until the first real week. CSV v5 (`ctrl_mode`, `event_id`, `arm`)
+  + `/ctrl_events.csv`.
+- New open point: on spray days a full battery makes the controller cut the module current
+  (false heating, `charge_limited`); decide how to keep the battery below full (lamp power).

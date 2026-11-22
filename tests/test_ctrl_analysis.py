@@ -42,27 +42,22 @@ def test_pump_energy_and_litres_rise_with_the_duty(done):
     assert list(d["pump_J"]) == sorted(d["pump_J"]) and list(d["litres"]) == sorted(d["litres"])
 
 
-def test_net_energy_is_gain_minus_pump_by_the_load_mode_method(done):
+def test_net_energy_is_the_gamma_gain_minus_the_pump(done):
+    """MAIN 2026-11-22: the power gain is gamma-based everywhere (logged power cannot show it)."""
     ev = done[2]
     u = ev.dropna(subset=["net_J"])
     assert np.allclose(u["net_J"], u["gain_J"] - u["pump_J"])
-    assert (u["net_method"].str.startswith("measured power (R")).all()   # the sim: LOAD R
+    assert (u["net_method"] == "gamma -0.40 %/degC").all()
+    assert (u["load_mode"] == "controller").all()                  # daily mode, the only one
     sprayed = u[u["duty_pct"] > 0]
-    assert sprayed["gain_lo_J"].mean() > 0                         # by gamma, cooling pays some
-    # at the fixed resistor the measured gain is far smaller than the gamma (MPP) gain: the
-    # operating point is on the current-source side, where power hardly depends on T
-    assert abs(sprayed["gain_J"].mean()) < 0.5 * sprayed["gain_lo_J"].mean()
-
-
-def test_the_resistor_exponent_is_fitted_from_the_files(done):
-    from analysis import ingest
-    rows = ingest.read_logger(done[0])
-    b = analyze.irradiance_exponent(rows)
-    assert 1.5 < b < 2.5            # P ~ I^2 R with I ~ G on the current-source side
+    assert sprayed["gain_J"].mean() > 0                             # cooling gives power back
+    assert sprayed["gain_lo_J"].mean() < sprayed["gain_J"].mean() < sprayed["gain_hi_J"].mean()
+    zero = u[u["duty_pct"] == 0]          # its own reference: near 0 (each event weights the
+    assert abs(zero["gain_J"].mean()) < 0.1 * sprayed["gain_J"].mean()   # shared course by its G)
 
 
 def test_controller_mode_uses_gamma_and_its_range():
-    """The same events read as LOAD C: the gain comes from gamma x P_ref x cooling."""
+    """A hand-made case: the gain is gamma x P_ref x cooling, its range from GAMMA_LIT_RANGE."""
     t = pd.date_range("2026-12-01 06:00", periods=800, freq="10s", tz="UTC")
     base = pd.DataFrame({"t_utc": t, "irradiance": 1000.0, "power": 80.0, "event_id": np.nan,
                          "load_mode": "controller"})

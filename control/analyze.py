@@ -12,19 +12,13 @@ Per event (t0 = the trigger time in the events file; T = mean of T1..T5):
   effect_C      drop minus the mean drop of the arm-0 events (no spray) of the same load
                 mode: randomization makes arm 0 the counterfactual of every arm.
   gain_J        the energy the cooling gave back over GAIN_S from t0, against the mean
-                arm-0 course of the same load mode:
-                  load_mode controller (C): gamma-based. The charge controller does not
-                    hold the MPP, so logged power cannot show the temperature effect:
+                arm-0 course of the same load mode, ALWAYS gamma-based (decision MAIN
+                2026-11-22: logged power cannot show the temperature effect - the daily
+                charge controller does not hold the MPP, and the dropped 3 ohm resistor sat
+                on the flat-current part of the I-V curve below ~950 W/m2):
                     gain = |gamma| * P_ref(G) * cooling(t) dt, P_ref = P_NOM_W * G / 1000
                     [EST: the 100 W listing], gamma = config.GAMMA_LIT (-0.40 %/degC, assumed)
                     with the sensitivity range config.GAMMA_LIT_RANGE in gain_lo_J / gain_hi_J.
-                  load_mode resistor (R): measured power. At a fixed resistor P is not
-                    proportional to G, so the irradiance is taken out with an exponent fitted
-                    on the same files: log P = a + b log G + c T on the rows outside events
-                    (G >= 300 W/m2). P_n(t) = P(t) (G(t0) / G(t))^b is the power at the
-                    trigger's irradiance; its course against its PRE mean, minus the mean
-                    arm-0 course, integrated. gain_lo_J / gain_hi_J: the gamma method (range)
-                    as a cross-check.
                 cooling(t) = (T0 course - this event's course), both relative to their PRE mean.
   pump_J        from the events file (pump_Wh x 3600, the pump INA226)
   net_J         gain_J - pump_J
@@ -71,26 +65,13 @@ def _courses(rows, t0, gain_s=GAIN_S):
         return None
     s = ((w["t_utc"] - t0).dt.total_seconds() / 10).round().astype(int) * 10
     out = pd.DataFrame({"T": w[BACK_SENSORS].mean(axis=1).to_numpy(),
-                        "G": w["irradiance"].to_numpy(),
-                        "P": w["power"].to_numpy()}, index=s.to_numpy())
+                        "G": w["irradiance"].to_numpy()}, index=s.to_numpy())
     return out[~out.index.duplicated()]
-
-
-def irradiance_exponent(rows):
-    """b of log P = a + b log G + c T, fitted on rows outside events with G >= 300 W/m2 (the
-    module at the fixed resistor). NaN if fewer than 100 such rows."""
-    r = rows[rows["event_id"].isna() & (rows["irradiance"] >= 300) & (rows["power"] > 0)]
-    if len(r) < 100:
-        return np.nan
-    x = np.column_stack([np.ones(len(r)), np.log(r["irradiance"]), r[BACK_SENSORS].mean(axis=1)])
-    coef, *_ = np.linalg.lstsq(x, np.log(r["power"].to_numpy()), rcond=None)
-    return float(coef[1])
 
 
 def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT_RANGE):
     """One line per started event (skipped alarms are counted, not analysed)."""
     ev = events[events["event_id"] != ""].copy()
-    b = {m: irradiance_exponent(rows[rows["load_mode"] == m]) for m in ev["load_mode"].unique()}
     grid = np.arange(0, GAIN_S + 1, 10)
     recs, courses = [], {}
     for _, e in ev.iterrows():
@@ -100,13 +81,9 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
         if c is None or pre.empty or post.empty:
             recs.append(dict(event_id=int(e["event_id"]), usable=False))
             continue
-        bx = b.get(e["load_mode"], np.nan)
-        g0 = pre["G"].iloc[-1]
-        pn = c["P"] * (g0 / c["G"]) ** (bx if bx == bx else 1.0)
-        t_pre, pn_pre = pre["T"].mean(), pn[c.index < 0].mean()
+        t_pre = pre["T"].mean()
         c = c.reindex(grid)
-        courses[int(e["event_id"])] = pd.DataFrame({
-            "dT": c["T"] - t_pre, "G": c["G"], "dPn": pn.reindex(grid) - pn_pre})
+        courses[int(e["event_id"])] = pd.DataFrame({"dT": c["T"] - t_pre, "G": c["G"]})
         recs.append(dict(event_id=int(e["event_id"]), usable=True, t_pre=t_pre,
                          drop_C=t_pre - post["T"].mean()))
     out = ev.assign(event_id=ev["event_id"].astype(int)).merge(pd.DataFrame(recs), on="event_id")
@@ -120,19 +97,14 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
             continue
         out.loc[g.index, "effect_C"] = g["drop_C"] - g.loc[g["duty_pct"] == 0, "drop_C"].mean()
         dT0 = pd.concat([courses[i]["dT"] for i in ctrl_ids], axis=1).mean(axis=1)
-        dP0 = pd.concat([courses[i]["dPn"] for i in ctrl_ids], axis=1).mean(axis=1)
         for k, e in g.iterrows():
             c = courses[e["event_id"]]
             cooling = (dT0 - c["dT"]).fillna(0.0)
             p_ref = P_NOM_W * c["G"].fillna(0.0) / 1000
             gam = {name: abs(x) * (p_ref * cooling).sum() * 10
                    for name, x in (("c", gamma), ("lo", gamma_range[0]), ("hi", gamma_range[1]))}
-            if mode == "resistor":
-                gain = (c["dPn"] - dP0).fillna(0.0).sum() * 10
-                method = f"measured power (R; irradiance exponent b = {b[mode]:.2f} fitted)"
-            else:
-                gain = gam["c"]
-                method = f"gamma {gamma * 100:+.2f} %/degC (C)"
+            gain = gam["c"]
+            method = f"gamma {gamma * 100:+.2f} %/degC"
             out.loc[k, ["gain_J", "gain_lo_J", "gain_hi_J", "net_J", "net_method"]] = [
                 gain, gam["lo"], gam["hi"], gain - e["pump_J"], method]
     return out
@@ -159,11 +131,8 @@ def figure(ev, path, label=SYN):
     duties = sorted(u["duty_pct"].dropna().unique())
     fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.8), facecolor=surface)
     rng = np.random.default_rng(0)
-    methods = sorted(set(u["net_method"]) - {""})
-    how = "measured power" if methods and all("(R" in m for m in methods) else \
-        "gamma" if methods and all("(C)" in m for m in methods) else "by load mode"
     for ax, col, title, unit in ((axes[0], "drop_C", "Temperature drop after the spray", "degC"),
-                                 (axes[1], "net_J", f"Net energy per event ({how})", "J")):
+                                 (axes[1], "net_J", "Net energy per event (gamma-based)", "J")):
         ax.set_facecolor(surface)
         for d in duties:
             y = u.loc[u["duty_pct"] == d, col].dropna()
@@ -200,7 +169,7 @@ def report(ev, arms, events, label=SYN):
              f"energy over {GAIN_S // 60} min. Arm 0 = the counterfactual. Ends: "
              + ", ".join(f"{k} {v}" for k, v in ev["end"].value_counts().items()) + ".", "",
              "| load mode | duty % | n | done | drop degC (mean +/- SD) | vs arm 0 degC | "
-             "gain J | gain by gamma J (range) | pump J | net J (mean +/- SD) | litres |",
+             "gain J (gamma) | gamma range J | pump J | net J (mean +/- SD) | litres |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
     f = lambda v, d=2: "" if pd.isna(v) else f"{v:.{d}f}"
     for _, a in arms.iterrows():
@@ -210,7 +179,9 @@ def report(ev, arms, events, label=SYN):
                      f"{f(a['pump_J'], 0)} | {f(a['net_J'], 0)} +/- "
                      f"{f(a['net_sd'], 0)} | {f(a['litres'], 3)} |")
     methods = sorted(set(ev["net_method"]) - {""})
-    lines += ["", "Net energy method: " + "; ".join(methods) + "." if methods else "",
+    lines += ["", "Net energy method: " + "; ".join(methods) + " (central), range "
+              f"{config.GAMMA_LIT_RANGE[0] * 100:+.2f} to {config.GAMMA_LIT_RANGE[1] * 100:+.2f} "
+              "%/degC; P_ref = 100 W x G / 1000 [EST]." if methods else "",
               "Every number above is " + ("SIMULATION (control/sim.py), not a measurement."
                                          if label == SYN else "from the rig's files.")]
     return "\n".join(lines) + "\n"

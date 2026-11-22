@@ -229,7 +229,7 @@ def block_order(seed, block, n, so=None):
     return list(out)
 
 
-def event_line(ev, utc="", load_mode="resistor", pulses_per_l=0.0, so=None):
+def event_line(ev, utc="", load_mode="controller", pulses_per_l=0.0, so=None):
     """The /ctrl_events.csv line the firmware writes for this record (no line end)."""
     so = so or lib()
     out = ctypes.create_string_buffer(400)
