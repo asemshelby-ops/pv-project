@@ -64,7 +64,29 @@ from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMN
                          LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
+DS18B20_COLUMNS = BACK_SENSORS + ["T6", "T7"]             # all 7 1-Wire probe columns
+DS18B20_SENTINELS_C = (85.0, -127.0)                      # POR (85.0) and disconnected (-127.0)
+PYR20_MIN_WM2 = 0.0                                       # PYR20 physical range: 0..2000 W/m2
+PYR20_MAX_WM2 = 2000.0
 DAY_FILE = "[0-9]" * 8 + ".csv"
+
+
+def _mask_sensor_sentinels(df):
+    """Replace DS18B20 hardware sentinels (85.0, -127.0 C) and impossible PYR20 readings
+    (< 0 or > 2000 W/m2) with NaN across all CSV versions, before calibration offsets."""
+    for c in DS18B20_COLUMNS:
+        if c in df.columns:
+            vals = df[c].to_numpy(dtype=float, copy=False)
+            bad = np.zeros(len(vals), dtype=bool)
+            for s in DS18B20_SENTINELS_C:
+                bad |= np.isclose(vals, s, rtol=0.0, atol=1e-4)
+            if bad.any():
+                df.loc[bad, c] = np.nan
+    if "irradiance" in df.columns:
+        g = df["irradiance"]
+        bad_g = (g < PYR20_MIN_WM2) | (g > PYR20_MAX_WM2)
+        if bad_g.any():
+            df.loc[bad_g, "irradiance"] = np.nan
 
 
 def read_logger(src, calib=None):
@@ -115,6 +137,7 @@ def read_logger(src, calib=None):
               "ring_rows", "ring_dropped", "cycle_ms", "event_id", "arm"):
         df[c] = df[c].astype("Int64")              # whole numbers, <NA> where not recorded
     df["csv_version"] = df["csv_version"].astype("int64")
+    _mask_sensor_sentinels(df)
     for name, off in (calib or {}).items():
         df[name] = df[name] - off
     df.attrs["rows_without_time"] = lost
