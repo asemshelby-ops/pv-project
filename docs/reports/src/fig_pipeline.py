@@ -44,9 +44,9 @@ box(21.5, Y, 19, H, "10 features",
 box(44.5, Y, 17, H, "50 small trees",
     "LightGBM,\ndepth <= 4,\n<= 15 leaves each\n\nsum of tree\noutputs ->\nsigmoid", AQUA)
 box(65.5, Y, 16, H, "p(spike)",
-    "a number from\n0 to 1, logged\nevery row\n\nalarm when\np >= 0.98 on 2\nsamples running\n(20 s)", AQUA)
+    "a number from\n0 to 1, logged\nevery row\n\nalarm when\np >= 0.98\n(synthetic-tuned)\non 2 samples\nrunning (20 s)", AQUA)
 box(85.5, Y, 14, H, "Alarm",
-    "bit 1 of the\n'alarm' column\n\nthen 10 min\nsilence\n\n(later: input\nto cooling)", ORANGE)
+    "bit 0 (value 1)\nof the 'alarm'\ncolumn\n\nthen 10 min\nsilence\n\n(later: input\nto cooling)", ORANGE)
 for x0, x1 in ((18.3, 21.0), (41.3, 44.0), (62.3, 65.0), (82.3, 85.0)):
     arrow(x0, x1, Y + H / 2)
 ax.text(50, 1.2, "Same feature code in Python (training) and C on the ESP32 (inference); "

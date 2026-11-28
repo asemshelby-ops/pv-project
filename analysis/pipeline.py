@@ -116,7 +116,7 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
         v_table, lag, aligned = validate.compare(esp, pd.read_csv(reference),
                                                  mapping or DEFAULT_MAPPING)
         report.table_validation(v_table, out)
-        files.append(report.fig_validation(*aligned["T3"], "T3 (°C)", out))
+        files.append(report.fig_validation(*aligned["T3"], "T3 (°C)", out, synthetic=synthetic))
     else:
         notes.append("no reference export: the data-logger comparison is not computed")
 
@@ -133,10 +133,10 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
     if len(in_test):                     # the test day with the most causes, then most spikes
         c = in_test.groupby("date_local")["cause"].agg(["nunique", "size"])
         pick = c.sort_values(["nunique", "size"]).index[-1]
-    files.append(report.fig_example_day(frame, ev, det["alarms"], pick, out, synthetic))
-    files.append(report.fig_spike_statistics(ev, n_days, out))
-    files.append(report.fig_detection_delay(det["detail"], out))
-    files.append(report.fig_delay_vs_false_alarms(det["curves"], out))
+    files.append(report.fig_example_day(frame, ev, det["alarms"], pick, out, synthetic=synthetic))
+    files.append(report.fig_spike_statistics(ev, n_days, out, synthetic=synthetic))
+    files.append(report.fig_detection_delay(det["detail"], out, synthetic=synthetic))
+    files.append(report.fig_delay_vs_false_alarms(det["curves"], out, synthetic=synthetic))
     if g_sum:
         t1 = report.table_spikes(ev, n_days, g_sum["gamma"], out)
     else:
@@ -147,7 +147,7 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
     t8 = report.table_matched(det["matched"], out)
     t9 = report.table_cause_sensitivity(events.cause_sensitivity(ev), out)
     if g_sum:
-        files.append(report.fig_gamma(runs, g_sum, out))
+        files.append(report.fig_gamma(runs, g_sum, out, synthetic=synthetic))
         report.table_gamma(runs, g_sum, out)
 
     md = lambda t: t.to_markdown(index=False) if hasattr(t, "to_markdown") else str(t)  # noqa: E731

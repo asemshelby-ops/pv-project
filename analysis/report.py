@@ -47,7 +47,13 @@ def style():
         "savefig.dpi": 300, "savefig.bbox": "tight", "pdf.fonttype": 42})
 
 
-def _save(fig, out, name):
+SYNTHETIC_STAMP = "SYNTHETIC DATA"
+
+
+def _save(fig, out, name, synthetic=False):
+    if synthetic:
+        fig.text(0.5, -0.07, SYNTHETIC_STAMP, ha="center", va="top", fontsize=7,
+                 color="#b03a10", fontweight="bold")
     for ext in ("pdf", "png"):
         fig.savefig(pathlib.Path(out) / f"{name}.{ext}")
     plt.close(fig)
@@ -85,10 +91,10 @@ def fig_example_day(frame, events, alarms, date, out, synthetic=False):
     ax[2].grid(axis="y", visible=False)
     ax[2].set_xlabel(f"Local time, {date}" + ("  (synthetic data)" if synthetic else ""))
     ax[2].xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%H:%M"))
-    return _save(fig, out, "fig1_example_day")
+    return _save(fig, out, "fig1_example_day", synthetic=synthetic)
 
 
-def fig_spike_statistics(events, n_days, out):
+def fig_spike_statistics(events, n_days, out, synthetic=False):
     sp = events[(events["class"] == "spike") & events["valid"]]
     fig, ax = plt.subplots(1, 2, figsize=(TWO_COL, 2.3), gridspec_kw={"wspace": 0.28})
     edges = np.arange(3.0, max(sp["size_C"].max(), 4) + 1.0, 1.0)
@@ -108,10 +114,10 @@ def fig_spike_statistics(events, n_days, out):
     ax[1].set_xlabel("Spikes per day")
     ax[1].set_ylabel("Number of days")
     ax[1].set_xticks(np.arange(len(counts)))
-    return _save(fig, out, "fig2_spike_statistics")
+    return _save(fig, out, "fig2_spike_statistics", synthetic=synthetic)
 
 
-def fig_detection_delay(detail, out):
+def fig_detection_delay(detail, out, synthetic=False):
     fig, ax = plt.subplots(figsize=(ONE_COL, 2.4))
     lead = []
     for name in DETECTORS:
@@ -132,7 +138,7 @@ def fig_detection_delay(detail, out):
     ax.set_xlim(0, None)
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=2, columnspacing=1.0,
               handlelength=2.4)
-    return _save(fig, out, "fig3_detection_delay")
+    return _save(fig, out, "fig3_detection_delay", synthetic=synthetic)
 
 
 def envelope(curves, name, column, lower_is_better, min_recall=None, part="test"):
@@ -153,7 +159,7 @@ def envelope(curves, name, column, lower_is_better, min_recall=None, part="test"
     return c.loc[keep]
 
 
-def fig_delay_vs_false_alarms(curves, out, x_max=2.0):
+def fig_delay_vs_false_alarms(curves, out, x_max=2.0, synthetic=False):
     """Reviewer check R2. Left: the shortest median delay each detector reaches with at
     most x false alarms per day, among its settings that still find MATCH_MIN_RECALL of
     the spikes (test days). A detector with no such setting has no line. Right: the
@@ -186,10 +192,10 @@ def fig_delay_vs_false_alarms(curves, out, x_max=2.0):
     ax[1].set_ylim(0, 1.03)
     ax[0].legend(loc="lower center", bbox_to_anchor=(1.1, 1.0), ncols=4, columnspacing=1.2,
                  handlelength=2.4)
-    return _save(fig, out, "fig6_delay_vs_false_alarms")
+    return _save(fig, out, "fig6_delay_vs_false_alarms", synthetic=synthetic)
 
 
-def fig_gamma(runs, summary, out):
+def fig_gamma(runs, summary, out, synthetic=False):
     fig, ax = plt.subplots(figsize=(ONE_COL, 2.4))
     ok = [r for r in runs if r["valid"]]
     for r in ok:
@@ -202,10 +208,10 @@ def fig_gamma(runs, summary, out):
             transform=ax.transAxes, ha="right", va="top", fontsize=7)
     ax.set_xlabel("Cell temperature (°C)")
     ax.set_ylabel("P$_{mp}$ / P$_{mp}$(25 °C), irradiance-corrected")
-    return _save(fig, out, "fig4_gamma")
+    return _save(fig, out, "fig4_gamma", synthetic=synthetic)
 
 
-def fig_validation(esp, ref_values, name, out):
+def fig_validation(esp, ref_values, name, out, synthetic=False):
     """Bland-Altman plot: ESP32 minus reference against their mean, one quantity."""
     ok = ~(np.isnan(esp) | np.isnan(ref_values))
     d, mean = esp[ok] - ref_values[ok], (esp[ok] + ref_values[ok]) / 2
@@ -218,7 +224,7 @@ def fig_validation(esp, ref_values, name, out):
         ax.text(mean.max(), y, f" {text} {y:+.2f}", va="bottom", ha="right", fontsize=6.5)
     ax.set_xlabel(f"Mean of ESP32 and reference, {name}")
     ax.set_ylabel("ESP32 − reference")
-    return _save(fig, out, "fig5_validation")
+    return _save(fig, out, "fig5_validation", synthetic=synthetic)
 
 
 # --- tables -----------------------------------------------------------------------------
