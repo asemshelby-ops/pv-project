@@ -69,3 +69,6 @@
 *.gko  binary
 *.drl  binary
 *.pos  binary
+
+# Vendored third-party assets: preserve exact upstream bytes for SHA-256 verification
+scada/web/vendor/** binary
