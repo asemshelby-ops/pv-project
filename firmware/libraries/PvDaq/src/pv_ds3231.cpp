@@ -1,6 +1,7 @@
 #include "pv_ds3231.h"
 
 bool PvDs3231::begin() {
+  temperatureC = NAN;
   if (!rtc_.begin(&wire_)) return setStatus(PvStatus::NotFound, "no ACK at 0x68");
   timeValid = !rtc_.lostPower();
   return setStatus(PvStatus::Ok, timeValid ? "" : "oscillator stopped: time not set");
@@ -19,6 +20,7 @@ static bool bcd(uint8_t b, uint8_t &out) {
 // mode): seconds, minutes, hours, weekday, date, month (+ century bit 7), year - 2000.
 // The time is kept only if all seven bytes arrived and every field is in range.
 bool PvDs3231::read() {
+  temperatureC = NAN;
   uint8_t b[7];
   wire_.beginTransmission(DS3231_ADDR);
   wire_.write((uint8_t)0x00);
@@ -36,6 +38,6 @@ bool PvDs3231::read() {
   const DateTime t(2000U + yy, mo, dd, hh, mi, ss);
   if (!t.isValid()) return setStatus(PvStatus::ReadError, "invalid date read");
   unix_ = t.unixtime();
-  temperatureC = rtc_.getTemperature();  // information only (tests/ds3231); not logged
+  temperatureC = rtc_.getTemperature();  // DS3231 die temperature (0.25 C steps), logged as T_encl
   return setStatus(PvStatus::Ok, timeValid ? "" : "time not set");
 }

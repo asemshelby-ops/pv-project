@@ -22,7 +22,7 @@ from scipy.optimize import brentq
 import config
 from data.schema import (BACK_SENSORS, LOGGER_CSV_VERSION, LOGGER_V2_COLUMNS,
                          LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS, LOGGER_V5_COLUMNS,
-                         LOGGER_VERSION_PREFIX)
+                         LOGGER_V6_COLUMNS, LOGGER_VERSION_PREFIX)
 
 HEADER = ["date", "time", *BACK_SENSORS, "T_ambient", "humidity", "irradiance",
           "voltage", "current", "power", "wind", "p", "alarm"]
@@ -31,8 +31,10 @@ V2 = list(LOGGER_V2_COLUMNS)                                    # appended by CS
 V3 = list(LOGGER_V3_COLUMNS)                                    # appended by CSV v3 (bat_V)
 V4 = list(LOGGER_V4_COLUMNS)                                    # appended by CSV v4 (ctrl_mode)
 V5 = list(LOGGER_V5_COLUMNS)                                    # appended by CSV v5 (event_id, arm)
-APPENDED = V2 + V3 + V4 + V5                                        # every column after status, in order
+V6 = list(LOGGER_V6_COLUMNS)                                    # appended by CSV v6 (T_encl)
+APPENDED = V2 + V3 + V4 + V5 + V6                               # every column after status, in order
 BAT_V = 12.8                                                    # [ASSUMPTION] synthetic, not full
+T_ENCL_C = 38.0                                                 # [ASSUMPTION] synthetic enclosure temp
 VERSION_LINE = f"{LOGGER_VERSION_PREFIX}{LOGGER_CSV_VERSION}"
 SYN_ALPHA_ISC = 0.0005      # [ASSUMPTION, synthetic only] 1/degC
 R_SWEEP = 0.75              # ohm, both load branches (firmware pv_config.h)
@@ -63,7 +65,7 @@ def write_logger_files(days, out, extra_columns=True, version=None):
     # Columns a caller may bring in `days` (the control-loop simulation, control/sim.py:
     # its detector output, load mode, battery and control columns); defaults otherwise.
     optional = dict(p="", alarm=0, load_mode="none", bat_V=BAT_V, ctrl_mode="off", event_id="",
-                    arm="")
+                    arm="", T_encl=T_ENCL_C)
     d = days.assign(date=t.strftime("%Y-%m-%d"), time=t.strftime("%H:%M:%S"),
                     wind="NaN", D="NaN", sweep_id=0,
                     uptime_ms=((t - t[0]).total_seconds() * 1000 + 5000).astype("int64"),
@@ -73,7 +75,7 @@ def write_logger_files(days, out, extra_columns=True, version=None):
                     **{c: 0 for c in V2 if c not in ("T6", "T7", "pyr_mV", "cycle_ms")})
     columns = (HEADER + (EXTRA if version >= 1 else []) + (V2 if version >= 2 else [])
                + (V3 if version >= 3 else []) + (V4 if version >= 4 else [])
-               + (V5 if version >= 5 else []))
+               + (V5 if version >= 5 else []) + (V6 if version >= 6 else []))
     for key, g in d.groupby(d["date"].str.replace("-", "")):
         text = g[columns].to_csv(index=False, lineterminator="\n")
         line = f"{LOGGER_VERSION_PREFIX}{version}\n" if version >= 2 else ""

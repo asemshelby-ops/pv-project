@@ -33,7 +33,7 @@ STATUS_BITS = {
 # are older: 16 columns (version 0) or 21 (version 1). analysis/ingest.py puts the version
 # of each row in the column `csv_version`.
 LOGGER_VERSION_PREFIX = "# nasim-logger-csv v"
-LOGGER_CSV_VERSION = 5
+LOGGER_CSV_VERSION = 6
 
 # Sensor numbers: bit n of `sens_fail` = that sensor failed at the row, and the order of
 # the fail-counter columns. Must equal the PV_SENSOR_* definitions in pv_status.h.
@@ -80,10 +80,15 @@ CTRL_END_CODES = ("done", "mode_change", "operator_stop", "reboot", "pump_fault"
 CTRL_SKIP_CODES = ("busy", "no_time", "lockout", "cap_events", "cap_spray", "g_low", "bat_low",
                    "pump_fault", "flow")
 
+# CSV v6: appended after arm. T_encl: DS3231 enclosure/die temperature (degC, 0.25 degC
+# resolution) logged to monitor electronics thermal safety inside the Makkah enclosure;
+# empty when the RTC read failed.
+LOGGER_V6_COLUMNS = ["T_encl"]
+
 # Every column appended after `status` since CSV v2, in file order, and the width of a row
 # of the current version (the 21 columns of version 1 + these).
 LOGGER_APPENDED_COLUMNS = (LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS + LOGGER_V4_COLUMNS
-                           + LOGGER_V5_COLUMNS)
+                           + LOGGER_V5_COLUMNS + LOGGER_V6_COLUMNS)
 LOGGER_N_COLUMNS = 21 + len(LOGGER_APPENDED_COLUMNS)
 
 # Bits of the `alarm` column: one bit per on-board detector, name -> bit number. A row

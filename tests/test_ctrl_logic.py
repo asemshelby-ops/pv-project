@@ -93,7 +93,7 @@ def test_every_row_carries_the_mode_in_its_column():
     spec.loader.exec_module(ls)
     sim = ls.Sim()
     header = sim.header().split(",")
-    assert header[-3:] == LOGGER_V4_COLUMNS + ["event_id", "arm"]
+    assert header[-4:] == LOGGER_V4_COLUMNS + ["event_id", "arm", "T_encl"]
     assert sim.cycle()["ctrl_mode"] == "off"                          # the default
     assert "row.ctrl_mode = ctrl_mode_text(ctrl_mode);" in _body("void sample(uint32_t n) {")
 
@@ -450,10 +450,10 @@ def _sim():
 
 def test_rows_carry_event_id_and_arm_only_during_an_event():
     from data.schema import LOGGER_CSV_VERSION, LOGGER_V5_COLUMNS
-    assert LOGGER_CSV_VERSION == 5 and LOGGER_V5_COLUMNS == ["event_id", "arm"]
+    assert LOGGER_CSV_VERSION == 6 and LOGGER_V5_COLUMNS == ["event_id", "arm"]
     ls = _sim()
     sim = ls.Sim()
-    assert sim.header().split(",")[-2:] == LOGGER_V5_COLUMNS
+    assert sim.header().split(",")[-3:-1] == LOGGER_V5_COLUMNS
     row = sim.cycle()
     assert row["event_id"] == "" and row["arm"] == ""                 # outside an event
     sample = _body("void sample(uint32_t n) {")

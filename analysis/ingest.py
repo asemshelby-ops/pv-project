@@ -60,7 +60,7 @@ import pandas as pd
 import config
 from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
-                         LOGGER_V5_COLUMNS,
+                         LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS,
                          LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
@@ -94,7 +94,7 @@ def read_logger(src, calib=None):
     raw = raw.drop_duplicates().reset_index(drop=True)
     repeated = n_raw - len(raw)
     for c in (LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
-              + LOGGER_V4_COLUMNS + LOGGER_V5_COLUMNS):     # older blocks
+              + LOGGER_V4_COLUMNS + LOGGER_V5_COLUMNS + LOGGER_V6_COLUMNS):     # older blocks
         if c not in raw:
             raw[c] = np.nan
     t_utc, source = _row_times(raw)

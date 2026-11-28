@@ -90,7 +90,7 @@ class Row(ctypes.Structure):          # mirrors pvlog_row_t
                 ("p_el", f32), ("pyr_mv", f32), ("d", f32), ("alarm", i32), ("sweep_id", u32),
                 ("status", u32), ("sens_fail", u32), ("load_mode", ctypes.c_char_p),
                 ("bat_v", f32), ("ctrl_mode", ctypes.c_char_p),
-                ("event_id", u32), ("arm", i32)]
+                ("event_id", u32), ("arm", i32), ("t_encl", f32)]
 
 
 def find_gcc():
@@ -531,14 +531,14 @@ class Sim:
         return self.so.pvstore_put(self.S, ctypes.byref(self.sio), 2, b"/markers.csv",
                                    text.encode(), 0)
 
-    def cycle(self, p=math.nan, alarm=0):
+    def cycle(self, p=math.nan, alarm=0, t_encl=math.nan):
         """One 10 s row. Returns it as a dict of the CSV fields (text), as it was stored."""
         rig, so = self.rig, self.so
         rig.ms = max(rig.ms, BOOT_MS + self.n * PERIOD_MS)       # the 10 s grid
         start = rig.ms
         row = Row()
         so.pvlog_read(self.L, ctypes.byref(self.io), ctypes.byref(row))
-        row.p, row.alarm = p, alarm
+        row.p, row.alarm, row.t_encl = p, alarm, t_encl
         line = ctypes.create_string_buffer(400)
         where = so.pvlog_commit(self.L, self.S, ctypes.byref(self.sio), ctypes.byref(row), line, 400)
         self.cycle_ms.append(rig.ms - start)

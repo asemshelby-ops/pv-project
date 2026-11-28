@@ -62,13 +62,13 @@ def test_exact_text_of_a_row():
     r.t[:] = [45.06251, 46.125, 47.5, 48.0, 49.9999, 30.25, 31.5]
     r.ta, r.rh, r.g, r.v, r.i, r.p_el = 30.126, 20.004, 800.4, 18.1236, 5.00004, 90.6172
     r.pyr_mv, r.d, r.alarm, r.sweep_id, r.status, r.sens_fail = 799.6, math.nan, 5, 0, 32, 0
-    r.bat_v, r.ctrl_mode, r.event_id, r.arm = 12.84567, b"auto", 17, 3
+    r.bat_v, r.ctrl_mode, r.event_id, r.arm, r.t_encl = 12.84567, b"auto", 17, 3, 41.25
     out = ctypes.create_string_buffer(400)
     n = so.pvlog_format_row(L, ctypes.byref(r), 7, 2, out, 400)
     assert out.value.decode() == (
         "2026-11-25,07:02:03,45.0625,46.1250,47.5000,48.0000,49.9999,30.13,20.00,800,"
         "18.1236,5.0000,90.6172,NaN,0.123457,5,NaN,none,0,123456,32,"
-        "30.2500,31.5000,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,2,0,12.846,auto,17,3")
+        "30.2500,31.5000,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,2,0,12.846,auto,17,3,41.25")
     assert n == len(out.value)
     r.d, r.load_mode, r.sweep_id = 0.4612, b"hold", ls.T0_UNIX       # with the load fitted
     so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 400)
@@ -78,13 +78,13 @@ def test_exact_text_of_a_row():
 def test_a_row_with_nothing_measured_keeps_every_comma():
     so, L = ls.lib(), ls.Sim().L
     r = ls.Row()
-    r.p = r.ta = r.rh = r.g = r.v = r.i = r.p_el = r.pyr_mv = r.d = r.bat_v = math.nan
+    r.p = r.ta = r.rh = r.g = r.v = r.i = r.p_el = r.pyr_mv = r.d = r.bat_v = r.t_encl = math.nan
     r.t[:] = [math.nan] * 7
     r.uptime_ms, r.status, r.arm = 5000, 31, -1
     out = ctypes.create_string_buffer(400)
     so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 400)
     assert out.value.decode() == (",,,,,,,,,,,,,NaN,,0,NaN,none,0,5000,31,"
-                                  ",,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,off,,")   # no mode: off; no event
+                                  ",,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,off,,,")   # no mode: off; no event; no T_encl
     assert out.value.count(b",") == COMMAS
     assert so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 40) == 0   # too small: refused
 

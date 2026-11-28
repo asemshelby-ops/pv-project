@@ -483,6 +483,7 @@ void sample(uint32_t n) {
   // runs: begin() resets the chip, and the protection reads it).
   at(AT_BATTERY);
   row.bat_v = batteryVolts();
+  row.t_encl = rtc.ok() ? rtc.temperatureC : NAN;
   background();
   watchI2C(row.sens_fail);
 

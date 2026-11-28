@@ -26,7 +26,8 @@ static const char HEADER[] =
     "ring_rows,ring_dropped,cycle_ms,"
     "bat_V,"
     "ctrl_mode,"
-    "event_id,arm";
+    "event_id,arm,"
+    "T_encl";
 
 const char *pvlog_header(void) { return HEADER; }
 
@@ -342,7 +343,7 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
   int ok;
   memset(r, 0, sizeof(*r));
   r->p = (double)NAN;
-  r->ta = r->rh = r->g = r->v = r->i = r->p_el = r->pyr_mv = r->d = r->bat_v = NAN;
+  r->ta = r->rh = r->g = r->v = r->i = r->p_el = r->pyr_mv = r->d = r->bat_v = r->t_encl = NAN;
   for (int k = 0; k < PVLOG_N_T; k++) r->t[k] = NAN;
   r->arm = -1;  /* no control event (event_id 0) */
   L->cycle_start_ms = r->uptime_ms = io->millis(io->ctx);
@@ -516,6 +517,8 @@ int pvlog_format_row(const pvlog_t *L, const pvlog_row_t *r, uint32_t ring_rows,
   else put(&t, ",");
   if (r->arm >= 0) put_uint(&t, (uint32_t)r->arm);
   else put(&t, ",");
+  /* appended in CSV v6: DS3231 enclosure/die temperature (0.25 degC steps; NaN = empty) */
+  put_num(&t, r->t_encl, 2);
   return t.overflow ? 0 : t.n;
 }
 
