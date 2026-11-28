@@ -281,6 +281,29 @@ def excluded_windows(m):
     return pd.DataFrame(rows, columns=["start", "end", "reason"])
 
 
+def spray_windows(df, lockout_min=15.0, include_manual=True, arm_zero_ok=True):
+    """C3 (outcome censoring): return excluded windows covering active spray events plus
+    post-spray lockout so detection validation uses only no-spray periods (first weeks +
+    0 % arm). Expects a logger DataFrame with `t_local` and optional `event_id`, `arm`,
+    `ctrl_mode`."""
+    pad = pd.Timedelta(minutes=float(lockout_min))
+    rows = []
+    if "event_id" in df.columns:
+        active = df["event_id"].notna() & (df["event_id"] != 0)
+        if arm_zero_ok and "arm" in df.columns:
+            active = active & (df["arm"].fillna(-1) > 0)
+        if active.any():
+            for _, g in df.loc[active].groupby("event_id", sort=True):
+                rows.append((g["t_local"].iloc[0], g["t_local"].iloc[-1] + pad, "spray"))
+    if include_manual and "ctrl_mode" in df.columns:
+        man = df["ctrl_mode"] == "manual"
+        if man.any():
+            grp = (man != man.shift()).cumsum()
+            for _, g in df.loc[man].groupby(grp, sort=True):
+                rows.append((g["t_local"].iloc[0], g["t_local"].iloc[-1] + pad, "manual_spray"))
+    return pd.DataFrame(rows, columns=["start", "end", "reason"])
+
+
 def controlled_tests(m):
     """Controlled spike tests: the rise is expected after `mesh off` and during a windbreak."""
     rows = [(a, b, "ctl_mesh") for a, b in _pairs(m, "mesh on", "mesh off") if b is not None]

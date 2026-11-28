@@ -146,6 +146,8 @@ def label(frame, excluded=None, tests=None):
         for _, tst in tests.iterrows():
             if tst["origin"] == "ctl_mesh":          # the rise follows the removal of the mesh
                 hit = (t_on >= tst["off"] - early) & (t_on <= tst["off"] + pd.Timedelta(minutes=10))
+            elif tst["origin"] == "negative_control":  # check window follows the marker press
+                hit = (t_on >= tst["on"] - early) & (t_on <= tst["on"] + pd.Timedelta(minutes=10))
             else:                                    # the rise happens while the windbreak is up
                 hit = (t_on >= tst["on"] - early) & (t_on <= tst["off"])
             ev.loc[hit, "origin"] = tst["origin"]

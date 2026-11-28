@@ -32,6 +32,7 @@ import pathlib
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 import config
 from analysis import ingest
@@ -69,23 +70,58 @@ def _courses(rows, t0, gain_s=GAIN_S):
     return out[~out.index.duplicated()]
 
 
-def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT_RANGE):
+def _pre_charge_limited(rows, t0, pre_s=PRE_S):
+    """C6: evaluate battery charge-limiting strictly from rows BEFORE t0 (t_utc < t0),
+    never from post-alarm voltages that spraying can alter."""
+    if "bat_V" not in rows.columns:
+        return False
+    lo = t0 - pd.Timedelta(seconds=pre_s)
+    pre = rows[(rows["t_utc"] >= lo) & (rows["t_utc"] < t0)].sort_values("t_utc")
+    if pre.empty:
+        return False
+    return bool(ingest.charge_limited(pre).any())
+
+
+def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT_RANGE,
+              washout_min=25.0, washout_tol_c=1.0):
     """One line per started event (skipped alarms are counted, not analysed)."""
     ev = events[events["event_id"] != ""].copy()
+    ev = ev.sort_values("t0").reset_index(drop=True)
     grid = np.arange(0, GAIN_S + 1, 10)
     recs, courses = [], {}
+    prev_by_day = {}
     for _, e in ev.iterrows():
-        c = _courses(rows, e["t0"])
+        t0 = e["t0"]
+        t_local = t0.tz_convert(config.TZ)
+        local_day = t_local.strftime("%Y-%m-%d")
+        tod_h = t_local.hour + t_local.minute / 60.0 + t_local.second / 3600.0
+        prev = prev_by_day.get(local_day)
+        prev_duty = np.nan if prev is None else prev["duty_pct"]
+        gap_min = np.nan if prev is None else (t0 - prev["t0"]).total_seconds() / 60.0
+        pre_cl = _pre_charge_limited(rows, t0)
+
+        c = _courses(rows, t0)
         pre = None if c is None else c.loc[c.index < 0]
         post = None if c is None else c.loc[(c.index >= POST_S[0]) & (c.index <= POST_S[1])]
         if c is None or pre.empty or post.empty:
-            recs.append(dict(event_id=int(e["event_id"]), usable=False))
+            recs.append(dict(event_id=int(e["event_id"]), usable=False, tod_h=tod_h,
+                             prev_duty_pct=prev_duty, gap_from_prev_min=gap_min,
+                             pre_charge_limited=pre_cl, carryover_flagged=False))
+            prev_by_day[local_day] = {"t0": t0, "duty_pct": float(e["duty_pct"]), "t_pre": np.nan}
             continue
-        t_pre = pre["T"].mean()
+        t_pre = float(pre["T"].mean())
+        carryover = bool(
+            prev is not None and pd.notna(prev["duty_pct"]) and prev["duty_pct"] > 0
+            and (gap_min < washout_min
+                 or (pd.notna(prev["t_pre"]) and (t_pre - prev["t_pre"]) < -washout_tol_c))
+        )
         c = c.reindex(grid)
         courses[int(e["event_id"])] = pd.DataFrame({"dT": c["T"] - t_pre, "G": c["G"]})
         recs.append(dict(event_id=int(e["event_id"]), usable=True, t_pre=t_pre,
-                         drop_C=t_pre - post["T"].mean()))
+                         drop_C=t_pre - float(post["T"].mean()), tod_h=tod_h,
+                         prev_duty_pct=prev_duty, gap_from_prev_min=gap_min,
+                         pre_charge_limited=pre_cl, carryover_flagged=carryover))
+        prev_by_day[local_day] = {"t0": t0, "duty_pct": float(e["duty_pct"]), "t_pre": t_pre}
     out = ev.assign(event_id=ev["event_id"].astype(int)).merge(pd.DataFrame(recs), on="event_id")
     out["pump_J"] = out["pump_Wh"].fillna(0.0) * 3600
     for col in ("effect_C", "gain_J", "gain_lo_J", "gain_hi_J", "net_J"):
@@ -104,10 +140,85 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
             gam = {name: abs(x) * (p_ref * cooling).sum() * 10
                    for name, x in (("c", gamma), ("lo", gamma_range[0]), ("hi", gamma_range[1]))}
             gain = gam["c"]
+            g_lo, g_hi = sorted((gam["lo"], gam["hi"]))
             method = f"gamma {gamma * 100:+.2f} %/degC"
             out.loc[k, ["gain_J", "gain_lo_J", "gain_hi_J", "net_J", "net_method"]] = [
-                gain, gam["lo"], gam["hi"], gain - e["pump_J"], method]
+                gain, g_lo, g_hi, gain - e["pump_J"], method]
     return out
+
+
+def ancova(ev, exclude_pre_charge_limited=True, exclude_carryover=False, ref_arm=0.0):
+    """Primary control-loop outcome model (ANCOVA):
+        drop_C ~ C(duty_pct, ref=0) + t_pre + G + tod_h + prev_duty_pct
+    Uses strictly pre-alarm exclusions (C6: pre_charge_limited) and optional carry-over
+    exclusion (C5: carryover_flagged)."""
+    u = ev[ev["usable"]].copy()
+    n_pre_cl = int(u["pre_charge_limited"].fillna(False).sum()) if "pre_charge_limited" in u else 0
+    n_carry = int(u["carryover_flagged"].fillna(False).sum()) if "carryover_flagged" in u else 0
+    if exclude_pre_charge_limited and "pre_charge_limited" in u:
+        u = u[~u["pre_charge_limited"].fillna(False)]
+    if exclude_carryover and "carryover_flagged" in u:
+        u = u[~u["carryover_flagged"].fillna(False)]
+    if "prev_duty_pct" in u:
+        u["prev_duty_pct"] = u["prev_duty_pct"].fillna(0.0)
+    else:
+        u["prev_duty_pct"] = 0.0
+    req = ["drop_C", "duty_pct", "t_pre", "G", "tod_h", "prev_duty_pct"]
+    u = u.dropna(subset=[c for c in req if c in u.columns]).copy()
+    arms = sorted(u["duty_pct"].unique())
+    if ref_arm not in arms or len(arms) < 2:
+        return {"arms": pd.DataFrame(), "covariates": {}, "residual_sd_C": np.nan, "r2": np.nan,
+                "df": 0, "n_used": len(u), "n_excluded_pre_charge_limited": n_pre_cl,
+                "n_excluded_carryover": n_carry}
+
+    treat_arms = [a for a in arms if a != ref_arm]
+    cols = [np.ones(len(u))]
+    col_names = ["intercept"]
+    for a in treat_arms:
+        cols.append((u["duty_pct"] == a).astype(float).to_numpy())
+        col_names.append(f"arm_{a:g}")
+    cov_names = []
+    for cname in ("t_pre", "G", "tod_h", "prev_duty_pct"):
+        if cname in u.columns:
+            arr = u[cname].to_numpy(dtype=float)
+            if np.nanstd(arr) > 1e-12:
+                cols.append(arr)
+                col_names.append(cname)
+                cov_names.append(cname)
+    X = np.column_stack(cols)
+    y = u["drop_C"].to_numpy(dtype=float)
+    df = len(y) - X.shape[1]
+    if df <= 0:
+        return {"arms": pd.DataFrame(), "covariates": {}, "residual_sd_C": np.nan, "r2": np.nan,
+                "df": df, "n_used": len(u), "n_excluded_pre_charge_limited": n_pre_cl,
+                "n_excluded_carryover": n_carry}
+
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    resid = y - X @ beta
+    rss = float(np.sum(resid ** 2))
+    tss = float(np.sum((y - y.mean()) ** 2))
+    sd = float(np.sqrt(rss / df))
+    r2 = 1.0 - rss / tss if tss > 0 else np.nan
+    cov = (sd ** 2) * np.linalg.pinv(X.T @ X)
+    se = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    t_crit = float(stats.t.ppf(0.975, df))
+
+    arm_rows = [{"duty_pct": float(ref_arm), "n": int((u["duty_pct"] == ref_arm).sum()),
+                 "effect_C": 0.0, "se_C": 0.0, "ci_lo_C": 0.0, "ci_hi_C": 0.0, "p_value": np.nan}]
+    for idx, a in enumerate(treat_arms, start=1):
+        est, s_i = float(beta[idx]), float(se[idx])
+        t_stat = est / s_i if s_i > 0 else np.nan
+        pval = float(2.0 * stats.t.sf(abs(t_stat), df)) if np.isfinite(t_stat) else np.nan
+        arm_rows.append({
+            "duty_pct": float(a), "n": int((u["duty_pct"] == a).sum()),
+            "effect_C": est, "se_C": s_i,
+            "ci_lo_C": est - t_crit * s_i, "ci_hi_C": est + t_crit * s_i,
+            "p_value": pval,
+        })
+    cov_out = {name: float(beta[1 + len(treat_arms) + j]) for j, name in enumerate(cov_names)}
+    return {"arms": pd.DataFrame(arm_rows), "covariates": cov_out, "residual_sd_C": sd,
+            "r2": float(r2), "df": int(df), "n_used": int(len(u)),
+            "n_excluded_pre_charge_limited": n_pre_cl, "n_excluded_carryover": n_carry}
 
 
 def per_arm(ev):
@@ -169,7 +280,7 @@ def report(ev, arms, events, label=SYN):
              f"energy over {GAIN_S // 60} min. Arm 0 = the counterfactual. Ends: "
              + ", ".join(f"{k} {v}" for k, v in ev["end"].value_counts().items()) + ".", "",
              "| load mode | duty % | n | done | drop degC (mean +/- SD) | vs arm 0 degC | "
-             "gain J (gamma) | gamma range J | pump J | net J (mean +/- SD) | litres |",
+             "computed gain J (gamma) | computed gamma range J | pump J | computed net J (mean +/- SD) | litres |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
     f = lambda v, d=2: "" if pd.isna(v) else f"{v:.{d}f}"
     for _, a in arms.iterrows():
@@ -178,8 +289,18 @@ def report(ev, arms, events, label=SYN):
                      f"{f(a['gain_J'], 0)} | {f(a['gain_lo_J'], 0)}..{f(a['gain_hi_J'], 0)} | "
                      f"{f(a['pump_J'], 0)} | {f(a['net_J'], 0)} +/- "
                      f"{f(a['net_sd'], 0)} | {f(a['litres'], 3)} |")
+    anc = ancova(ev)
+    if not anc["arms"].empty:
+        lines += ["", f"## ANCOVA (adjusted for pre-alarm T, G, time of day, previous arm; "
+                  f"n={anc['n_used']}, excluded pre-alarm charge-limited={anc['n_excluded_pre_charge_limited']}, "
+                  f"residual SD={anc['residual_sd_C']:.2f} degC, R2={anc['r2']:.3f})", "",
+                  "| duty % | n | adjusted effect vs arm 0, degC | SE | 95 % CI | p |",
+                  "|---|---|---|---|---|---|"]
+        for _, r in anc["arms"].iterrows():
+            lines.append(f"| {r['duty_pct']:.0f} | {int(r['n'])} | {f(r['effect_C'])} | "
+                         f"{f(r['se_C'])} | {f(r['ci_lo_C'])}..{f(r['ci_hi_C'])} | {f(r['p_value'], 4)} |")
     methods = sorted(set(ev["net_method"]) - {""})
-    lines += ["", "Net energy method: " + "; ".join(methods) + " (central), range "
+    lines += ["", "Net energy method (COMPUTED, never measured): " + "; ".join(methods) + " (central), range "
               f"{config.GAMMA_LIT_RANGE[0] * 100:+.2f} to {config.GAMMA_LIT_RANGE[1] * 100:+.2f} "
               "%/degC; P_ref = 100 W x G / 1000 [EST]." if methods else "",
               "Every number above is " + ("SIMULATION (control/sim.py), not a measurement."
