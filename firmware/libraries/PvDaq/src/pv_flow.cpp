@@ -1,12 +1,12 @@
 #include "pv_flow.h"
 
 bool PvFlow::begin() {
-  if (chan_) pcnt_del_channel(chan_);
   if (unit_) {
     pcnt_unit_stop(unit_);
     pcnt_unit_disable(unit_);
-    pcnt_del_unit(unit_);
   }
+  if (chan_) pcnt_del_channel(chan_);
+  if (unit_) pcnt_del_unit(unit_);
   unit_ = nullptr;
   chan_ = nullptr;
   pinMode(pin_, INPUT);
@@ -33,7 +33,11 @@ bool PvFlow::begin() {
   }
   last_count_ = 0;
   last_ms_ = millis();
-  pulses = totalPulses = intervalMs = 0;
+  pulses = intervalMs = 0;
+  if (!initialized_) {
+    totalPulses = 0;
+    initialized_ = true;
+  }
   litresPerMin = NAN;
   return setStatus(PvStatus::Ok, filtered ? "" : "no glitch filter");
 }

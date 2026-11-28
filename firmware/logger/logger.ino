@@ -355,7 +355,12 @@ const pvlog_io_t PIO = {nullptr,    ioMillis,   ioBegin,     ioDetail, ioRtcRead
 // ---- the driver table of pv_store_logic.c: the card (never formatted) and the flash ring ------
 int sioMount(void *) { return sd.begin(); }  // mounts only; two attempts 100 ms apart
 int32_t sioSize(void *, const char *path) { return sd.fileSize(path); }
-int sioAppend(void *, const char *path, const char *data, int n) { return sd.appendBytes(path, data, (size_t)n); }
+int sioAppend(void *, const char *path, const char *data, int n) {
+  background();
+  const int r = sd.appendBytes(path, data, (size_t)n);
+  background();
+  return r;
+}
 int sioTail(void *, const char *path, char *buf, int n) { return sd.tail(path, buf, (size_t)n); }
 int sioRange(void *, uint32_t *first, uint32_t *last) { return flash_ring.range(first, last); }
 int32_t sioSegSize(void *, uint32_t seq) { return flash_ring.size(seq); }
@@ -473,10 +478,12 @@ void sample(uint32_t n) {
   // again here, at this row. uptime_ms is taken with the timestamp.
   pvlog_row_t row;
   pvlog_read(&plog, &PIO, &row);
+  background();  // service pump safety before battery read
   // Battery voltage from the pump unit (started again here if needed, never while the pump
   // runs: begin() resets the chip, and the protection reads it).
   at(AT_BATTERY);
   row.bat_v = batteryVolts();
+  background();
   watchI2C(row.sens_fail);
 
   const bool have_time = row.have_time;
@@ -674,7 +681,7 @@ void ctrlEndEvent(const ctrl_event_t &e) {
   pumpLog(text);
 }
 
-bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok(); }
+bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok(); }
 uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
 
 // A NASIM alarm at a row: in AUTO the next arm starts, or the alarm is logged as skipped with
@@ -882,6 +889,10 @@ void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms) {
 void emitLine(void *, const char *line) { Serial.println(line); }
 
 void romsCommand() {
+  if (ENABLE_PUMP && pump.P.d > 0.0f) {
+    Serial.println("# roms: refused while pump is running (PUMP OFF first)");
+    return;
+  }
   at(AT_DS18B20);
   probes.begin();  // 1-Wire search of the whole bus
   probes.convert();
@@ -1072,10 +1083,12 @@ void setup() {
     const int saved = nvs_ok ? (int)nvs.getUChar("ctrl_mode", CTRL_OFF) : CTRL_OFF;
     ctrl_mode = ctrl_boot_mode(saved, ENABLE_PUMP, BUCKET_TEST);
     if (ctrl_mode == CTRL_AUTO && ctrl_auto_refusal(&ctrl)) ctrl_mode = CTRL_OFF;
+    if (ctrl_mode == CTRL_AUTO && !loaded) ctrl_mode = CTRL_OFF;
     char ctext[160];
     if (ctrl_mode != saved) {
       const char *why = ctrl_mode_refusal(saved, ENABLE_PUMP, BUCKET_TEST);
       if (!why && saved == CTRL_AUTO) why = ctrl_auto_refusal(&ctrl);
+      if (!why && saved == CTRL_AUTO && !loaded) why = "ctrl_state missing or corrupted in NVS";
       snprintf(ctext, sizeof(ctext), "off (saved %s refused: %s)", ctrl_mode_text(saved),
                why ? why : "not a mode");
     } else {

@@ -21,8 +21,17 @@ bool PvPyr20Modbus::begin() {
 }
 
 bool PvPyr20Modbus::read() {
-  uint16_t v;
-  if (!readRegisters(PYR20_FC, PYR20_REG_SR, 1, &v)) return false;
+  uint16_t v = 0;
+  bool good = readRegisters(PYR20_FC, PYR20_REG_SR, 1, &v);
+  if (!good && rxLen > 0) good = readRegisters(PYR20_FC, PYR20_REG_SR, 1, &v);  // 1 retry on glitch
+  if (!good) {
+    irradiance = NAN;
+    return false;
+  }
+  if (v > 2000) {  // PYR20 full-scale is 0..2000 W/m2; reject fault sentinels (e.g. 0xFFFF)
+    irradiance = NAN;
+    return setStatus(PvStatus::ReadError, "reading out of range (> 2000 W/m2)");
+  }
   raw = v;
   irradiance = (float)v;  // 1 count = 1 W/m2
   return true;
@@ -63,7 +72,7 @@ bool PvPyr20Modbus::readRegisters(uint8_t fc, uint16_t reg, uint16_t n, uint16_t
     }
     if (rxLen >= expected) break;
     if (rxLen >= 5 && (rx[1] & 0x80)) break;
-    if (rxLen > 0 && millis() - last > 5) break;  // > 3.5 characters of silence at 9600 baud
+    if (rxLen > 0 && millis() - last > 15) break;  // > 3.5 characters at 9600 baud + FreeRTOS tick margin
     delay(1);
   }
 

@@ -21,14 +21,18 @@ bool PvIna226::begin() {
     return setStatus(PvStatus::ReadError, "IDs are not TI INA226 (0x5449 / 0x2260)");
   }
   if (!selectChannel()) return false;
-  ina_.reset();  // power-on settings: continuous conversion, even after trigger() was used
+  if (!ina_.reset()) {  // power-on settings: continuous conversion, even after trigger() was used
+    if (hub_) hub_->deselect();
+    return setStatus(PvStatus::ReadError, "reset failed on the bus");
+  }
   avg_ = ct_ = 0xFF;
   int err = ina_.setMaxCurrentShunt(imax_, shunt_);
+  const int bus_err = ina_.getLastError();
   currentLsbA = ina_.getCurrentLSB();
   if (hub_) hub_->deselect();
-  if (err != INA226_ERR_NONE) {
+  if (err != INA226_ERR_NONE || bus_err != 0) {
     char d[48];
-    snprintf(d, sizeof(d), "calibration error 0x%04X", err);
+    snprintf(d, sizeof(d), "calibration error 0x%04X (i2c %d)", err, bus_err);
     return setStatus(PvStatus::ReadError, d);
   }
   return setStatus(PvStatus::Ok);
@@ -102,7 +106,11 @@ bool PvIna226::ready() {
 }
 
 uint16_t PvIna226::fastBusV(float *v, uint32_t *t_us, uint16_t n, void (*at_start)()) {
-  if (!selectChannel() || !ina_.isConnected()) return 0;
+  if (!selectChannel()) return 0;
+  if (!ina_.isConnected()) {
+    if (hub_) hub_->deselect();
+    return 0;
+  }
   ina_.setAverage(INA226_1_SAMPLE);
   ina_.setBusVoltageConversionTime(INA226_140_us);
   ina_.setModeBusContinuous();
@@ -121,8 +129,16 @@ bool PvIna226::fetch() {
   const bool good = readValues();
   if (hub_) hub_->deselect();
   if (!good) {
+    avg_ = ct_ = 0xFF;
     busV = shuntmV = currentA = powerW = NAN;
     return setStatus(PvStatus::ReadError, "lost on the bus");
+  }
+  // Same calibration-loss guard as read(): a re-powered INA226 reports 0 A while shuntmV != 0,
+  // which would otherwise blind pump over-current protection during priming/running.
+  if (currentA == 0.0f && fabsf(shuntmV) > 0.25f) {
+    avg_ = ct_ = 0xFF;
+    busV = shuntmV = currentA = powerW = NAN;
+    return setStatus(PvStatus::ReadError, "calibration lost (unit was re-powered?)");
   }
   return setStatus(PvStatus::Ok);
 }

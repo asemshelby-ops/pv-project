@@ -7,6 +7,7 @@
 
 static const char DIR_PATH[] = "/littlefs/ring";   // LittleFS is mounted at /littlefs
 static const char STATE_PATH[] = "/littlefs/ring/state.txt";
+static const char STATE_TMP[] = "/littlefs/ring/state.tmp";
 
 void PvFlashRing::segPath(char *out, size_t size, uint32_t seq) {
   snprintf(out, size, "%s/%08lu.seg", DIR_PATH, (unsigned long)seq);
@@ -109,13 +110,21 @@ bool PvFlashRing::remove(uint32_t seq) {
 
 bool PvFlashRing::save(const char *text) {
   if (!ok()) return false;
-  FILE *f = fopen(STATE_PATH, "w");  // LittleFS keeps the old content until the close succeeds
+  FILE *f = fopen(STATE_TMP, "w");
   if (!f) return false;
   const size_t n = strlen(text);
   bool good = fwrite(text, 1, n, f) == n;
   good = good && fflush(f) == 0;
   good = (fclose(f) == 0) && good;
-  return good;
+  if (!good) {
+    unlink(STATE_TMP);
+    return false;
+  }
+  if (rename(STATE_TMP, STATE_PATH) != 0) {
+    unlink(STATE_TMP);
+    return false;
+  }
+  return true;
 }
 
 int PvFlashRing::load(char *buf, size_t n) {

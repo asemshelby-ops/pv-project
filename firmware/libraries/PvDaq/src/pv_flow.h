@@ -36,4 +36,5 @@ class PvFlow : public PvDevice {
   pcnt_channel_handle_t chan_ = nullptr;
   int last_count_ = 0;
   uint32_t last_ms_ = 0;
+  bool initialized_ = false;
 };

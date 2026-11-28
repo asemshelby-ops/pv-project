@@ -105,8 +105,11 @@ int ctrl_load(ctrl_t *C, const void *blob, uint32_t n) {
   if (s.magic != CTRL_SAVED_MAGIC || s.n_arms < 2 || s.n_arms > CTRL_MAX_ARMS ||
       s.pos >= s.n_arms || s.next_event_id == 0)
     return 0;
-  for (int k = 0; k < s.n_arms; k++)
+  for (int k = 0; k < s.n_arms; k++) {
     if (s.arm_pct[k] > 100) return 0;
+    for (int j = 0; j < k; j++)
+      if (s.arm_pct[j] == s.arm_pct[k]) return 0;
+  }
   C->s = s;
   if (s.open_event) {  /* the board restarted during this event */
     C->interrupted = s.open_event;
@@ -241,7 +244,9 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
     finish(C, CTRL_END_PUMP_FAULT, done);
     return 1;
   }
-  if (C->ev.pct > 0 && C->cfg.has_flow && C->ev.sprayed_ms >= C->cfg.flow_check_ms &&
+  if (C->ev.pct > 0 && C->cfg.has_flow &&
+      (C->ev.sprayed_ms >= C->cfg.flow_check_ms ||
+       (t->now_ms - C->ev.start_ms >= C->cfg.flow_check_ms && C->ev.sprayed_ms == 0)) &&
       t->flow_pulses == C->flow_start) {
     C->flow_fault = 1;  /* latched: no new event until PUMP RESET */
     finish(C, CTRL_END_NO_FLOW, done);
