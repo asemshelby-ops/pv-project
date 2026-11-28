@@ -1,0 +1,9 @@
+# Pinned build environment (arduino-cli sketch profile).
+# Build:  python firmware/build_all.py nasim_replay
+profiles:
+  esp32:
+    fqbn: esp32:esp32:esp32wrover
+    platforms:
+      - platform: esp32:esp32 (3.3.8)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+default_profile: esp32

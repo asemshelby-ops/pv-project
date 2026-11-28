@@ -20,7 +20,8 @@ import sys
 
 FW = pathlib.Path(__file__).resolve().parent
 ROOT = FW.parent
-SKETCHES = sorted(p.parent for p in FW.glob("tests/*/sketch.yaml")) + [FW / "logger"]
+SKETCHES = (sorted(p.parent for p in FW.glob("tests/*/sketch.yaml"))
+            + [FW / "hello_nasim", FW / "nasim_replay", FW / "logger"])
 BUILDS = [(s, s.name, "") for s in SKETCHES] + [
     (FW / "logger", "logger_pump", " -DENABLE_PUMP=1 -DHAS_FLOW=1"),
     (FW / "logger", "logger_bucket", " -DBUCKET_TEST=1")]
@@ -29,7 +30,7 @@ BUILDS = [(s, s.name, "") for s in SKETCHES] + [
 def compile_sketch(sketch, name, define):
     cmd = ["arduino-cli", "compile", "--warnings", "all", "--build-path",
            str(ROOT / "out/firmware_build" / name), str(sketch)]
-    if sketch.name == "logger":
+    if sketch.name in ("logger", "nasim_replay"):
         inc = f"-I{ROOT / 'export/c'} -I{ROOT / 'export/c/generated'}".replace("\\", "/") + define
         cmd += ["--build-property", f"compiler.c.extra_flags={inc}",
                 "--build-property", f"compiler.cpp.extra_flags={inc}"]

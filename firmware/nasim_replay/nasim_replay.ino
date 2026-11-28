@@ -3,9 +3,8 @@
 // detector of export/c (features, thermal model, CUSUM core, trees, alarm logic) and
 // answers every sample with its probability, alarm flag and the time gbt_update took.
 //
-// Build, flash and run ONLY through the PC script, which sets the include paths to
-// export/c and chooses double or float (-DNASIM_FLOAT):
-//     python -m export.replay --port COM3 --precision double
+// Build check (no board):  python firmware/build_all.py nasim_replay
+// Flash and replay (board): python -m export.replay --port COM3 --precision double
 //
 // Protocol, 921600 baud, one line per message:
 //   board -> PC  READY precision=<double|float> sizeof_real=<n> sizeof_detector=<n>
@@ -18,11 +17,12 @@
 #include <stdlib.h>
 extern "C" {                 // nasim.c is C; this sketch file is C++
 #include "nasim.h"
+#include "nasim_tuned.h"
 void nasim_score_nowind(real *input, real *output);
 }
 
-static const real P_THRESHOLD = 0.995;  // tuned on validation days (out/results/hard/seed5/tuned.json)
-static const int PERSIST = 2;           // config.GBT_PERSIST
+static const real P_THRESHOLD = NASIM_TUNED_P_THRESHOLD;  // export/c/generated/nasim_tuned.h
+static const int PERSIST = NASIM_GBT_PERSIST;             // export/c/generated/nasim_config.h
 
 static gbt_detector_t det;              // the whole detector state, statically allocated
 static char line[256];
