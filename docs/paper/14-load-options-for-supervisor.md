@@ -1,5 +1,7 @@
 # Load of the module and γ — one page for د. عبدالإله الحمياني
 
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** The fixed ≈ 3 Ω resistor load recommended in this memo (and the rejection of the PWM charge controller + 9 Ah AGM battery + lamp) was superseded on 2026-11-21/22: daily mode (PWM charge controller + 12 V 9 Ah AGM battery + 12 V lamp, `LOAD C`, `firmware/BRINGUP.md` §15) is the ONLY mode, spray days included, and every power gain is γ-based. Kept for historical record only; see `docs/STATUS.md` §2 and §12.
+
 2026-11-21 (second version of the day). Every price, time and temperature below is an
 estimate `[EST]`, not a seller quote or a measurement. Detail: `firmware/BRINGUP.md` §12–13,
 `docs/paper/02` §9.

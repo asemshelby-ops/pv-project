@@ -11,6 +11,8 @@
 % resistor; literature gamma + sensitivity). The abstract, contribution 1, Sec. II-C, the
 % 'Measurement load' subsection, Sec. 'Temperature coefficient and power cost', the
 % uncertainty text on gamma and fig4/table4 are marked with a TODO and must be rewritten.
+% OUTDATED: resistor mode dropped 2026-11-22 (MAIN) -- daily PWM charge controller +
+% 12 V 9 Ah AGM battery + lamp (LOAD C) is the only mode; see docs/STATUS.md.
 \documentclass[conference]{IEEEtran}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -82,7 +84,7 @@ defined as a rise of the module temperature of at least 3\,\degC{} within 10\,mi
 100\,W module in Makkah, Saudi Arabia, using a low-cost instrument built around an ESP32
 microcontroller: five back-sheet temperature sensors, an in-plane irradiance sensor and a
 two-branch switched resistive load that both holds the module at its maximum-power point
-and sweeps its current--voltage curve. \todo{2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.} The temperature coefficient of power, absent from
+and sweeps its current--voltage curve. \todo{OUTDATED: resistor mode dropped 2026-11-22 (daily PWM charge controller + 12\,V 9\,Ah battery + lamp is the only mode; docs/STATUS.md). 2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.} The temperature coefficient of power, absent from
 the module's documentation, is measured outdoors from these sweeps. As a secondary
 result, a small gradient-boosted tree model that runs on the microcontroller is tested as
 a detector of these spikes. The claim tested is that this one detector combines an early
@@ -135,7 +137,7 @@ The contributions are deliberately modest.
 \item A documented low-cost instrument: an ESP32 logger with five back-sheet sensors,
 an in-plane silicon irradiance sensor and a two-branch switched resistive load that
 holds the maximum-power point and sweeps the I--V curve, with an uncertainty budget and
-a comparison against a commercial data logger. \todo{2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
+a comparison against a commercial data logger. \todo{OUTDATED: resistor mode dropped 2026-11-22 (daily PWM charge controller + 12\,V 9\,Ah battery + lamp is the only mode; docs/STATUS.md). 2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
 \item A characterisation of thermal spikes on one module over a stated period: frequency,
 size, duration, cause (irradiance-driven or not) and power cost, the last through a
 temperature coefficient measured on this module by an outdoor transient method
@@ -212,7 +214,7 @@ Low-cost monitoring systems have been compared with commercial instruments
 \cite{lopezvargas2019,iec61724}. Our load switches resistors by pulse-width modulation,
 without an inductor, and uses the same circuit to hold the maximum-power point and to
 sweep the curve. We did not find this arrangement in the papers we read; we do not
-claim it as new. \todo{2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
+claim it as new. \todo{OUTDATED: resistor mode dropped 2026-11-22 (daily PWM charge controller + 12\,V 9\,Ah battery + lamp is the only mode; docs/STATUS.md). 2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
 
 \subsection{Event detection and learning on microcontrollers}
 Sequential change detection goes back to Page's CUSUM \cite{page1954}; methods for time
@@ -270,7 +272,7 @@ Time & DS3231 clock, UTC & I$^2$C \\
 \end{table}
 
 \subsection{Measurement load}
-\todo{2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
+\todo{OUTDATED: resistor mode dropped 2026-11-22 (daily PWM charge controller + 12\,V 9\,Ah battery + lamp is the only mode; docs/STATUS.md). 2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
 The module must work at its maximum-power point (MPP) for its temperature and its power
 to be those of a module in service, and its I--V curve must be swept to measure the
 maximum power directly. One circuit does both. Two identical branches, each a
@@ -341,7 +343,7 @@ over module and sensor, removed after 20\,min; a windbreak for 20\,min). Control
 tests have a known cause, so they also serve to check the cause rule.
 
 \subsection{Temperature coefficient and power cost}\label{sec:gamma}
-\todo{2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
+\todo{OUTDATED: resistor mode dropped 2026-11-22 (daily PWM charge controller + 12\,V 9\,Ah battery + lamp is the only mode; docs/STATUS.md). 2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
 The coefficient $\gamma$ of the maximum power is measured by the outdoor transient
 method of \cite{king1997}. Near solar noon on a clear day the module, but not the
 irradiance sensor, is shaded for 25\,min and then uncovered; the load sweeps the I--V
@@ -521,7 +523,7 @@ are resolved to about 0.02\,\% of power.
 \emph{Consequence.} A 3\,\degC{} spike changes the power by roughly one percent, which
 the electrical chain resolves easily but which cannot be separated from the effect of
 irradiance when irradiance is known to a few percent. The power cost is therefore
-computed as $\gamma\,\Delta T_c$, and its uncertainty is that of $\gamma$. \todo{2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
+computed as $\gamma\,\Delta T_c$, and its uncertainty is that of $\gamma$. \todo{OUTDATED: resistor mode dropped 2026-11-22 (daily PWM charge controller + 12\,V 9\,Ah battery + lamp is the only mode; docs/STATUS.md). 2026-11-21 change of direction: the PWM load was dropped for a fixed $\approx$3\,$\Omega$ resistor and $\gamma$ is a literature value with a sensitivity range ($-0.30$ to $-0.50$ per cent per \degC; docs/paper/02 \S9). Rewrite this part; text agreed in the MAIN chat first.}
 
 \emph{Temperature coefficient.} Scatter within one run contributes about 2\,\% of
 $\gamma$. The systematic terms are larger: the cell-to-back offset builds from zero to

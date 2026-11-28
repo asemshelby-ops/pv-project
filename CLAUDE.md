@@ -14,6 +14,8 @@ Last synced: 2026-11-10; edited in the repo 2026-11-21 (pump; load = fixed resis
 Full status, reasons and sources: ./PROJECT_STATE.md
 
 ## CURRENT PHASE — 2026-11-10 (overrides anything below that conflicts)
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** Daily mode (PWM charge controller + 12 V 9 Ah AGM battery + 12 V lamp, `LOAD C`) is the ONLY mode, spray days included; the fixed ≈ 3 Ω resistor mode (`LOAD R`, `BRINGUP` §12) is dropped and power gain is γ-based everywhere. See `docs/STATUS.md` §2 and §12.
+
 - Priority: one published research paper, narrow and simple: characterize thermal
   spikes on our module in Makkah's hot-dry climate (frequency, size, cause, power
   cost via gamma) and detect them in real time on the ESP32 (NASIM vs threshold vs
@@ -75,6 +77,7 @@ BOM is authoritative for part numbers, quantities and prices. Team explainer pag
 https://claude.ai/artifact/H2WhpioJVv6wuYGeHgnJP6
 
 ## Supervisor direction
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** The 2026-11-03 fixed ≈ 3 Ω resistor note below is superseded by daily mode ONLY (PWM charge controller + 12 V 9 Ah AGM battery + lamp; `docs/STATUS.md` §2 & §12).
 
 2026-09-30 (voice note):
 - The goal is CONTROL: "can we control using AI" — based on temperature degradation.
@@ -136,6 +139,7 @@ decision rule and a key metric.
   the thermal model, or blank the detector after bursts).
 
 ## Hardware
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** References below to wiring the panel INA226 to a fixed resistor and buying two 1.5 Ω 100 W load resistors are obsolete; wire the panel INA226 between module + and the PWM charge controller PV + terminal (`docs/STATUS.md` §2, `firmware/BRINGUP.md` §15).
 
 PV module (BOUGHT, 2026-11): BANINUAN 100 W monocrystalline, 12 V class. Seller listing
 (not a full datasheet): Pmax 100 W, Vmp 18 V, Imp 5.55 A, Voc 21.5 V, Isc 5.88 A,
@@ -200,6 +204,7 @@ Controller: ESP32 (Arduino framework). Raspberry Pi: optional (logging/dashboard
   the ESP32 DAQ.
 
 ## PV load — fixed resistor (2026-11-21; replaces option C of 2026-10-01)
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** Daily mode (PWM charge controller + 12 V 9 Ah AGM battery + 12 V lamp, `LOAD C`, `firmware/BRINGUP.md` §15) is the ONLY mode; nothing in this section is to be built.
 
 Module -> MC4 cable -> 10 A fuse -> INA226 (PaHub port 0) -> two 1.5 ohm 100 W resistors in
 series (~3.0 ohm) on an aluminium plate, in shade, >= 1.5 m from the module and the BME280,
@@ -241,6 +246,7 @@ burst (burst length = C * rise / q); fixed strategy on at 45, off at 35 degC; sp
 scenario = wind -1 m/s for 20 min; ambient = water = 30 degC (labelled assumption).
 
 ## Sensor buses
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** The load is the daily PWM charge controller + battery + lamp (`LOAD C`), not a fixed resistor (still no ESP32 PWM on the load).
 
 I2C (via PaHub) - INA226 x2 (0x41 each, separate channels), BME280, RTC
 1-Wire          - DS18B20 T1..T5 on the back sheet (+ water/tank)
@@ -258,6 +264,7 @@ T_water. Log raw values. (D, load_mode, sweep_id stay in the row as NaN, none, 0
 Synthetic data must use the same schema so the same code retrains on real data.
 
 ## Phases — do not skip ahead
+> **OUTDATED: resistor mode dropped 2026-11-22 (MAIN).** Gate A and Phase 0 references to `load = fixed resistor` / `BRINGUP 12` are superseded by daily charge-controller mode (`firmware/BRINGUP.md` §15; `docs/STATUS.md` §2 & §12).
 
 Gate A (NOW): module bought (done); supervisor confirms the interpretation (and whether
   rises after returning irradiance count as spikes); load = fixed resistor; anemometer
