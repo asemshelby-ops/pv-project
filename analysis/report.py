@@ -21,13 +21,17 @@ from analysis.metrics import CAUSES  # noqa: E402
 from data.schema import BACK_SENSORS  # noqa: E402
 
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#d9d8d4"
-SLOT = ["#2a78d6", "#eb6834", "#1baf7a", "#8a5bd1"]
+SLOT = ["#2a78d6", "#eb6834", "#1baf7a", "#8a5bd1", "#c98a00", "#1f8f9b"]
 CAUSE_STYLE = {"irradiance": (SLOT[0], "", "irradiance-driven"),
                "non_irradiance": (SLOT[1], "////", "not irradiance-driven"),
                "mixed": (SLOT[2], "....", "mixed")}
-DETECTORS = ["Threshold (tuned)", "CUSUM", "Irradiance step", "NASIM-GBT"]
+DETECTORS = ["Threshold (tuned)", "CUSUM", "Irradiance step", "Irradiance step (dG/dt)",
+             "Short-window slope", "NASIM-GBT"]
 DET_STYLE = {"Threshold (tuned)": (SLOT[0], "-", "s"), "CUSUM": (SLOT[1], "--", "^"),
-             "Irradiance step": (SLOT[3], ":", "D"), "NASIM-GBT": (SLOT[2], "-.", "o")}
+             "Irradiance step": (SLOT[3], ":", "D"),
+             "Irradiance step (dG/dt)": (SLOT[4], ":", "v"),
+             "Short-window slope": (SLOT[5], "--", "P"),
+             "NASIM-GBT": (SLOT[2], "-.", "o")}
 ONE_COL, TWO_COL = 3.5, 7.16
 
 
@@ -273,7 +277,8 @@ def table_spikes(events, n_days, gamma=None, out=".", gamma_range=None):
                 row["power cost %, gamma range"] = f"{lo:.1f}-{hi:.1f}"
         rows.append(row)
     return _write(pd.DataFrame(rows), out, "table1_spike_statistics",
-                  "Thermal spikes by cause (valid daytime periods).")
+                  "Thermal spikes by cause (valid daytime periods). Power cost is computed from "
+                  "gamma x dT_cell, never measured directly.")
 
 
 def table_detection(results, out="."):

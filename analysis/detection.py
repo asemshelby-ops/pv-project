@@ -29,16 +29,21 @@ from analysis import events as ev_mod
 from analysis import metrics
 from data.schema import BACK_SENSORS
 from detect import gbt
-from detect.features import N10, feature_names
+from detect.baselines import irradiance_step_alarms, short_slope_alarms
+from detect.features import N2, N10, feature_names
 
 SILENCE_N = gbt.SILENCE_N
 THR_GRID = [round(x, 1) for x in np.arange(1.0, 4.01, 0.1)]
 KAPPA_GRID = [0.005, 0.01, 0.02, 0.03, 0.05, 0.08]
-H_GRID = [0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0]
+H_GRID = [0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0]
+DG_DT_GRID = [30.0, 50.0, 75.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0]
+SLOPE_GRID = [round(x, 2) for x in np.arange(0.25, 2.01, 0.05)]
 P_GRID = [round(x, 2) for x in np.arange(0.05, 0.96, 0.05)] + [0.97, 0.98, 0.99, 0.995]
 NAMES = feature_names(False, True)
 STEP = "Irradiance step"
-SWEPT = ["Threshold (tuned)", "CUSUM", STEP, "NASIM-GBT"]       # detectors with a setting
+DG_DT = "Irradiance step (dG/dt)"
+SLOPE = "Short-window slope"
+SWEPT = ["Threshold (tuned)", "CUSUM", STEP, DG_DT, SLOPE, "NASIM-GBT"]  # detectors with a setting
 DIFF_KEYS = ("F1", "delay_median_min", "FA_per_day", "recall",
              "delay_median_min_irradiance", "delay_median_min_non_irradiance",
              "delay_median_min_mixed")
@@ -139,19 +144,57 @@ def _best(scored):
     return best[1]
 
 
-def _matched(scored, budget):
-    """The entry with the shortest validation median delay among those with validation
-    false alarms per day <= budget and validation recall >= MATCH_MIN_RECALL; None if no
+def _matched(scored, budget, cause=None):
+    """The entry with the shortest validation median delay (equivalently longest lead) among
+    those with validation false alarms per day <= budget and validation recall >= MATCH_MIN_RECALL
+    (overall when cause is None, or per-cause recall_{cause} when cause is set); None if no
     setting qualifies. Ties -> higher recall, then fewer false alarms."""
+    rec_key = "recall" if cause is None else f"recall_{cause}"
+    dly_key = "delay_median_min" if cause is None else f"delay_median_min_{cause}"
     best = None
     for item in scored:
         v = item[2]
-        if not (v["FA_per_day"] <= budget + 1e-12 and v["recall"] >= config.MATCH_MIN_RECALL):
+        if not (v["FA_per_day"] <= budget + 1e-12
+                and np.isfinite(v[rec_key]) and v[rec_key] >= config.MATCH_MIN_RECALL
+                and np.isfinite(v[dly_key])):
             continue
-        key = (-v["delay_median_min"], v["recall"], -v["FA_per_day"])
+        key = (-v[dly_key], v[rec_key], -v["FA_per_day"])
         if best is None or key > best[0]:
             best = (key, item)
     return None if best is None else best[1]
+
+
+def lead_vs_fa_curves_by_cause(curves, causes=metrics.CAUSES, min_recall=config.MATCH_MIN_RECALL,
+                               part="test"):
+    """Pareto frontier of longest lead time (min before 3 degC crossing) achievable at or
+    below each false-alarm rate, split by cause and detector, subject to per-cause recall
+    >= min_recall."""
+    out = []
+    fa_col = f"{part}_FA_per_day"
+    for cause in causes:
+        lead_col = f"{part}_lead_median_min_{cause}"
+        dly_col = f"{part}_delay_median_min_{cause}"
+        rec_col = f"{part}_recall_{cause}"
+        if lead_col not in curves.columns or rec_col not in curves.columns:
+            continue
+        for det, g in curves.groupby("detector", sort=False):
+            c = g[(g[rec_col] >= min_recall) & g[lead_col].notna() & g[fa_col].notna()]
+            if c.empty:
+                continue
+            c = c.sort_values([fa_col, lead_col], ascending=[True, False])
+            best = None
+            for _, r in c.iterrows():
+                v = float(r[lead_col])
+                if best is None or v > best:
+                    best = v
+                    out.append({
+                        "cause": cause, "detector": det, "setting": r["setting"],
+                        "FA_per_day": float(r[fa_col]), "lead_median_min": v,
+                        "delay_median_min": float(r[dly_col]), "recall": float(r[rec_col]),
+                    })
+    cols = ["cause", "detector", "setting", "FA_per_day", "lead_median_min",
+            "delay_median_min", "recall"]
+    return pd.DataFrame(out, columns=cols)
 
 
 def run(frame, events, excluded=None, seed=0, n_boot=2000, log=print):
@@ -166,7 +209,7 @@ def run(frame, events, excluded=None, seed=0, n_boot=2000, log=print):
     X = gbt.build_features(frame, use_wind=False, hybrid=True)
     rise = X[:, NAMES.index("rise_10m")]
     t_f = filtered_temperature(frame)
-    in_val = val.mask
+    g_arr = frame["irradiance"].to_numpy(dtype=float)
 
     # Every setting is run once on the whole frame and scored on the validation and the
     # test days. Detector state restarts with each segment and a segment never spans two
@@ -189,6 +232,14 @@ def run(frame, events, excluded=None, seed=0, n_boot=2000, log=print):
     g_step = X[:, NAMES.index("g_change_2m")]
     scored[STEP] = sweep((x, alarm_rule(g_step, x, seg)) for x in config.G_STEP_GRID)
     tuned["irradiance_step_rel"], alarms[STEP] = _best(scored[STEP])[:2]
+
+    scored[DG_DT] = sweep((x, irradiance_step_alarms(g_arr, seg, x, window_n=N2))
+                          for x in DG_DT_GRID)
+    tuned["irradiance_step_dg_dt_wm2"], alarms[DG_DT] = _best(scored[DG_DT])[:2]
+
+    scored[SLOPE] = sweep((x, short_slope_alarms(t_f, seg, x, window_n=N2))
+                          for x in SLOPE_GRID)
+    tuned["short_slope_2m_C"], alarms[SLOPE] = _best(scored[SLOPE])[:2]
 
     log("NASIM-GBT training ...")
     train_mask = frame["date"].isin(parts["train"]).to_numpy()
@@ -215,10 +266,12 @@ def run(frame, events, excluded=None, seed=0, n_boot=2000, log=print):
             f"delay={s['delay_median_min']:.1f} min")
     diffs = {b: metrics.bootstrap_difference(detail["NASIM-GBT"], detail[b], DIFF_KEYS,
                                              n=n_boot, seed=seed)
-             for b in ("Threshold (tuned)", "CUSUM", STEP)}
+             for b in ("Threshold (tuned)", "CUSUM", STEP, DG_DT, SLOPE)}
 
-    keep = ["FA_per_day", "recall", "F1", "FP", "delay_median_min", "lead_median_min",
-            "remaining_median"] + [f"delay_median_min_{c}" for c in metrics.CAUSES]
+    keep = (["FA_per_day", "recall", "F1", "FP", "delay_median_min", "lead_median_min",
+             "remaining_median"]
+            + [f"{m}_{c}" for c in metrics.CAUSES
+               for m in ("delay_median_min", "lead_median_min", "recall")])
     curves = pd.DataFrame([{"detector": name, "setting": str(s), "tuned_F1": al is alarms[name],
                             **{f"val_{k}": v[k] for k in keep}, **{f"test_{k}": t[k] for k in keep}}
                            for name in SWEPT for s, al, v, t in scored[name]])
@@ -244,9 +297,49 @@ def run(frame, events, excluded=None, seed=0, n_boot=2000, log=print):
                         row.update({f"nasim_minus_{short}": d[0], f"nasim_minus_{short}_lo": d[1],
                                     f"nasim_minus_{short}_hi": d[2]})
             rows_m.append(row)
+
+    rows_mc = []
+    for budget in config.MATCH_FA_PER_DAY:
+        for cause in metrics.CAUSES:
+            dly_k, lead_k, rec_k = (f"delay_median_min_{cause}", f"lead_median_min_{cause}",
+                                    f"recall_{cause}")
+            picks_c = {name: _matched(scored[name], budget, cause=cause) for name in SWEPT}
+            ref_c = None if picks_c["NASIM-GBT"] is None else test(picks_c["NASIM-GBT"][1])[1:]
+            for name in SWEPT:
+                row = {"budget_FA_per_day": budget, "cause": cause, "detector": name,
+                       "setting": np.nan, "val_FA_per_day": np.nan, "val_recall": np.nan,
+                       "test_FA_per_day": np.nan, "test_n": np.nan, "test_recall": np.nan,
+                       "test_delay_median_min": np.nan, "test_lead_median_min": np.nan,
+                       "test_lead_median_min_lo": np.nan, "test_lead_median_min_hi": np.nan,
+                       "test_delay_median_min_lo": np.nan, "test_delay_median_min_hi": np.nan}
+                if picks_c[name] is not None:
+                    s, al, v, t = picks_c[name]
+                    t_tbl, t_m = test(al)[1:]
+                    ci = metrics.bootstrap(t_tbl, t_m, keys=(lead_k, dly_k), n=n_boot, seed=seed)
+                    row.update({
+                        "setting": str(s), "val_FA_per_day": v["FA_per_day"],
+                        "val_recall": v[rec_k], "test_FA_per_day": t["FA_per_day"],
+                        "test_n": t[f"n_{cause}"], "test_recall": t[rec_k],
+                        "test_delay_median_min": t[dly_k], "test_lead_median_min": t[lead_k],
+                        "test_lead_median_min_lo": ci[lead_k][0],
+                        "test_lead_median_min_hi": ci[lead_k][1],
+                        "test_delay_median_min_lo": ci[dly_k][0],
+                        "test_delay_median_min_hi": ci[dly_k][1],
+                    })
+                    if ref_c is not None and name != "NASIM-GBT":
+                        diff = metrics.bootstrap_difference(ref_c, (t_tbl, t_m), (lead_k, dly_k),
+                                                            n=n_boot, seed=seed)
+                        for key, short in ((lead_k, "lead"), (dly_k, "delay")):
+                            d = diff[key]
+                            row.update({f"nasim_minus_{short}": d[0],
+                                        f"nasim_minus_{short}_lo": d[1],
+                                        f"nasim_minus_{short}_hi": d[2]})
+                rows_mc.append(row)
+
     counts = {k: int(((events["class"] == "spike") & events["valid"]
                       & events["date_local"].isin(v)).sum()) for k, v in parts.items()}
     return {"results": pd.DataFrame(rows), "tuned": tuned, "alarms": alarms, "detail": detail,
             "differences": diffs, "curves": curves, "matched": pd.DataFrame(rows_m),
+            "matched_by_cause": pd.DataFrame(rows_mc),
             "model": model, "p": p, "X": X, "parts": parts,
             "spikes_per_part": counts}

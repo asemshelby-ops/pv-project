@@ -24,7 +24,10 @@ import math
 import config
 
 NASIM, THRESHOLD = "NASIM-GBT", "Threshold (tuned)"
-NAMES = {THRESHOLD: "the threshold rule", "CUSUM": "CUSUM", "Irradiance step": "the irradiance-step rule"}
+NAMES = {THRESHOLD: "the threshold rule", "CUSUM": "CUSUM",
+         "Irradiance step": "the irradiance-step rule",
+         "Irradiance step (dG/dt)": "the dG/dt irradiance-step rule",
+         "Short-window slope": "the short-window slope rule"}
 SENTENCES = {
     "holds_distinctive": "At {budget:g} false alarms per day the tree model was the only one of "
                          "the four detectors that met all three conditions set in advance.",
