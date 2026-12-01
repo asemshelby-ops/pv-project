@@ -74,6 +74,14 @@ def test_cause_classifier_train_eval_and_m2cgen_export(tmp_path):
     cm = np.array(tres["summary"]["models"]["Cause-GBT"]["metrics"]["confusion_matrix"])
     assert cm.shape == (3, 3) and cm.sum() == len(test_df)
     assert tres["summary"]["models"]["Cause-GBT"]["metrics"]["balanced_accuracy"] > 0.75
+    paired_gr = tres["summary"]["paired_cause_gbt_vs_grise10m"]
+    for kk in ("balanced_accuracy", "accuracy", "macro_f1", "binary_non_irr_accuracy"):
+        entry = paired_gr[kk]
+        assert np.isclose(entry["diff"], entry["cause_gbt"] - entry["g_rise_10m"])
+        assert entry["ci_95"][0] <= entry["ci_95"][1]
+    gbt_row = tres["results"][tres["results"]["model"] == "Cause-GBT"].iloc[0]
+    assert np.isclose(gbt_row["diff_vs_grise10m_balanced_accuracy"], paired_gr["balanced_accuracy"]["diff"])
+    assert gbt_row["diff_vs_grise10m_balanced_accuracy_lo"] <= gbt_row["diff_vs_grise10m_balanced_accuracy_hi"]
 
 
 def test_size_and_duration_regressors_conformal_intervals_and_m2cgen_export(tmp_path):

@@ -598,6 +598,10 @@ def eval_cause_once_on_test(test_alarm_df, test_fa_df, test_dates,
     }
     rows = []
     details = {}
+    m_gr = cause_metrics(y_test, pred_gr)
+    _, diff_gbt_vs_gr_ci = day_bootstrap_cause(
+        test_dates, ev_dates, y_test, pred_gbt, y_ref=pred_gr, n_boot=n_boot, seed=seed,
+    )
     for name, yp in preds.items():
         m = cause_metrics(y_test, yp)
         ci, diff_ci = day_bootstrap_cause(
@@ -639,15 +643,26 @@ def eval_cause_once_on_test(test_alarm_df, test_fa_df, test_dates,
         if diff_ci is not None:
             m_ref = cause_metrics(y_test, pred_dg)
             for kk in ("balanced_accuracy", "accuracy", "macro_f1",
-                       "recall_non_irradiance", "recall_irradiance", "recall_mixed"):
+                       "recall_non_irradiance", "recall_irradiance", "recall_mixed",
+                       "binary_non_irr_accuracy"):
                 row[f"diff_vs_dgdt_{kk}"] = float(m[kk] - m_ref[kk])
                 row[f"diff_vs_dgdt_{kk}_lo"] = diff_ci[kk][1]
                 row[f"diff_vs_dgdt_{kk}_hi"] = diff_ci[kk][2]
+        if name == "Cause-GBT":
+            for kk in ("balanced_accuracy", "accuracy", "macro_f1",
+                       "recall_non_irradiance", "recall_irradiance", "recall_mixed",
+                       "binary_non_irr_accuracy"):
+                row[f"diff_vs_grise10m_{kk}"] = float(m[kk] - m_gr[kk])
+                row[f"diff_vs_grise10m_{kk}_lo"] = diff_gbt_vs_gr_ci[kk][1]
+                row[f"diff_vs_grise10m_{kk}_hi"] = diff_gbt_vs_gr_ci[kk][2]
         rows.append(row)
         details[name] = {
             "metrics": m,
             "ci": {k: list(v) for k, v in ci.items()},
             "paired_diff_vs_dgdt": ({k: list(v) for k, v in diff_ci.items()} if diff_ci else None),
+            "paired_diff_vs_grise10m": (
+                {k: list(v) for k, v in diff_gbt_vs_gr_ci.items()} if name == "Cause-GBT" else None
+            ),
         }
 
     # Diagnostic: predictions on unmatched test false alarms
@@ -686,20 +701,38 @@ def eval_cause_once_on_test(test_alarm_df, test_fa_df, test_dates,
                                   and (gbt_row["balanced_accuracy"] > 0.60)),
     }
 
+    m_gbt = details["Cause-GBT"]["metrics"]
+    paired_vs_grise10m = {
+        kk: {
+            "cause_gbt": float(m_gbt[kk]),
+            "g_rise_10m": float(m_gr[kk]),
+            "diff": float(m_gbt[kk] - m_gr[kk]),
+            "ci_95": [float(diff_gbt_vs_gr_ci[kk][1]), float(diff_gbt_vs_gr_ci[kk][2])],
+            "strictly_positive": bool(diff_gbt_vs_gr_ci[kk][1] > 0.0),
+        }
+        for kk in ("balanced_accuracy", "accuracy", "macro_f1",
+                   "recall_non_irradiance", "recall_irradiance", "recall_mixed",
+                   "binary_non_irr_accuracy")
+    }
+
     summary = {
         "test_dates": [test_dates[0], test_dates[-1], len(test_dates)],
         "n_test_alarm_events": int(len(test_alarm_df)),
         "test_cause_counts": {c: int((test_alarm_df["cause"] == c).sum()) for c in CAUSE_CLASSES},
         "class_order": list(CAUSE_CLASSES),
         "models": details,
+        "paired_cause_gbt_vs_grise10m": paired_vs_grise10m,
         "false_alarm_diagnostic": fa_diag,
         "prereg_verdict_cause": verdict,
     }
     (out_dir / "test_cause_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    pgr = paired_vs_grise10m["balanced_accuracy"]
     log(f"[Step 2 / cause test once] Cause-GBT bal_acc={verdict['balanced_accuracy']:.3f} "
         f"vs dG/dt={details['dG/dt baseline (dg_2m)']['metrics']['balanced_accuracy']:.3f} "
         f"(paired diff={verdict['diff_vs_dgdt_balanced_accuracy']:+.3f}, "
-        f"CI={verdict['diff_vs_dgdt_balanced_accuracy_ci']})")
+        f"CI={verdict['diff_vs_dgdt_balanced_accuracy_ci']}) | "
+        f"vs g_rise_10m={pgr['g_rise_10m']:.3f} "
+        f"(paired diff={pgr['diff']:+.3f}, CI={pgr['ci_95']})")
     return {"results": res_df, "predictions": pred_df, "summary": summary}
 
 
@@ -1254,6 +1287,8 @@ def main():
                                columns=[f"pred_{c}" for c in CAUSE_CLASSES]))
         print("\n=== CAUSE-GBT TOP FEATURES (BY GAIN) ===")
         print(pd.DataFrame(val_res["frozen"]["cause_feature_importance"]).sort_values("gain", ascending=False).head(10).to_string(index=False))
+        print("\n=== PAIRED CAUSE-GBT MINUS g_rise_10m (95% DAY-BOOTSTRAP CI) ===")
+        print(json.dumps(test_res["summary"]["paired_cause_gbt_vs_grise10m"], indent=2))
         print("\n=== PREREGISTERED §9.6 CAUSE VERDICT ===")
         print(json.dumps(test_res["summary"]["prereg_verdict_cause"], indent=2))
         return

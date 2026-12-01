@@ -12,7 +12,8 @@
 When real-trained `NASIM-GBT` fires an alarm at its low-false-alarm operating point (`p ≥ 0.81`, `persist = 2`, `0.060 FA/day` on `test`), can tiny ESP32-compatible models running **at alarm time without a wind sensor** tell a spray controller *(a) why* the spike is happening and *(b) how big* it will get?
 
 - **(a) Cause classification (`Cause-GBT`, 75 depth-3 trees, zero wind input) — STRONG PASS (§9.6):**
-  - On the `542` held-out test alarms (`80` wind-lull `non_irradiance`, `384` `irradiance`, `78` `mixed`), **`Cause-GBT`** achieves **`0.784` balanced accuracy** (`95% CI: 0.737–0.824`), **`82.7%` overall accuracy**, and **`95.6%` binary accuracy** separating wind-lull spikes from irradiance-involved spikes — beating the **`dG/dt` (`dg_2m`) baseline (`0.564` balanced accuracy, `53.5%` accuracy, `71.0%` binary)** by **`+22.0 pp` (`95% CI: +15.7 to +27.6 pp`)**.
+  - On the `542` held-out test alarms (`80` wind-lull `non_irradiance`, `384` `irradiance`, `78` `mixed`), **`Cause-GBT`** achieves **`0.784` balanced accuracy** (`95% CI: 0.737–0.824`), **`82.7%` overall accuracy**, and **`95.6%` binary accuracy** separating wind-lull spikes from irradiance-involved spikes — beating the pre-registered **`dG/dt` (`dg_2m`) baseline (`0.564` balanced accuracy, `53.5%` accuracy, `71.0%` binary)** by **`+22.0 pp` (`95% CI: +15.7 to +27.6 pp`)**.
+  - Against the **best simple rule** — the 2-threshold **10-min POA rise (`g_rise_10m`, `30 / 270 W/m²`, tuned strictly on `val` like the others; `0.742` balanced accuracy)** — `Cause-GBT` adds a **statistically significant but modest `+4.1 pp` balanced accuracy (`95% CI: +1.1 to +7.3 pp`)**, **`+9.6 pp` overall accuracy (`+6.8 to +12.4 pp`)**, and **`+6.5 pp` macro F1 (`+3.9 to +9.2 pp`)**. For binary wind-lull vs irradiance-involved separation alone, the two are **statistically tied** (`95.6%` vs `95.2%`, paired **`+0.4 pp`, `95% CI: −0.4 to +1.3 pp`**); `Cause-GBT`'s added value is mainly separating pure `irradiance` from `mixed` spikes (`+13.8 pp` irradiance recall, cutting irradiance → mixed errors from `104` to `50`).
   - Crucially, `Cause-GBT` makes almost **zero extreme swaps** (`0 / 80` wind-lull spikes misclassified as pure irradiance; only `4 / 384 = 1.0%` irradiance spikes misclassified as wind-lull), achieving **`88.9%` precision** on wind-lull alarms vs **`32.6%`** for `dG/dt`.
 - **(b) Remaining temperature rise (`Size-GBT`, 30 depth-3 L1 trees) — MODERATE PASS (§9.6; useful for coarse tiering):**
   - Overall `test` MAE = **`3.34 °C`** (`95% CI: 2.96–3.78 °C`, Spearman $\rho = 0.473$), significantly beating both **`val median` (`3.76 °C`, paired `−0.42 °C [−0.58, −0.26]`)** and **`Linear rise_2m (L1)` (`3.63 °C`, paired `−0.29 °C [−0.42, −0.16]`)**.
@@ -41,21 +42,38 @@ When real-trained `NASIM-GBT` fires an alarm at its low-false-alarm operating po
 
 ### 2.1 Held-Out Test Metrics (95% Whole-Day Bootstrap CIs, `n = 2000`)
 
-| Model (`val`-frozen configuration) | **Balanced acc. (95% CI)** | Paired vs `dG/dt` (95% CI) | Overall acc. | Macro F1 | **Wind-lull (`non_irr`) rec / prec / F1** | `irradiance` rec / prec / F1 | `mixed` rec / prec / F1 | Binary wind-lull acc. |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`Cause-GBT` (`25 × 3` trees, `balanced`)** | **0.784** (0.737–0.824) | **+22.0 pp (+15.7 to +27.6)** | **0.827** | **0.762** | **0.800 / 0.889 / 0.842** | **0.859 / 0.943 / 0.899** | **0.692 / 0.450 / 0.545** | **0.956** |
-| `Diagnostic 10-min POA rise` (`30 / 270 W/m²`) | 0.742 (0.692–0.790) | +17.8 pp (+12.0 to +23.3) | 0.731 | 0.697 | 0.763 / 0.897 / 0.824 | 0.721 / 0.945 / 0.818 | 0.744 / 0.320 / 0.448 | 0.952 |
-| `dG/dt baseline (dg_2m)` (`10 / 50 W/m²`) | 0.564 (0.519–0.615) | *(ref)* | 0.535 | 0.458 | 0.900 / **0.326** / 0.478 | 0.510 / 0.887 / 0.648 | 0.282 / 0.220 / 0.247 | 0.710 |
+| Model (`val`-frozen configuration) | **Balanced acc. (95% CI)** | Paired vs `dG/dt` (95% CI) | Paired vs `g_rise_10m` (95% CI) | Overall acc. | Macro F1 | **Wind-lull (`non_irr`) rec / prec / F1** | `irradiance` rec / prec / F1 | `mixed` rec / prec / F1 | Binary wind-lull acc. |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`Cause-GBT` (`25 × 3` trees, `balanced`)** | **0.784** (0.737–0.824) | **+22.0 pp (+15.7 to +27.6)** | **+4.1 pp (+1.1 to +7.3)** | **0.827** | **0.762** | **0.800 / 0.889 / 0.842** | **0.859 / 0.943 / 0.899** | **0.692 / 0.450 / 0.545** | **0.956** |
+| `Best simple rule: 10-min g_rise_10m` (`30 / 270 W/m²`) | 0.742 (0.692–0.790) | +17.8 pp (+12.0 to +23.3) | *(ref)* | 0.731 | 0.697 | 0.763 / 0.897 / 0.824 | 0.721 / 0.945 / 0.818 | 0.744 / 0.320 / 0.448 | 0.952 |
+| `dG/dt baseline (dg_2m)` (`10 / 50 W/m²`) | 0.564 (0.519–0.615) | *(ref)* | — | 0.535 | 0.458 | 0.900 / **0.326** / 0.478 | 0.510 / 0.887 / 0.648 | 0.282 / 0.220 / 0.247 | 0.710 |
 
 ### 2.2 Held-Out Test 3×3 Confusion Matrices (`n = 542`; rows = true, cols = predicted)
 
-| True cause (`n`) | `Cause-GBT`: pred `non_irr` | pred `irrad.` | pred `mixed` | | `dG/dt` (`dg_2m`): pred `non_irr` | pred `irrad.` | pred `mixed` |
-|---|---:|---:|---:|---|---:|---:|---:|
-| **`non_irradiance` (`80`)** | **64 (80.0%)** | **0 (0.0%)** | 16 (20.0%) | | 72 (90.0%) | 1 (1.3%) | 7 (8.8%) |
-| **`irradiance` (`384`)** | **4 (1.0%)** | **330 (85.9%)** | 50 (13.0%) | | **117 (30.5%)** | 196 (51.0%) | 71 (18.5%) |
-| **`mixed` (`78`)** | 4 (5.1%) | 20 (25.6%) | **54 (69.2%)** | | 32 (41.0%) | 24 (30.8%) | 22 (28.2%) |
+| True cause (`n`) | `Cause-GBT`: pred `non_irr` | pred `irrad.` | pred `mixed` | | `g_rise_10m` rule: pred `non_irr` | pred `irrad.` | pred `mixed` | | `dG/dt` (`dg_2m`): pred `non_irr` | pred `irrad.` | pred `mixed` |
+|---|---:|---:|---:|---|---:|---:|---:|---|---:|---:|---:|
+| **`non_irradiance` (`80`)** | **64 (80.0%)** | **0 (0.0%)** | 16 (20.0%) | | 61 (76.3%) | 0 (0.0%) | 19 (23.8%) | | 72 (90.0%) | 1 (1.3%) | 7 (8.8%) |
+| **`irradiance` (`384`)** | **4 (1.0%)** | **330 (85.9%)** | 50 (13.0%) | | 3 (0.8%) | 277 (72.1%) | **104 (27.1%)** | | **117 (30.5%)** | 196 (51.0%) | 71 (18.5%) |
+| **`mixed` (`78`)** | 4 (5.1%) | 20 (25.6%) | **54 (69.2%)** | | 4 (5.1%) | 16 (20.5%) | 58 (74.4%) | | 32 (41.0%) | 24 (30.8%) | 22 (28.2%) |
 
-**Why `dG/dt` (`dg_2m`) fails and why `Cause-GBT` works:** Because the module's thermal time constant is ~`6 min`, `NASIM-GBT` fires a median of `5 min` after spike onset. By alarm time, a cloud-edge irradiance jump that initiated the spike has often already plateaued (`dg_2m ≤ 10 W/m²`), causing `dg_2m` to dump **`117 / 384` (`30.5%`) of irradiance spikes into `non_irradiance`** (collapsing wind-lull precision to `32.6%`). Simply inspecting the **10-min POA recovery `g_rise_10m`** (the #1 gain feature in `Cause-GBT`, `4,531` gain, `80` splits) recovers most of that lag (`0.564 → 0.742` balanced accuracy), and `Cause-GBT` adds another **`+4.1 pp` balanced accuracy** (`+9.6 pp` overall accuracy, `0.827` vs `0.731`) by combining `g_rise_10m`, `g_range_10m` (`1,871` gain), `rise_10m` (`612`), `g_now` (`306`), `dg_10m` (`290`), and `t_excess` (`226`). On the `10` unmatched test false alarms, `Cause-GBT` predicted `3` `non_irradiance`, `4` `irradiance`, `3` `mixed`.
+### 2.3 Paired Comparison: `Cause-GBT` vs Best Simple Rule (`g_rise_10m`, Tuned on `val` Only)
+
+To test how much the 75-tree `Cause-GBT` actually adds over the strongest 1-feature rule from the same alarm-time feature set, we compare `Cause-GBT` directly against the 2-threshold `g_rise_10m` rule (`non_irradiance` if `g_rise_10m ≤ 30 W/m²`, `mixed` if `30 < g_rise_10m < 270 W/m²`, `irradiance` if `g_rise_10m ≥ 270 W/m²`), whose thresholds were grid-tuned strictly on `val` (`val` OOF balanced accuracy `0.816`) exactly like `dg_2m` and `Cause-GBT`:
+
+| Metric (`test`, `n = 542` alarms) | `Cause-GBT` | `g_rise_10m` rule (`val`-tuned) | **Paired diff (`Cause-GBT − g_rise_10m`)** | **95% day-bootstrap CI (`n = 2000`)** | CI excludes 0? |
+|---|---:|---:|---:|---:|:---:|
+| **Balanced accuracy** | **0.784** | 0.742 | **+4.1 pp** (`+0.041`) | **+1.1 to +7.3 pp** | **Yes** |
+| **Overall accuracy** | **0.827** | 0.731 | **+9.6 pp** (`+0.096`) | **+6.8 to +12.4 pp** | **Yes** |
+| **Macro F1** | **0.762** | 0.697 | **+6.5 pp** (`+0.065`) | **+3.9 to +9.2 pp** | **Yes** |
+| `irradiance` recall | **0.859** | 0.721 | **+13.8 pp** (`+0.138`) | **+10.4 to +17.5 pp** | **Yes** |
+| Wind-lull (`non_irradiance`) recall | **0.800** | 0.763 | +3.8 pp (`+0.038`) | 0.0 to +8.5 pp | No *(lower bound 0.0)* |
+| `mixed` recall | 0.692 | **0.744** | −5.1 pp (`−0.051`) | −12.3 to +2.6 pp | No |
+| **Binary wind-lull vs irradiance-involved acc.** | **0.956** | **0.952** | **+0.4 pp** (`+0.004`) | **−0.4 to +1.3 pp** | **No *(tie)*** |
+
+**Plainly stated — what `Cause-GBT` adds over the `g_rise_10m` rule:**
+- Most of the `+22.0 pp` leap over `dG/dt` (`dg_2m`) comes simply from switching the lookback window from 2 minutes to 10 minutes (`g_rise_10m` alone delivers **`+17.8 pp`**, `0.564 → 0.742`), because a module's ~`6 min` thermal lag means cloud-edge irradiance jumps have often plateaued by alarm time (`dg_2m ≤ 10 W/m²`), causing `dg_2m` to mislabel `117 / 384` (`30.5%`) of irradiance spikes as wind lulls.
+- On top of `g_rise_10m`, **`Cause-GBT` adds a real but modest `+4.1 pp` balanced accuracy (`95% CI: +1.1 to +7.3 pp`), `+9.6 pp` overall accuracy (`+6.8 to +12.4 pp`), and `+6.5 pp` macro F1 (`+3.9 to +9.2 pp`)** by combining `g_rise_10m` (`4,531` gain, `80` splits) with `g_range_10m` (`1,871`), `rise_10m` (`612`), `g_now` (`306`), `dg_10m` (`290`), and `t_excess` (`226`).
+- **Practically:** if a controller only needs the **binary** flag *"wind-lull vs irradiance-involved"*, the two-line `g_rise_10m ≤ 30 W/m²` threshold is **statistically indistinguishable from `Cause-GBT`** (`95.2%` vs `95.6%`, paired diff `+0.4 pp [−0.4 to +1.3 pp]`, `0` wind-lull → irradiance errors in both) and costs essentially zero flash. `Cause-GBT` earns its `25.8 KiB` of flash specifically when the controller wants **clean 3-way separation between pure `irradiance` and `mixed` spikes**: it cuts `irradiance → mixed` mistakes in half (`50` vs `104` out of `384`, **`+13.8 pp`** irradiance recall [`+10.4 to +17.5 pp`]), raising `mixed` precision from `32.0%` to `45.0%`, at the cost of a non-significant `−5.1 pp` dip in `mixed` recall (`−12.3 to +2.6 pp`). On the `10` unmatched test false alarms, `Cause-GBT` predicted `3` `non_irradiance`, `4` `irradiance`, `3` `mixed`.
 
 ![Alarm-time spike cause confusion matrices and metric comparison with 95% CIs (real data, Sandia 2020)](cause_size_sandia/fig1_cause_confusion_and_metrics.png)  
 *Figure 1 — real data, Sandia 2020: Held-out test 3×3 confusion matrices for `Cause-GBT` (left, `0` wind-lull → irradiance errors) vs the `dG/dt` (`dg_2m`) baseline (center, `117` irradiance spikes mislabelled as wind-lull), and metric comparison with 95% whole-day bootstrap CIs (right).*
@@ -117,7 +135,7 @@ Following §9.6, we translate the held-out test evidence honestly into concrete 
 
 | Controller decision | Supported by Sandia 2020 evidence? | Evidence-backed rule & water-saving rationale |
 |---|---|---|
-| **1. Separate wind-lull vs cloud-edge alarms without a wind sensor** | **YES (strong)** — `95.6%` binary accuracy, `88.9%` wind-lull precision, `0%` wind-lull → irradiance swaps | `Cause-GBT` reliably distinguishes steady-sun wind lulls (typically modest `1.6 °C` remaining rise, `3.0 °C` 80% PI width, shorter duration) from cloud-recovery / mixed climbs (`3.6–6.4 °C` median remaining rise), enabling cause-aware spray rules and clean diagnostic logging without adding an anemometer. |
+| **1. Separate wind-lull vs cloud-edge alarms without a wind sensor** | **YES (strong)** — `Cause-GBT`: `95.6%` binary acc., `0.784` bal. acc.; `g_rise_10m` rule alone: `95.2%` binary acc., `0.742` bal. acc. | Both `Cause-GBT` and the 1-feature `g_rise_10m ≤ 30 W/m²` rule cleanly separate steady-sun wind lulls (modest `1.6 °C` median remaining rise, shorter duration) from irradiance-involved spikes (`0` wind-lull → irradiance swaps in both). Use the zero-flash `g_rise_10m` rule if only a binary wind-lull flag is needed; use `Cause-GBT` (`+4.1 pp` bal. acc., `+9.6 pp` overall acc.) when distinguishing pure `irradiance` from `mixed` climbs matters. |
 | **2. Coarse 2- or 3-tier spray dosing (`skip/light` vs `standard` vs `heavy`)** | **YES (coarse tiers only)** — `Size-GBT` $\rho = 0.473$, `2.22 °C` wind-lull MAE, `3.01 °C` wind-lull PI width, lower scores on false alarms (`2.65` vs `3.74 °C`) | Use `(predicted_cause, size_pred_gbt)` for coarse dosing: e.g., **light pulse** when `cause == non_irradiance` and `rem_hat < 2.0 °C` (saving water on brief wind lulls and suppressing weak false alarms), **standard pulse** for `2.0–5.0 °C`, and **stronger pulse / earlier second check** when `rem_hat >= 5.0 °C` (large cloud recovery or mixed climb). Do **not** assume sub-degree accuracy (`MAE = 2.9–3.3 °C` on irradiance). |
 | **3. Open-loop variable spray duration scheduled from `Time-GBT`** | **NO — NEGATIVE RESULT (removed from firmware)** — practically no better than the validation median (`9.21` vs `9.51 min`, `−3.2%`), **worse than median on irradiance (`6.70` vs `6.48 min`)**, `18.2 min` 80% PI width | Because future cloud return and wind-gust arrival cannot be observed at alarm time, `Time-GBT` cannot reliably schedule a 5-min vs 20-min open-loop spray. **Controller uses fixed short closed-loop spray pulses** (e.g., `CTRL_SPRAY_S` in `firmware/logger`) and re-evaluates module temperature afterward. `Time-GBT` has been removed from the firmware build (saving `10,524 B` of flash). |
 
