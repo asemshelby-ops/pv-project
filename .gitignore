@@ -18,3 +18,5 @@ scada/telegram.local.json
 media/
 # editor state files (cursor position) next to the generated C, not data
 export/c/generated/*.ini
+# External public datasets (downloaded locally, never committed)
+data/external/
