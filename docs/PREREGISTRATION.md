@@ -243,3 +243,61 @@ Real-trained `NASIM-GBT` is judged to **beat `CUSUM`** on the primary metric if 
 If real-trained `NASIM-GBT` **does not beat `CUSUM`** (loses, ties with 95 % CI crossing 0, gains recall only by exceeding `CUSUM`'s test false-alarm rate, or matches/loses on `non_irradiance` wind-lull spikes while only gaining on irradiance spikes or lead time):
 1. Report every `test` metric, 95 % CI, paired `NASIM-GBT minus CUSUM` difference, and Pareto curve verbatim in `docs/REAL_TRAIN_SANDIA.md` without adding new features, relaxing ESP32 model-size limits, re-splitting dates, or retuning thresholds on `test`.
 2. State explicitly whether real-data training closes the zero-shot gap relative to `docs/TRANSFER_SANDIA.md` while still failing to beat increment `CUSUM` — and if `CUSUM` matches or beats `NASIM-GBT` on `non_irradiance` or overall recall at matched FA/day, state clearly that the 2-parameter zero-training increment `CUSUM` is sufficient and preferable to a learned tree model on this dataset.
+
+---
+
+## 9. Alarm-Time Spike Cause Classification and Size/Duration Prediction (Sandia) — Added 2026-12-02
+
+**Date frozen:** `2026-12-02` (added on branch `nasim-cause-size` from `nasim-real-train` commit `9a0ef17`, **before training any cause or size/duration model**)  
+**Status:** Pre-registered downstream decision-support study on real Sandia PSEL 2020 data. Given that real-trained `NASIM-GBT` fires accurately at low false-alarm rates (`0.060 FA/day`, `91.7%` overall recall, `77.7%` wind-lull recall on `test`), this study tests whether tiny ESP32-compatible models evaluated **at alarm time** can tell a spray controller *(a) WHY* the spike is happening (irradiance vs wind-lull vs mixed) and *(b) HOW BIG* it will get (remaining °C to peak and minutes until peak).
+
+### 9.1 Frozen Split, Alarm Stream, and Targets
+- **Same dataset, exclusions, and chronological split** as Sections 7–8 (January 2020 excluded; daytime `06:00–18:00` MST; valid spikes $\ge 3.0\ ^\circ\text{C}$ within 10 min, $\cos\theta_z \ge 0.20$):
+  - **Training and tuning split (`val`):** `2020-02-01` through `2020-07-16` (`167` valid local days, `1,114` valid spikes).
+  - **Held-out test split (`test`):** `2020-07-17` through `2020-12-31` (`168` valid local days, `591` valid spikes). **Each frozen task (cause classifier in Step 2; size/duration regressors in Step 3) evaluates `test` ONCE using strictly `val`-frozen models, thresholds, and conformal intervals — zero feedback from `test` into training or tuning.**
+- **Frozen alarm stream (`NASIM-GBT` at primary `0.20 FA/day` operating point from §8):**
+  - On `val`, alarms are generated from the **leak-free 5-fold blocked whole-day OOF predictions** (`p_oof >= 0.81`, `persist = 2`, `silence = 10 min`, `weighting = none`) so alarm timing on `val` matches genuine out-of-sample timing on `test` with zero in-sample optimism.
+  - On `test`, alarms are generated from the single frozen `val`-trained 50-tree `NASIM-GBT` (`p >= 0.81`, `persist = 2`, `silence = 10 min`).
+  - **Unit of analysis (controller decision point):** The **first alarm** `t_alarm` matched to each detected valid spike (`start <= t_alarm <= end + 2 min`, matching `analysis/metrics.py:score`). Unmatched false alarms are excluded from supervised ground-truth metrics (no spike exists) and summarized separately as a controller-safety diagnostic.
+- **Frozen targets (labelled strictly from the existing offline labeller `analysis/sandia_spikes.py:label_1min`):**
+  1. **Cause (`cause`, 3 classes):** `non_irradiance` (wind-lull; $f_G \le 1/3$), `irradiance` ($f_G \ge 2/3$), `mixed` ($1/3 < f_G < 2/3$). **Wind is NEVER used as an input feature**; wind is used strictly for offline physical characterization of the `non_irradiance` class.
+  2. **Remaining temperature rise to peak (`remaining_rise_C`, °C):** $\max(0,\; T_{\text{peak}} - T(t_{\text{alarm}}))$, where $T_{\text{peak}}$ is the 4-RTD mean temperature at the event's labelled peak `end`.
+  3. **Minutes until peak (`time_to_peak_min`, min):** $\max(0,\; (t_{\text{peak}} - t_{\text{alarm}}) / 60)$.
+
+### 9.2 Frozen ESP32-Computable Alarm-Time Features (NO Wind Input)
+Only strictly causal quantities computable by the ESP32 logger at `t_alarm` from its **existing** 10-min `T` and `G` ring buffers, ambient temperature `Ta`, solar clock, and thermal `cusum_core` — **zero wind inputs, zero new sensors, zero extra ring-buffer RAM** (`18` features total):
+- **Existing 10 `NASIM-GBT` no-wind features (`f[0..9]`):** `rise_2m`, `rise_5m`, `rise_10m`, `g_change_2m`, `g_range_10m`, `kc`, `cos_zenith`, `excess_per_g`, `cusum_d`, `cusum_S`.
+- **8 alarm-time zero-wind features from the same 10-min rings (`f[10..17]`):**
+  - `g_now` $= G[k]$ (`W/m²`, current POA level)
+  - `dg_2m` $= G[k] - G[k - N_2]$ (`W/m²`, absolute 2-min POA change)
+  - `dg_5m` $= G[k] - G[k - N_5]$ (`W/m²`, absolute 5-min POA change)
+  - `dg_10m` $= G[k] - G[k - N_{10}]$ (`W/m²`, absolute 10-min POA change)
+  - `g_rise_10m` $= G[k] - \min(G[k - N_{10}..k])$ (`W/m²`, recovery from deepest cloud trough in last 10 min)
+  - `g_drop_10m` $= \max(G[k - N_{10}..k]) - G[k]$ (`W/m²`, drop from 10-min POA peak)
+  - `t_excess` $= T[k] - T_a[k]$ (`°C`, current module temperature excess over ambient)
+  - `accel_2m_5m` $= \text{rise\_2m} - 0.4 \cdot \text{rise\_5m}$ (`°C`, thermal rise acceleration vs 5-min average rate)
+
+### 9.3 Frozen Models (Small ESP32-Sized GBTs) and Conformal 80% Intervals
+All models are deterministic single-thread LightGBM (`deterministic = True`, `force_row_wise = True`, `n_jobs = 1`, `random_state = 0`), bounded tightly so all four models (`NASIM-GBT` + `Cause-GBT` + `Size-GBT` + `Time-GBT`) fit comfortably together in `firmware/logger` flash with `0 B` extra static RAM:
+1. **Cause classifier (`Cause-GBT`):** 3-class LightGBM (`objective = "multiclass"`, `num_class = 3`, `max_depth = 3`, `num_leaves = 8`, `min_child_samples = 20`, `learning_rate = 0.1`). Bounded 5-fold blocked whole-day OOF sweep on `val` over `n_estimators ∈ {15, 25}` (`45` or `75` shallow depth-3 trees total) $\times$ `class_weight ∈ {"balanced", None}` (`4` variants); pick one by highest `val` OOF balanced accuracy, then refit once on all `val` alarm events.
+2. **Size and Duration regressors (`Size-GBT`, `Time-GBT`):** Separate `LGBMRegressor` models (`max_depth = 3`, `num_leaves = 8`, `min_child_samples = 20`, `learning_rate = 0.1`), bounded 5-fold blocked whole-day OOF sweep on `val` over `n_estimators ∈ {15, 30}` $\times$ `objective ∈ {"regression_l1", "regression"}` (`4` variants per target); pick one per target by lowest `val` OOF MAE, clamp predictions at $\ge 0.0$, and refit once on all `val` alarm events.
+3. **80% prediction intervals (ESP32-native split-conformal calibration):** Using leak-free `val` OOF signed residuals $r_i = y_i - \hat{y}_{\text{oof}}(x_i)$, freeze finite-sample corrected 10th and 90th residual quantiles $(q_{10}, q_{90})$ per predicted cause class (`non_irradiance`, `irradiance`, `mixed`, falling back to global `val` OOF quantiles if a class has $< 20$ `val` events). At inference, the 80% interval is $[\max(0, \hat{y} + q_{10}),\; \max(0, \hat{y} + q_{90})]$, costing only 6 floating-point constants per target on ESP32 and guaranteeing zero quantile crossing.
+
+### 9.4 Frozen Baselines (Tuned on `val` Only)
+1. **Cause baseline — `dG/dt` rule alone:** Two ordered thresholds $(\tau_{\text{lo}}, \tau_{\text{hi}})$ on `dg_2m` (`dg_2m <= tau_lo -> non_irradiance`, `dg_2m >= tau_hi -> irradiance`, else `mixed`), tuned on `val` via dense 2D grid (`tau_lo ∈ [-200..200]` step `10 W/m²`, `tau_hi ∈ [tau_lo..400]` step `10 W/m²`) to maximize `val` balanced accuracy. *(A diagnostic 2-threshold rule on 10-min `g_rise_10m` is also logged separately to distinguish 2-min `dG/dt` from 10-min POA memory.)*
+2. **Size & Duration baselines:**
+   - **`val` median:** Constant predictor equal to the `val` sample median for each target, paired with the `val` 10th–90th percentile 80% interval.
+   - **Simple linear model on rise rate:** L1 linear regression ($\hat{y} = \max(0, a + b \cdot \text{rise\_2m})$) fitted on `val` (`rise_2m` = 2-min rise rate), paired with `val` OOF conformal 80% prediction intervals. *(OLS linear regression on `rise_2m` logged as sensitivity.)*
+
+### 9.5 Primary Metrics and Uncertainty
+Whole-day percentile bootstrap (`n = 2000`, `seed = 0`) over the `168` held-out `test` days gives 95% CIs and paired differences on the exact same resampled days:
+- **Cause classification:** **Balanced accuracy** (macro recall across `{non_irradiance, irradiance, mixed}`, primary), paired `Cause-GBT minus dG/dt` balanced accuracy, full **3×3 confusion matrix**, per-class recall/precision/F1 (`non_irradiance` highlighted first), and binary `non_irradiance` vs `irradiance-involved` accuracy.
+- **Size (`remaining_rise_C`, °C) & Duration (`time_to_peak_min`, min):** **MAE** (primary), paired `GBT minus val-median` and `GBT minus linear-rise-rate` MAE, **80% prediction interval empirical coverage** (target `80%`) and **median interval width**, all reported **overall and split by true cause** (`non_irradiance` first, then `irradiance`, `mixed`), plus secondary `RMSE` and Spearman $\rho$.
+- **ESP32 combined fit & parity:** Export `Cause-GBT`, `Size-GBT`, and `Time-GBT` to C via `m2cgen`, compile ALL FOUR models (`NASIM-GBT` + `Cause` + `Size` + `Time`) together into `firmware/logger` for `esp32:esp32:esp32wrover` (compile-only, **no flashing**, `0` own warnings), and verify PC-vs-C double-precision parity (`max |diff| < 1e-12`, `0` cause flips on `test`) plus single-precision `float` parity.
+
+### 9.6 Pre-Specified Reporting Commitment If Models Fail
+- **Cause classifier succeeds** iff on `test`, paired 95% CI for `Cause-GBT minus dG/dt` balanced accuracy lies strictly $> 0$ AND balanced accuracy exceeds `0.60`.
+- **Size or Duration regressor succeeds** iff on `test`, paired 95% CIs for MAE vs BOTH `val median` and `linear rise-rate` lie strictly $< 0$ AND overall 80% prediction interval coverage lies in `[0.70, 0.90]`.
+- If any model fails (does not beat its baselines overall or on `non_irradiance` wind-lull spikes, miscalibrates its 80% intervals outside `[0.70, 0.90]`, or leaves error too wide for differentiated spray dosing):
+  1. Report every `test` metric, confusion matrix, per-cause MAE, interval coverage/width, and paired CI verbatim in `docs/CAUSE_SIZE_SANDIA.md` without adding wind features, expanding ESP32 tree budgets, or retuning on `test`.
+  2. State explicitly which downstream controller action is **NOT** supported by the alarm-time signal (for example, recommending fixed-duration spray rather than variable dosing if remaining rise or time-to-peak cannot reliably beat the median/linear baseline).
