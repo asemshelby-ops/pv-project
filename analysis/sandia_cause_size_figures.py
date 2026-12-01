@@ -169,12 +169,12 @@ def fig_size_and_duration_by_cause(reg_results_df, out=OUT_DIR):
         a_cov.set_xticks(x, sub_labels, fontsize=6.6)
         a_cov.set_xlim(-0.55, 3.55)
         a_cov.set_ylim(22.0, 102.0)
-        a_cov.set_ylabel("80% PI coverage (%)")
-        a_cov.set_title(f"{title} — 80% PI calibration (w = GBT width)", fontsize=7.4)
+        a_cov.set_ylabel("Approx. 80% PI coverage (%)")
+        a_cov.set_title(f"{title} — approx. 80% PI calibration (w = GBT width)", fontsize=7.2)
 
     fig.suptitle(
-        f"Alarm-time remaining rise & time-to-peak accuracy and 80% intervals ({REAL_DATA_STAMP})",
-        y=1.01, fontsize=8.3, fontweight="bold",
+        f"Alarm-time remaining rise & time-to-peak accuracy and approx. 80% intervals ({REAL_DATA_STAMP})",
+        y=1.01, fontsize=8.1, fontweight="bold",
     )
     return _save(fig, out, "fig2_size_and_duration_by_cause")
 
