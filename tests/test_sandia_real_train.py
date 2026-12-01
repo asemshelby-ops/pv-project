@@ -76,3 +76,50 @@ def test_train_and_tune_on_val_respects_esp32_limits_and_saves_frozen_artifacts(
     assert frozen["tuning_grid_sizes"][sandia_transfer.THR_TUNED] == 71
     assert frozen["tuning_grid_sizes"][sandia_transfer.SLOPE_NAME] == 93
     assert set(frozen["selections_overall"].keys()) == {"0.05", "0.1", "0.2", "0.5", "1"}
+
+
+def test_evaluate_once_on_test_uses_frozen_artifacts_and_computes_paired_cusum_cis(tmp_path):
+    val_frame = _make_1min_val_days(n_days=10, start_date="2020-03-01")
+    val_events = sandia_spikes.label_1min(val_frame, site=sandia_ingest.DEFAULT_SITE)
+    test_frame = _make_1min_val_days(n_days=6, start_date="2020-09-01")
+    test_events = sandia_spikes.label_1min(test_frame, site=sandia_ingest.DEFAULT_SITE)
+
+    sandia_real_train.train_and_tune_on_val(
+        val_frame, val_events, site=sandia_ingest.DEFAULT_SITE,
+        out_dir=tmp_path, n_folds=5, seed=0, log=lambda *_: None,
+    )
+    frozen_before = (tmp_path / "val_artifacts" / "frozen_val_selections.json").read_text(encoding="utf-8")
+    model_before = (tmp_path / "val_artifacts" / "nasim_gbt_real_sandia.txt").read_text(encoding="utf-8")
+
+    res = sandia_real_train.evaluate_once_on_test(
+        test_frame, test_events, site=sandia_ingest.DEFAULT_SITE,
+        out_dir=tmp_path, n_boot=50, seed=0, include_zero_shot=False, log=lambda *_: None,
+    )
+    # Frozen val artifacts must be untouched
+    assert (tmp_path / "val_artifacts" / "frozen_val_selections.json").read_text(encoding="utf-8") == frozen_before
+    assert (tmp_path / "val_artifacts" / "nasim_gbt_real_sandia.txt").read_text(encoding="utf-8") == model_before
+
+    for fname in (
+        "test_matched_overall.csv",
+        "test_matched_non_irradiance.csv",
+        "test_matched_irradiance.csv",
+        "test_best_f1.csv",
+        "test_paired_vs_cusum.csv",
+        "test_curves.csv",
+        "test_summary.json",
+    ):
+        assert (tmp_path / fname).exists(), f"missing {fname}"
+
+    overall = res["overall"]
+    assert "test_recall_non_irradiance" in overall.columns
+    assert "test_recall_non_irradiance_lo" in overall.columns
+    assert "test_recall_non_irradiance_hi" in overall.columns
+    paired = res["paired_vs_cusum"]
+    nasim_pair = paired[(paired["selector"] == "overall")
+                        & (paired["detector"] == sandia_transfer.NASIM_NAME)]
+    assert len(nasim_pair) == len(sandia_real_train.BUDGETS)
+    assert (nasim_pair["reference"] == sandia_transfer.CUSUM_NAME).all()
+    assert {"diff_recall_non_irradiance", "diff_recall_non_irradiance_lo",
+            "diff_recall_non_irradiance_hi", "diff_FA_per_day"} <= set(paired.columns)
+    assert "prereg_verdict_0_2" in res["summary"]
+    assert "prereg_verdict_0_5" in res["summary"]

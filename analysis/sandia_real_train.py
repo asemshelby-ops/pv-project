@@ -345,13 +345,390 @@ def train_and_tune_on_val(val_frame, val_events, site=None, out_dir=DEFAULT_OUT,
             "val_curves": val_curves}
 
 
+# --- Step 3: One-shot evaluation on held-out test split (Jul 17 - Dec 31) -----------------
+
+BOOT_KEYS = (
+    "recall_non_irradiance", "recall_irradiance", "recall_mixed", "recall",
+    "FA_per_day", "F1", "precision",
+    "lead_median_min_non_irradiance", "lead_median_min_irradiance",
+    "lead_median_min", "delay_median_min",
+)
+PAIR_KEYS = (
+    "recall_non_irradiance", "recall_irradiance", "recall_mixed", "recall",
+    "FA_per_day", "F1",
+    "lead_median_min_non_irradiance", "lead_median_min_irradiance",
+    "lead_median_min", "delay_median_min",
+)
+
+
+def predict_proba_booster(booster, X):
+    """Score probabilities from a LightGBM Booster, returning NaN for non-finite rows."""
+    X = np.asarray(X, dtype=np.float64)
+    p = np.full(X.shape[0], np.nan, dtype=np.float64)
+    ok = np.isfinite(X).all(axis=1)
+    if ok.any():
+        p[ok] = booster.predict(X[ok])
+    return p
+
+
+def _alarms_for_setting(det, setting, rise_10m, t_f, g_arr, seg, p_nasim, persist):
+    if det == sandia_transfer.THR_TUNED:
+        return sandia_transfer.alarm_rule_1min(rise_10m, float(setting), seg)
+    if det == sandia_transfer.CUSUM_NAME:
+        return sandia_transfer.cusum_inc_alarms_1min(t_f, seg, float(setting[0]), float(setting[1]))
+    if det == sandia_transfer.SLOPE_NAME:
+        return sandia_transfer.short_slope_alarms_1min(t_f, seg, float(setting))
+    if det == sandia_transfer.DG_DT_NAME:
+        return sandia_transfer.dg_dt_alarms_1min(g_arr, seg, float(setting))
+    if det == sandia_transfer.NASIM_NAME:
+        return sandia_transfer.alarm_rule_1min(p_nasim, float(setting), seg, persist=persist)
+    raise ValueError(f"unknown detector: {det!r}")
+
+
+def _eval_selection_table(sel_dict, selector_name, test_scorer,
+                          rise_10m, t_f, g_arr, seg, p_nasim, persist,
+                          n_boot=2000, seed=0):
+    """Score one frozen val-selection dict once on `test`, returning rows & paired diffs vs CUSUM."""
+    rows, paired_rows = [], []
+    for b in BUDGETS:
+        b_key = f"{b:g}"
+        entries = sel_dict[b_key]
+        details = {}
+        summaries = {}
+        for det in sandia_transfer.SWEPT_DETECTORS:
+            info = entries.get(det)
+            if info is None:
+                rows.append({
+                    "selector": selector_name, "budget_FA_per_day": b,
+                    "detector": det, "setting": None,
+                })
+                continue
+            setting = _deserialize_setting(info["setting"])
+            al = _alarms_for_setting(det, setting, rise_10m, t_f, g_arr, seg, p_nasim, persist)
+            summ, tbl, m = test_scorer(al)
+            ci = sandia_transfer.fast_bootstrap(tbl, m, keys=BOOT_KEYS, n=n_boot, seed=seed)
+            details[det] = (tbl, m)
+            summaries[det] = summ
+            rows.append({
+                "selector": selector_name,
+                "budget_FA_per_day": b,
+                "detector": det,
+                "setting": str(setting),
+                "val_FA_per_day": info["val_FA_per_day"],
+                "val_recall_non_irradiance": info["val_recall_non_irradiance"],
+                "val_recall_irradiance": info["val_recall_irradiance"],
+                "val_recall": info["val_recall"],
+                "test_FA_per_day": summ["FA_per_day"],
+                "test_FA_per_day_lo": ci["FA_per_day"][0],
+                "test_FA_per_day_hi": ci["FA_per_day"][1],
+                "test_FP": summ["FP"],
+                "test_recall_non_irradiance": summ["recall_non_irradiance"],
+                "test_recall_non_irradiance_lo": ci["recall_non_irradiance"][0],
+                "test_recall_non_irradiance_hi": ci["recall_non_irradiance"][1],
+                "test_recall_irradiance": summ["recall_irradiance"],
+                "test_recall_irradiance_lo": ci["recall_irradiance"][0],
+                "test_recall_irradiance_hi": ci["recall_irradiance"][1],
+                "test_recall_mixed": summ["recall_mixed"],
+                "test_recall_mixed_lo": ci["recall_mixed"][0],
+                "test_recall_mixed_hi": ci["recall_mixed"][1],
+                "test_recall": summ["recall"],
+                "test_recall_lo": ci["recall"][0],
+                "test_recall_hi": ci["recall"][1],
+                "test_precision": summ["precision"],
+                "test_precision_lo": ci["precision"][0],
+                "test_precision_hi": ci["precision"][1],
+                "test_F1": summ["F1"],
+                "test_F1_lo": ci["F1"][0],
+                "test_F1_hi": ci["F1"][1],
+                "test_lead_median_min_non_irradiance": summ["lead_median_min_non_irradiance"],
+                "test_lead_median_min_non_irradiance_lo": ci["lead_median_min_non_irradiance"][0],
+                "test_lead_median_min_non_irradiance_hi": ci["lead_median_min_non_irradiance"][1],
+                "test_lead_median_min_irradiance": summ["lead_median_min_irradiance"],
+                "test_lead_median_min_irradiance_lo": ci["lead_median_min_irradiance"][0],
+                "test_lead_median_min_irradiance_hi": ci["lead_median_min_irradiance"][1],
+                "test_lead_median_min": summ["lead_median_min"],
+                "test_lead_median_min_lo": ci["lead_median_min"][0],
+                "test_lead_median_min_hi": ci["lead_median_min"][1],
+                "test_delay_median_min": summ["delay_median_min"],
+                "test_delay_median_min_lo": ci["delay_median_min"][0],
+                "test_delay_median_min_hi": ci["delay_median_min"][1],
+                "test_spikes": summ["spikes"],
+                "test_n_non_irradiance": summ["n_non_irradiance"],
+                "test_n_irradiance": summ["n_irradiance"],
+                "test_n_mixed": summ["n_mixed"],
+            })
+
+        if sandia_transfer.CUSUM_NAME in details:
+            ref_pair = details[sandia_transfer.CUSUM_NAME]
+            ref_summ = summaries[sandia_transfer.CUSUM_NAME]
+            for det in sandia_transfer.SWEPT_DETECTORS:
+                if det == sandia_transfer.CUSUM_NAME or det not in details:
+                    continue
+                diff = sandia_transfer.fast_bootstrap_difference(
+                    details[det], ref_pair, keys=PAIR_KEYS, n=n_boot, seed=seed,
+                )
+                prow = {
+                    "selector": selector_name,
+                    "budget_FA_per_day": b,
+                    "detector": det,
+                    "reference": sandia_transfer.CUSUM_NAME,
+                }
+                for k in PAIR_KEYS:
+                    prow[f"diff_{k}"] = float(summaries[det][k] - ref_summ[k])
+                    prow[f"boot_mean_{k}"] = diff[k][0]
+                    prow[f"diff_{k}_lo"] = diff[k][1]
+                    prow[f"diff_{k}_hi"] = diff[k][2]
+                paired_rows.append(prow)
+    return pd.DataFrame(rows), pd.DataFrame(paired_rows)
+
+
+def _prereg_verdict(paired_df, budget):
+    """Evaluate docs/PREREGISTRATION.md §8.5 pass/fail criteria for NASIM-GBT minus CUSUM."""
+    sub = paired_df[
+        (paired_df["selector"] == "overall")
+        & (np.isclose(paired_df["budget_FA_per_day"], budget))
+        & (paired_df["detector"] == sandia_transfer.NASIM_NAME)
+    ]
+    if sub.empty:
+        return {"budget_FA_per_day": budget, "available": False}
+    r = sub.iloc[0]
+    fa_not_inflated = bool(r["diff_FA_per_day_lo"] <= 0.0)
+    beats_non_irr = bool((r["diff_recall_non_irradiance_lo"] > 0.0) and fa_not_inflated)
+    beats_all = bool((r["diff_recall_lo"] > 0.0) and fa_not_inflated)
+    return {
+        "budget_FA_per_day": float(budget),
+        "available": True,
+        "diff_recall_non_irradiance": float(r["diff_recall_non_irradiance"]),
+        "diff_recall_non_irradiance_ci": [float(r["diff_recall_non_irradiance_lo"]),
+                                          float(r["diff_recall_non_irradiance_hi"])],
+        "diff_recall_irradiance": float(r["diff_recall_irradiance"]),
+        "diff_recall_irradiance_ci": [float(r["diff_recall_irradiance_lo"]),
+                                      float(r["diff_recall_irradiance_hi"])],
+        "diff_recall_all": float(r["diff_recall"]),
+        "diff_recall_all_ci": [float(r["diff_recall_lo"]), float(r["diff_recall_hi"])],
+        "diff_FA_per_day": float(r["diff_FA_per_day"]),
+        "diff_FA_per_day_ci": [float(r["diff_FA_per_day_lo"]), float(r["diff_FA_per_day_hi"])],
+        "diff_F1": float(r["diff_F1"]),
+        "diff_F1_ci": [float(r["diff_F1_lo"]), float(r["diff_F1_hi"])],
+        "diff_lead_median_min": float(r["diff_lead_median_min"]),
+        "diff_lead_median_min_ci": [float(r["diff_lead_median_min_lo"]),
+                                    float(r["diff_lead_median_min_hi"])],
+        "fa_not_strictly_inflated": fa_not_inflated,
+        "beats_cusum_non_irradiance": beats_non_irr,
+        "beats_cusum_all": beats_all,
+    }
+
+
+def evaluate_once_on_test(test_frame, test_events, val_artifacts_dir=None, site=None,
+                          out_dir=DEFAULT_OUT, n_boot=2000, seed=0,
+                          include_zero_shot=True, log=print):
+    """Step 3 ONLY: evaluate frozen Step 2 model & tuned operating points ONCE on `test`.
+
+    Reads `nasim_gbt_real_sandia.txt` and `frozen_val_selections.json` without modifying
+    anything in `val_artifacts_dir`. Writes test results under `out_dir`.
+    """
+    out_dir = pathlib.Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    art_dir = pathlib.Path(val_artifacts_dir) if val_artifacts_dir else (out_dir / "val_artifacts")
+    model_path = art_dir / "nasim_gbt_real_sandia.txt"
+    frozen_path = art_dir / "frozen_val_selections.json"
+    if not model_path.exists() or not frozen_path.exists():
+        raise FileNotFoundError(f"Missing frozen Step 2 artifacts in {art_dir}")
+
+    frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
+    persist = int(frozen["nasim_selected"]["persist"])
+    booster = lgb.Booster(model_file=str(model_path))
+
+    site = site or test_frame.attrs.get("site") or sandia_ingest.DEFAULT_SITE
+    test_dates = sorted(test_frame["date"].unique())
+    log(f"[Step 3 / test once] Computing 1-min features on {len(test_dates)} held-out test days "
+        f"({test_dates[0]} .. {test_dates[-1]}) ...")
+    X_test, t_f = sandia_transfer.build_features_1min(test_frame, site=site)
+    rise_10m = X_test[:, sandia_transfer.NAMES.index("rise_10m")]
+    g_arr = test_frame["irradiance"].to_numpy(dtype=float)
+    seg = test_frame["segment"].to_numpy()
+    p_nasim = predict_proba_booster(booster, X_test)
+    test_scorer = sandia_transfer.Scorer1Min(test_frame, test_events, test_dates)
+
+    log("[Step 3 / test once] Scoring frozen val-selected operating points + day-bootstrap CIs ...")
+    overall_df, pair_overall = _eval_selection_table(
+        frozen["selections_overall"], "overall", test_scorer,
+        rise_10m, t_f, g_arr, seg, p_nasim, persist, n_boot=n_boot, seed=seed,
+    )
+    non_irr_df, pair_non_irr = _eval_selection_table(
+        frozen["selections_non_irradiance"], "non_irradiance", test_scorer,
+        rise_10m, t_f, g_arr, seg, p_nasim, persist, n_boot=n_boot, seed=seed,
+    )
+    irr_df, pair_irr = _eval_selection_table(
+        frozen["selections_irradiance"], "irradiance", test_scorer,
+        rise_10m, t_f, g_arr, seg, p_nasim, persist, n_boot=n_boot, seed=seed,
+    )
+
+    # Best-F1 operating points + fixed 3.0 C threshold reference
+    bf1_rows, bf1_details, bf1_summs = [], {}, {}
+    al_fix = sandia_transfer.alarm_rule_1min(rise_10m, config.SPIKE_THETA_C, seg)
+    s_fix, tbl_fix, m_fix = test_scorer(al_fix)
+    ci_fix = sandia_transfer.fast_bootstrap(tbl_fix, m_fix, keys=BOOT_KEYS, n=n_boot, seed=seed)
+    bf1_details[sandia_transfer.THR_FIXED] = (tbl_fix, m_fix)
+    bf1_summs[sandia_transfer.THR_FIXED] = s_fix
+    bf1_rows.append({
+        "detector": sandia_transfer.THR_FIXED, "setting": "3.0",
+        "val_F1": np.nan, "val_FA_per_day": np.nan,
+        **{f"test_{k}": s_fix[k] for k in BOOT_KEYS},
+        **{f"test_{k}_lo": ci_fix[k][0] for k in BOOT_KEYS},
+        **{f"test_{k}_hi": ci_fix[k][1] for k in BOOT_KEYS},
+        "test_FP": s_fix["FP"],
+    })
+    for det in sandia_transfer.SWEPT_DETECTORS:
+        info = frozen["selections_best_f1"][det]
+        setting = _deserialize_setting(info["setting"])
+        al = _alarms_for_setting(det, setting, rise_10m, t_f, g_arr, seg, p_nasim, persist)
+        summ, tbl, m = test_scorer(al)
+        ci = sandia_transfer.fast_bootstrap(tbl, m, keys=BOOT_KEYS, n=n_boot, seed=seed)
+        bf1_details[det] = (tbl, m)
+        bf1_summs[det] = summ
+        bf1_rows.append({
+            "detector": det, "setting": str(setting),
+            "val_F1": info["val_F1"], "val_FA_per_day": info["val_FA_per_day"],
+            **{f"test_{k}": summ[k] for k in BOOT_KEYS},
+            **{f"test_{k}_lo": ci[k][0] for k in BOOT_KEYS},
+            **{f"test_{k}_hi": ci[k][1] for k in BOOT_KEYS},
+            "test_FP": summ["FP"],
+        })
+    best_f1_df = pd.DataFrame(bf1_rows)
+
+    pair_bf1_rows = []
+    ref_pair = bf1_details[sandia_transfer.CUSUM_NAME]
+    ref_summ = bf1_summs[sandia_transfer.CUSUM_NAME]
+    for det in [sandia_transfer.THR_FIXED] + [d for d in sandia_transfer.SWEPT_DETECTORS
+                                              if d != sandia_transfer.CUSUM_NAME]:
+        diff = sandia_transfer.fast_bootstrap_difference(
+            bf1_details[det], ref_pair, keys=PAIR_KEYS, n=n_boot, seed=seed,
+        )
+        prow = {
+            "selector": "best_f1", "budget_FA_per_day": np.nan,
+            "detector": det, "reference": sandia_transfer.CUSUM_NAME,
+        }
+        for k in PAIR_KEYS:
+            prow[f"diff_{k}"] = float(bf1_summs[det][k] - ref_summ[k])
+            prow[f"boot_mean_{k}"] = diff[k][0]
+            prow[f"diff_{k}_lo"] = diff[k][1]
+            prow[f"diff_{k}_hi"] = diff[k][2]
+        pair_bf1_rows.append(prow)
+    paired_df = pd.concat([pair_overall, pair_non_irr, pair_irr, pd.DataFrame(pair_bf1_rows)],
+                          ignore_index=True)
+
+    # Diagnostic Pareto curves on test (strictly for plotting & FA-drift diagnosis, NOT selection)
+    log("[Step 3 / test once] Computing diagnostic test-split Pareto curves across dense grids ...")
+    curve_grids = {
+        sandia_transfer.THR_TUNED: [
+            (x, sandia_transfer.alarm_rule_1min(rise_10m, x, seg)) for x in THR_GRID_DENSE
+        ],
+        sandia_transfer.CUSUM_NAME: [
+            ((k, hh), sandia_transfer.cusum_inc_alarms_1min(t_f, seg, k, hh))
+            for k, hh in itertools.product(KAPPA_GRID_DENSE, H_GRID_DENSE)
+        ],
+        sandia_transfer.SLOPE_NAME: [
+            (x, sandia_transfer.short_slope_alarms_1min(t_f, seg, x)) for x in SLOPE_GRID_DENSE
+        ],
+        sandia_transfer.DG_DT_NAME: [
+            (x, sandia_transfer.dg_dt_alarms_1min(g_arr, seg, x)) for x in DG_DT_GRID_DENSE
+        ],
+        sandia_transfer.NASIM_NAME: [
+            (x, sandia_transfer.alarm_rule_1min(p_nasim, x, seg, persist=persist))
+            for x in P_GRID_DENSE
+        ],
+    }
+    if include_zero_shot and sandia_transfer.FROZEN_MODEL_C.exists():
+        p_zs = sandia_transfer.FrozenCModel().predict_proba(X_test)
+        curve_grids["NASIM-GBT (zero-shot synthetic)"] = [
+            (x, sandia_transfer.alarm_rule_1min(p_zs, x, seg, persist=1))
+            for x in sandia_transfer.P_GRID_EXT
+        ]
+
+    keep_c = [
+        "FA_per_day", "recall_non_irradiance", "recall_irradiance", "recall_mixed", "recall",
+        "precision", "F1", "FP", "lead_median_min_non_irradiance",
+        "lead_median_min_irradiance", "lead_median_min", "delay_median_min",
+    ]
+    curve_rows = []
+    for det, cands in curve_grids.items():
+        for s_val, al in cands:
+            summ = test_scorer(al)[0]
+            curve_rows.append({"detector": det, "setting": str(s_val),
+                               **{f"test_{k}": summ[k] for k in keep_c}})
+    test_curves_df = pd.DataFrame(curve_rows)
+
+    # Diagnostic check: max achievable recall at exact test FA_per_day <= budget (NOT for selection)
+    diag_exact_far = {}
+    for b in (0.1, 0.2, 0.5):
+        diag_exact_far[f"{b:g}"] = {}
+        for det in curve_grids:
+            sub = test_curves_df[(test_curves_df["detector"] == det)
+                                 & (test_curves_df["test_FA_per_day"] <= b + 1e-12)]
+            if sub.empty:
+                diag_exact_far[f"{b:g}"][det] = None
+            else:
+                best_all = sub.sort_values(
+                    ["test_recall", "test_recall_non_irradiance", "test_lead_median_min", "test_FA_per_day"],
+                    ascending=[False, False, False, True],
+                ).iloc[0]
+                best_non = sub.sort_values(
+                    ["test_recall_non_irradiance", "test_recall", "test_lead_median_min", "test_FA_per_day"],
+                    ascending=[False, False, False, True],
+                ).iloc[0]
+                diag_exact_far[f"{b:g}"][det] = {
+                    "max_all_setting": str(best_all["setting"]),
+                    "max_all_FA": float(best_all["test_FA_per_day"]),
+                    "max_all_recall": float(best_all["test_recall"]),
+                    "max_all_recall_non_irradiance": float(best_all["test_recall_non_irradiance"]),
+                    "max_all_recall_irradiance": float(best_all["test_recall_irradiance"]),
+                    "max_all_lead_min": float(best_all["test_lead_median_min"]),
+                    "max_non_irr_setting": str(best_non["setting"]),
+                    "max_non_irr_FA": float(best_non["test_FA_per_day"]),
+                    "max_non_irr_recall_non_irradiance": float(best_non["test_recall_non_irradiance"]),
+                    "max_non_irr_recall": float(best_non["test_recall"]),
+                }
+
+    # Save all Step 3 CSVs and summary JSON
+    overall_df.to_csv(out_dir / "test_matched_overall.csv", index=False)
+    non_irr_df.to_csv(out_dir / "test_matched_non_irradiance.csv", index=False)
+    irr_df.to_csv(out_dir / "test_matched_irradiance.csv", index=False)
+    best_f1_df.to_csv(out_dir / "test_best_f1.csv", index=False)
+    paired_df.to_csv(out_dir / "test_paired_vs_cusum.csv", index=False)
+    test_curves_df.to_csv(out_dir / "test_curves.csv", index=False)
+
+    summary = {
+        "test_dates": [test_dates[0], test_dates[-1], len(test_dates)],
+        "n_test_valid_spikes": int(((test_events["class"] == "spike") & test_events["valid"]).sum()),
+        "n_test_by_cause": {
+            c: int(((test_events["class"] == "spike") & test_events["valid"]
+                    & (test_events["cause"] == c)).sum())
+            for c in CAUSE_ORDER
+        },
+        "nasim_selected": frozen["nasim_selected"],
+        "n_boot": int(n_boot),
+        "seed": int(seed),
+        "prereg_verdict_0_2": _prereg_verdict(paired_df, 0.2),
+        "prereg_verdict_0_5": _prereg_verdict(paired_df, 0.5),
+        "diagnostic_exact_test_far_envelope": diag_exact_far,
+    }
+    (out_dir / "test_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return {
+        "overall": overall_df, "non_irradiance": non_irr_df, "irradiance": irr_df,
+        "best_f1": best_f1_df, "paired_vs_cusum": paired_df,
+        "test_curves": test_curves_df, "summary": summary,
+    }
+
+
 def main():
     import argparse
 
-    ap = argparse.ArgumentParser(description="Real-data Sandia training (Step 2: val-only)")
+    ap = argparse.ArgumentParser(description="Real-data Sandia training & one-shot test eval")
     ap.add_argument("--nc", default=str(sandia_ingest.DEFAULT_NC_PATH))
     ap.add_argument("--out", default=str(DEFAULT_OUT))
-    ap.add_argument("--stage", choices=["train"], default="train")
+    ap.add_argument("--stage", choices=["train", "eval"], required=True)
+    ap.add_argument("--boot", type=int, default=2000)
     a = ap.parse_args()
 
     df = sandia_ingest.read_sandia(a.nc, exclude_january=True)
@@ -359,27 +736,66 @@ def main():
     ev = sandia_spikes.label_1min(frame, site=df.attrs["site"])
     parts = sandia_transfer.split_chronological_halves(frame["date"].unique())
 
-    # Strictly slice ONLY `val` (Feb 1 - Jul 16); `test` is NEVER passed to train_and_tune_on_val
-    val_frame = frame[frame["date"].isin(parts["val"])].reset_index(drop=True)
-    val_frame.attrs["site"] = df.attrs["site"]
-    val_events = ev[ev["date_local"].isin(parts["val"])].reset_index(drop=True)
+    if a.stage == "train":
+        # Strictly slice ONLY `val` (Feb 1 - Jul 16); `test` is NEVER passed to train_and_tune_on_val
+        val_frame = frame[frame["date"].isin(parts["val"])].reset_index(drop=True)
+        val_frame.attrs["site"] = df.attrs["site"]
+        val_events = ev[ev["date_local"].isin(parts["val"])].reset_index(drop=True)
 
-    res = train_and_tune_on_val(val_frame, val_events, site=df.attrs["site"], out_dir=a.out)
-    frz = res["frozen"]
-    print("\n=== VAL OOF NASIM-GBT VARIANT COMPARISON (AT 0.20 & 0.50 FA/DAY) ===")
-    print(pd.DataFrame(frz["nasim_oof_variant_comparison"]).to_string(index=False))
-    print("\n=== VAL-ONLY SELECTED SETTINGS AT 0.20 AND 0.50 FA/DAY (OVERALL RECALL SELECTOR) ===")
-    for b in ("0.2", "0.5"):
-        print(f"--- Budget {b} FA/day (val only) ---")
-        rows = []
-        for det, info in frz["selections_overall"][b].items():
-            if info is None:
-                rows.append({"detector": det, "setting": "none"})
-            else:
-                rows.append({"detector": det, **info})
-        print(pd.DataFrame(rows).to_string(index=False))
-    print("\n=== NASIM-GBT FEATURE IMPORTANCE (VAL-TRAINED 50 TREES) ===")
-    print(pd.DataFrame(frz["nasim_feature_importance"]).sort_values("gain", ascending=False).to_string(index=False))
+        res = train_and_tune_on_val(val_frame, val_events, site=df.attrs["site"], out_dir=a.out)
+        frz = res["frozen"]
+        print("\n=== VAL OOF NASIM-GBT VARIANT COMPARISON (AT 0.20 & 0.50 FA/DAY) ===")
+        print(pd.DataFrame(frz["nasim_oof_variant_comparison"]).to_string(index=False))
+        print("\n=== VAL-ONLY SELECTED SETTINGS AT 0.20 AND 0.50 FA/DAY (OVERALL RECALL SELECTOR) ===")
+        for b in ("0.2", "0.5"):
+            print(f"--- Budget {b} FA/day (val only) ---")
+            rows = []
+            for det, info in frz["selections_overall"][b].items():
+                rows.append({"detector": det, "setting": "none"} if info is None else {"detector": det, **info})
+            print(pd.DataFrame(rows).to_string(index=False))
+        print("\n=== NASIM-GBT FEATURE IMPORTANCE (VAL-TRAINED 50 TREES) ===")
+        print(pd.DataFrame(frz["nasim_feature_importance"]).sort_values("gain", ascending=False).to_string(index=False))
+        return
+
+    # Stage `eval`: strictly held-out `test` split (Jul 17 - Dec 31), evaluated ONCE from frozen Step 2 artifacts
+    test_frame = frame[frame["date"].isin(parts["test"])].reset_index(drop=True)
+    test_frame.attrs["site"] = df.attrs["site"]
+    test_events = ev[ev["date_local"].isin(parts["test"])].reset_index(drop=True)
+
+    res = evaluate_once_on_test(
+        test_frame, test_events, site=df.attrs["site"], out_dir=a.out, n_boot=a.boot,
+    )
+    cols = [
+        "detector", "setting", "test_FA_per_day",
+        "test_recall_non_irradiance", "test_recall_irradiance", "test_recall_mixed",
+        "test_recall", "test_F1", "test_lead_median_min",
+    ]
+    print("\n=== HELD-OUT TEST RESULTS (OVERALL SELECTOR, NON-IRRADIANCE FIRST) ===")
+    for b in (0.1, 0.2, 0.5):
+        print(f"--- Val Budget {b:g} FA/day ---")
+        sub = res["overall"][np.isclose(res["overall"]["budget_FA_per_day"], b)]
+        print(sub[cols].to_string(index=False))
+
+    print("\n=== PAIRED DAY-BOOTSTRAP DIFFERENCES: NASIM-GBT MINUS CUSUM (OVERALL SELECTOR) ===")
+    p_sub = res["paired_vs_cusum"][
+        (res["paired_vs_cusum"]["selector"] == "overall")
+        & (res["paired_vs_cusum"]["detector"] == sandia_transfer.NASIM_NAME)
+    ]
+    pcols = [
+        "budget_FA_per_day",
+        "diff_recall_non_irradiance", "diff_recall_non_irradiance_lo", "diff_recall_non_irradiance_hi",
+        "diff_recall_irradiance", "diff_recall_irradiance_lo", "diff_recall_irradiance_hi",
+        "diff_recall", "diff_recall_lo", "diff_recall_hi",
+        "diff_FA_per_day", "diff_FA_per_day_lo", "diff_FA_per_day_hi",
+        "diff_lead_median_min", "diff_lead_median_min_lo", "diff_lead_median_min_hi",
+    ]
+    print(p_sub[pcols].to_string(index=False))
+
+    print("\n=== PREREGISTERED §8.5 VERDICT ===")
+    print(json.dumps({
+        "0.2_FA_per_day": res["summary"]["prereg_verdict_0_2"],
+        "0.5_FA_per_day": res["summary"]["prereg_verdict_0_5"],
+    }, indent=2))
 
 
 if __name__ == "__main__":
