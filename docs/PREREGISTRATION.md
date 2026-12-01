@@ -301,3 +301,44 @@ Whole-day percentile bootstrap (`n = 2000`, `seed = 0`) over the `168` held-out 
 - If any model fails (does not beat its baselines overall or on `non_irradiance` wind-lull spikes, miscalibrates its 80% intervals outside `[0.70, 0.90]`, or leaves error too wide for differentiated spray dosing):
   1. Report every `test` metric, confusion matrix, per-cause MAE, interval coverage/width, and paired CI verbatim in `docs/CAUSE_SIZE_SANDIA.md` without adding wind features, expanding ESP32 tree budgets, or retuning on `test`.
   2. State explicitly which downstream controller action is **NOT** supported by the alarm-time signal (for example, recommending fixed-duration spray rather than variable dosing if remaining rise or time-to-peak cannot reliably beat the median/linear baseline).
+
+---
+
+## 10. Secondary Analyses: Learning Curve and Alarm Timing (Sandia 2020)
+
+**Date frozen:** `2026-12-02` (added on branch `nasim-v1-freeze` from `nasim-cause-size` commit `6b2547f`, **before running any learning-curve or timing script**)  
+**Status — SECONDARY ANALYSIS DISCLOSURE:** The Sandia PSEL 2020 held-out test split (`2020-07-17` through `2020-12-31`, `168` days, `591` valid spikes) was **already evaluated** in Sections 7–9 ([TRANSFER_SANDIA.md](TRANSFER_SANDIA.md), [REAL_TRAIN_SANDIA.md](REAL_TRAIN_SANDIA.md), [CAUSE_SIZE_SANDIA.md](CAUSE_SIZE_SANDIA.md)). Accordingly, the learning-curve and alarm-timing analyses specified in this section are explicitly classified as **SECONDARY (post-hoc / exploratory) analyses** — NOT fresh blind confirmatory tests. Their purpose is to determine the sample-size deployment rule and quantify physical alarm timing before freezing `nasim-v1.0` for prospective evaluation in Makkah (§11).
+
+### 10.1 Secondary Analysis A: Local-Data Learning Curve & Adaptation (`val` subsets → `test`)
+- **Dataset and split:** Identical Sandia 2020 1-min dataset (`exclude_january = True`), `val` = `2020-02-01`–`2020-07-16` (`167` days), `test` = `2020-07-17`–`2020-12-31` (`168` days), same 10 strictly causal zero-wind features and same ESP32 model limits (`50` trees, `max_depth = 4`, `<= 15` leaves).
+- **Experiment 1 — Cold-start local training (`N ∈ {7, 14, 30, 60, 167}` `val` days):**
+  - **Chronological prefixes:** First `N` valid `val` days (`val_dates[:N]`), representing a fresh site starting on Feb 1 and waiting `N` days before deploying.
+  - **5 random whole-day subsets per size (`N ∈ {7, 14, 30, 60}`):** Sample `N` distinct days without replacement from the `167` `val` days using fixed seeds `100..104` (sorted chronologically), averaging out seasonal start-date luck.
+  - **Own-days-only tuning (strict zero leakage from other `val` days or `test`):**
+    - **`NASIM-GBT`:** Inside the `N` days only, run 5-fold contiguous whole-day blocked OOF CV (`k = 5` folds) across the same 4 ESP32 variants (`weighting ∈ {sqrt, none}` × `persist ∈ {1, 2}`), sweep `p_thr` on `P_GRID_DENSE` targeting OOF `FA/day <= 0.20` (tie-breaking identically to §8.3; if no setting achieves `<= 0.20`, select lowest OOF `FA/day` then highest recall), then fit one final 50-tree `NASIM-GBT` on all `N` days. *(Conservative guard for tiny `N`: keep `min_child_samples = 50` whenever `n_pos >= 50`, falling back to `max(10, n_pos // 2)` only if a 7-day fold has `< 50` positive samples.)*
+    - **`CUSUM`:** Sweep the exact same 460-point `(kappa, h)` grid (§8.3) strictly on those **exact same `N` days**, selecting the setting maximizing recall subject to `FA/day <= 0.20` on those `N` days (same fallback if none satisfies `<= 0.20`).
+- **Experiment 2 — Pre-train Feb–Apr, fine-tune on `N` later days:**
+  - **Pre-training pool:** `2020-02-01`–`2020-04-30` (`90` days, strict first part of `val`).
+  - **Later adaptation pool:** `2020-05-01`–`2020-07-16` (`77` days, completely disjoint from Feb–Apr and `test`).
+  - **Adaptation sizes:** `N ∈ {0 (Feb–Apr zero-shot), 7, 14, 30, 60, 77 (all May–Jul16)}` later days (chronological prefix starting May 1, plus `5` random whole-day subsets per `N ∈ {7, 14, 30, 60}` with fixed seeds `200..204`).
+  - **Warm-start fine-tuning (exact 50-tree ESP32 budget preserved):** Pre-train a 35-tree depth-4 base `NASIM-GBT` on Feb–Apr (`weighting = none`, matching §8's winner; `N = 0` uses a 50-tree Feb–Apr model calibrated on Feb–Apr 5-fold OOF). For each `N >= 7` subset, continue boosting via LightGBM `init_model` adding `15` depth-4 trees on the `N` later days (`35 + 15 = 50` trees total), calibrating `(p_thr, persist)` strictly via 5-fold blocked OOF CV of the fine-tune step on those `N` later days targeting `<= 0.20 FA/day`. Also log a threshold-recalibration-only sensitivity (frozen 50-tree Feb–Apr model with `p_thr` recalibrated on the `N` later days) alongside `CUSUM` tuned on those same `N` later days.
+- **Metrics reported on `test` vs training days `N`:**
+  - Primary: **wind-lull (`non_irradiance`) recall**, **overall recall**, and **achieved `test` `FA/day`** at each subset's own-days-calibrated `0.20 FA/day` operating point.
+  - Secondary diagnostic: recall at exact `test`-matched `0.20 FA/day` (oracle threshold on `test`) to separate underlying model discrimination from small-`N` threshold calibration variance.
+  - **Conservative "beats CUSUM" rule (for the one-sentence answer and §11 Makkah retraining trigger):** Smallest `N` at which `NASIM-GBT` beats `CUSUM` on both wind-lull recall and overall recall while keeping achieved `test` `FA/day <= 0.20` (and `<= CUSUM` achieved `FA/day`), holding consistently for both the chronological prefix and the median of the 5 random subsets and remaining ahead at all larger `N`.
+
+### 10.2 Secondary Analysis B: Alarm Timing on `test` at Frozen `0.20 FA/day` Operating Points
+- **Detectors compared:** Frozen §8 `val`-selected `0.20 FA/day` operating points (`out/real_train_sandia/val_artifacts/frozen_val_selections.json`) evaluated on `test` (`591` valid spikes):
+  - **`NASIM-GBT`:** `weighting = none`, `persist = 2`, `p_thr = 0.81` (`0.060 FA/day` on `test`).
+  - **`CUSUM`:** `kappa = 0.22 °C`, `h = 1.50 °C` (`0.084 FA/day` on `test`).
+- **Frozen timestamp definitions (1-minute Sandia `T_mod` = 4-RTD mean):**
+  1. **`t_onset` (`start`):** Latest local temperature minimum in `[t_3C - 10 min, t_3C]` marking the start of the rising segment (`analysis/sandia_spikes.py:find_rises_1min`).
+  2. **`t_3C` (`t_theta`):** First 1-minute sample where `T_mod(t) - T_mod(t_onset) >= 3.0 °C` within 10 min of `t_onset` (the exact 3 °C threshold crossing).
+  3. **`t_alarm`:** First alarm timestamp issued by the detector within `[t_onset, t_peak + 2 min]` (`analysis/metrics.py:score`, 2-min post-peak grace window).
+  4. **`t_peak` (`end`):** Peak timestamp of the spike — last sample not exceeded within the following `5 min` (`SPIKE_PEAK_HOLD_MIN = 5`).
+- **Frozen timing & headroom metrics (reported as median and IQR `[Q25, Q75]` split by cause: `non_irradiance` first, then `irradiance`, `mixed`, `all`):**
+  1. **`onset → alarm` (min):** `(t_alarm - t_onset)` in minutes (`>= 0`; smaller = faster response after onset).
+  2. **`3 °C crossing → alarm` (min):** `(t_alarm - t_3C)` in minutes (**negative = early warning BEFORE 3 °C is reached**; positive = after 3 °C crossing; equals `-lead_time`).
+  3. **`alarm → peak` (min):** `(t_peak - t_alarm)` in minutes (positive = remaining climb time before peak; negative down to `-2 min` = alarm fired in post-peak grace window).
+  4. **`fraction of rise still to come at alarm`:** `0.0` if `t_alarm >= t_peak` (spike already peaked), else `clip((T_mod(t_peak) - T_mod(t_alarm)) / (T_mod(t_peak) - T_mod(t_onset)), 0, 1)`.
+- **Reporting format:** Report BOTH (i) all spikes detected by each detector (with detection counts `n / N`) and (ii) the **paired mutually-detected subset** (`NASIM ∩ CUSUM`, with paired median difference and 95% whole-day bootstrap CI) so recall differences do not confound timing comparisons, plus the fraction of post-peak grace-window alarms (`t_alarm > t_peak`).
