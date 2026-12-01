@@ -187,3 +187,59 @@ If frozen `NASIM-GBT` fails to transfer to Sandia PSEL 2020 — defined as (i) f
 1. Report all failure metrics verbatim (exact recall, precision, `FA_per_day`, median lead/delay, 95 % day-bootstrap CIs, paired differences, and `"none qualifies"` entries) without retraining `NASIM-GBT` on Sandia, altering the spike definition, or dropping inconvenient months.
 2. Quantify the domain shift feature by feature (comparing feature distributions between the synthetic 10-s Makkah training set and real 1-min Sandia data, plus the frozen vs actual thermal response) to explain *why* transfer succeeded or failed.
 3. State explicitly in `docs/TRANSFER_SANDIA.md` and downstream thesis/paper text that synthetic-trained `NASIM-GBT` does not transfer zero-shot across site/module/sampling-rate domains, and that zero-training baselines (`Short-window slope`, `CUSUM`, `dG/dt`) or site-specific retraining are required.
+
+---
+
+## 8. Real-Data Training (Sandia) — Added 2026-12-01
+
+**Date frozen:** `2026-12-01` (added on branch `nasim-real-train` from `transfer-sandia` commit `0cbd541`, **before training any model on Sandia data**)  
+**Status:** Pre-registered *fair real-data training comparison*. Following the negative zero-shot transfer result in `docs/TRANSFER_SANDIA.md`, this study tests whether a learned ESP32-sized `NASIM-GBT` trained directly on real outdoor Sandia 2020 data beats a fairly tuned zero-training `CUSUM` baseline on unseen months from the same site.
+
+### 8.1 Frozen Chronological Split and Exclusions
+- **Exact same dataset, exclusions, and spike labels** as Section 7 (`analysis/sandia_ingest.py`, `analysis/sandia_spikes.py`): January 2020 excluded in full (`2020-01-01`–`2020-01-31`); daytime window `06:00:00`–`18:00:00` MST (`DAY_H = 12.0 h`); valid spikes $\ge 3.0\ ^\circ\text{C}$ within 10 min with onset $\cos\theta_z \ge 0.20$.
+- **Same chronological 50 % / 50 % whole-day split already used in Section 7:**
+  - **Training and tuning split (`val`):** `2020-02-01` through `2020-07-16` (`167` valid local days, `1,114` valid natural spikes: `294` `non_irradiance`, `677` `irradiance`, `143` `mixed`). All model fitting, internal cross-validation, and threshold/parameter tuning for **every** detector are restricted strictly to `val`.
+  - **Held-out test split (`test`):** `2020-07-17` through `2020-12-31` (`168` valid local days, `591` valid natural spikes: `103` `non_irradiance`, `395` `irradiance`, `93` `mixed`). **`test` remains strictly untouched during Step 2 (training and tuning) and is evaluated ONCE in Step 3 using frozen Step 2 artifacts.**
+
+### 8.2 Frozen Features and ESP32 Model Limits
+- **Features (no new features):** The exact 10 causal 1-minute hybrid no-wind features defined in Section 7.4 and implemented in `analysis/sandia_transfer.py:build_features_1min`:
+  `rise_2m`, `rise_5m`, `rise_10m`, `g_change_2m`, `g_range_10m`, `kc`, `cos_zenith`, `excess_per_g`, `cusum_d`, `cusum_S`.
+  No new features, no wind inputs, and no refitting of the internal Faiman/capacitance constants inside `cusum_d`/`cusum_S` are permitted.
+- **Model family and ESP32 size limits:** LightGBM binary classifier (`detect/gbt.py`) constrained to the exact ESP32 deployment budget in `config.py`:
+  - `n_estimators = 50` (at most 50 trees)
+  - `max_depth = 4`
+  - `num_leaves = 15`
+  - `learning_rate = 0.1`
+  - `min_child_samples = 50`
+  - Deterministic single-thread training (`deterministic = True`, `force_row_wise = True`, `n_jobs = 1`, `random_state = 0`).
+- **Training sample targets (`val` only):** Exact `detect/gbt.py:sample_targets` convention at 1-min resolution: `y = 1` for the first `GBT_POS_WINDOW_MIN = 10` minutes of each valid spike on `val`; the remainder of each spike, invalid low-sun spikes, and minor rises (`2.0–3.0 °C`) are masked neutral (`use = False`); all other usable daytime samples are `y = 0`.
+- **ESP32 export & parity check:** The trained model must export to C via `m2cgen` (`nasim_score_nowind` signature), fit within the ESP32 flash/RAM budget (measured via compiled object size and compile-only `arduino-cli` check without flashing), and achieve exact double-precision PC-vs-C parity (`0` alarm mismatches, `max |dp| < 1e-12`) on `test`.
+
+### 8.3 Equal Tuning Budget on `val` Only
+Every detector receives an equal, dense tuning effort strictly on `val` (`2020-02-01`–`2020-07-16`), with zero access to `test`:
+1. **`NASIM-GBT` (leak-free 5-fold blocked chronological OOF CV inside `val`):**
+   - Split the `167` days of `val` into 5 contiguous whole-day blocks (`33–34` days each; zero cross-day leakage). Each block's out-of-fold probabilities `p_oof` are predicted strictly by a 50-tree LightGBM trained on the other 4 blocks of `val`.
+   - Sweep 4 bounded variants within the frozen ESP32 architecture: `weighting ∈ {"sqrt", "none"}` $\times$ `persist ∈ {1, 2}` (each evaluated across `106` scalar probability thresholds `0.01..0.99` step `0.01` plus `{0.992, 0.994, 0.995, 0.996, 0.997, 0.998, 0.999}` → `424` OOF operating points).
+   - Select **one** `(weighting, persist)` configuration on `val` OOF by highest overall recall at the primary `0.2 FA/day` budget (ties → highest `non_irradiance` recall at `0.2 FA/day`, then longest median lead, then fewest `FA/day`).
+   - Refit the single final 50-tree `NASIM-GBT` on all `167` `val` days with that frozen `(weighting, persist)` configuration; freeze its operating thresholds `p_thr(budget)` from the leak-free `val` OOF predictions (preventing in-sample threshold optimism).
+2. **`CUSUM` (increment CUSUM, equal dense 2D grid on `val`):**
+   - `20` drift rates `kappa_1m ∈ {0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.25, 0.28, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60} °C/min` $\times$ `23` thresholds `h ∈ {0.2, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6, 1.75, 1.9, 2.0, 2.2, 2.4, 2.5, 2.75, 3.0, 3.25, 3.5} °C` = **`460` settings**.
+3. **`Threshold` (`rise_10m`, dense 1D grid on `val`):** `1.00..4.50 °C` step `0.05 °C` (`71` settings) plus fixed `3.0 °C` reference.
+4. **`Short-window slope` (`rise_2m`, dense 1D grid on `val`):** `0.20..2.50 °C` step `0.025 °C` (`93` settings).
+5. **`Irradiance step (dG/dt)` (reference, dense 1D grid on `val`):** `25..600 W/m²` per 2 min step `25 W/m²` (`24` settings).
+
+### 8.4 Primary Metric, Matched-FAR Selection, and Inference
+- **Primary metric (frozen):** **Event-level recall at matched false alarms per 12 valid daytime hours (`FA_per_day`)**, reported **split by cause with `non_irradiance` (wind-lull) spikes FIRST**, followed by `irradiance`, `mixed`, and `all` spikes.
+- **False-alarm budgets:** `{0.05, 0.1, 0.2, 0.5, 1.0}` FA/day on `val`, with **`0.2 FA/day`** as the primary decision budget and `0.5 FA/day` as the key high-recall operating budget.
+- **Operating-point selection on `val`:**
+  - *Primary (general-purpose operating point):* At each budget $b$, pick the setting with **highest overall `val` recall** among all settings satisfying `val FA_per_day <= b` (ties broken by highest `val non_irradiance` recall, then longest median lead time, then fewest `FA_per_day`). Score that single frozen setting **once** on `test` and report per-cause recall (`non_irradiance` first), `FA_per_day`, `F1`, and median lead time.
+  - *Secondary (cause-targeted check):* Repeat budget selection maximizing `val recall_non_irradiance` (and separately `val recall_irradiance`) under `val FA_per_day <= b`, evaluated once on `test`.
+  - *Accompanying curves:* Test-split Pareto frontiers (`recall` and `lead_median_min` vs `test FA_per_day`, split by cause with `non_irradiance` first) to verify whether any gap is driven by val-to-test FA-rate drift vs genuine ranking differences at identical test FA rates.
+- **Uncertainty and paired comparison vs `CUSUM`:** 95 % whole-day percentile bootstrap confidence intervals (`n = 2000`, `seed = 0`) and **paired day-bootstrap differences `NASIM-GBT minus CUSUM`** on the exact same resampled `test` days for `recall_non_irradiance`, `recall_irradiance`, `recall_mixed`, `recall` (all), `FA_per_day`, `F1`, and `lead_median_min`.
+
+### 8.5 Pre-Specified Reporting Commitment If Real-Trained `NASIM-GBT` Does Not Beat `CUSUM`
+Real-trained `NASIM-GBT` is judged to **beat `CUSUM`** on the primary metric if and only if, on the held-out `test` split at the primary `0.2 FA/day` budget (and checked at `0.5 FA/day`), the paired 95 % day-bootstrap CI for `NASIM-GBT minus CUSUM` recall lies **strictly above 0** without materially inflating false alarms (paired $\Delta\text{FA/day}$ 95 % CI not strictly above 0), assessed **first on `non_irradiance` spikes** and secondarily on **all spikes**.
+
+If real-trained `NASIM-GBT` **does not beat `CUSUM`** (loses, ties with 95 % CI crossing 0, gains recall only by exceeding `CUSUM`'s test false-alarm rate, or matches/loses on `non_irradiance` wind-lull spikes while only gaining on irradiance spikes or lead time):
+1. Report every `test` metric, 95 % CI, paired `NASIM-GBT minus CUSUM` difference, and Pareto curve verbatim in `docs/REAL_TRAIN_SANDIA.md` without adding new features, relaxing ESP32 model-size limits, re-splitting dates, or retuning thresholds on `test`.
+2. State explicitly whether real-data training closes the zero-shot gap relative to `docs/TRANSFER_SANDIA.md` while still failing to beat increment `CUSUM` — and if `CUSUM` matches or beats `NASIM-GBT` on `non_irradiance` or overall recall at matched FA/day, state clearly that the 2-parameter zero-training increment `CUSUM` is sufficient and preferable to a learned tree model on this dataset.
