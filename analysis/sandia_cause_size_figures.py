@@ -224,28 +224,27 @@ def fig_pred_vs_actual_and_esp32(pred_df, parity_report, out=OUT_DIR):
     ax[1].set_ylabel("Observed time to peak (min)")
     ax[1].set_title("Time-GBT: ρ = 0.280\n(MAE 9.21 m; future weather unseen)", fontsize=7.3)
 
-    # Panel C: ESP32-WROVER flash footprint (compiled all 4 models live)
-    esp = parity_report.get("esp32_compile_all4") or {}
+    # Panel C: ESP32-WROVER flash footprint (compiled 3 deployed models live; Time-GBT excluded)
+    esp = parity_report.get("esp32_compile_firmware_3models") or parity_report.get("esp32_compile_all4") or {}
     objs = esp.get("xtensa_objects") or {}
     det_kb = objs.get("nasim_model.c.o", {}).get("total_flash", 38137) / 1024.0
     cause_kb = objs.get("nasim_cause_model.c.o", {}).get("total_flash", 25807) / 1024.0
     size_kb = objs.get("nasim_size_model.c.o", {}).get("total_flash", 10663) / 1024.0
-    time_kb = objs.get("nasim_time_model.c.o", {}).get("total_flash", 10961) / 1024.0
-    br_kb = objs.get("nasim_cause_size_bridge.c.o", {}).get("total_flash", 1088) / 1024.0
-    tot_kb = (esp.get("flash_bytes") or 606742) / 1024.0
+    br_kb = objs.get("nasim_cause_size_bridge.c.o", {}).get("total_flash", 804) / 1024.0
+    tot_kb = (esp.get("flash_bytes") or 596218) / 1024.0
     max_kb = (esp.get("flash_max_bytes") or 1310720) / 1024.0
-    base_kb = max(0.0, tot_kb - (det_kb + cause_kb + size_kb + time_kb + br_kb))
+    pct_used = esp.get("flash_pct") or int(round(100.0 * tot_kb / max_kb))
+    base_kb = max(0.0, tot_kb - (det_kb + cause_kb + size_kb + br_kb))
 
     parts_kb = [
         ("Logger base\n(SD/RTC/ctrl)", base_kb, "#b8c0c8"),
         ("NASIM-GBT\n(50 trees)", det_kb, report.SLOT[0]),
         ("Cause-GBT\n(75 trees)", cause_kb, report.SLOT[2]),
         ("Size-GBT\n(30 trees)", size_kb, report.SLOT[1]),
-        ("Time-GBT\n(30 trees)", time_kb, report.SLOT[4]),
-        ("Bridge + PI\n(12 consts)", br_kb, "#5a6b7c"),
+        ("Bridge + PI\n(6 consts)", br_kb, "#5a6b7c"),
     ]
     y_pos = np.arange(len(parts_kb))
-    ax[2].barh(y_pos, [p[1] for p in parts_kb], height=0.66,
+    ax[2].barh(y_pos, [p[1] for p in parts_kb], height=0.62,
                color=[p[2] for p in parts_kb], edgecolor="white", lw=0.5)
     for yi, (_, kb, _) in enumerate(parts_kb):
         ax[2].text(kb + 10.0, yi, f"{kb:.1f} KiB", va="center", ha="left", fontsize=6.0, color=report.INK)
@@ -253,8 +252,8 @@ def fig_pred_vs_actual_and_esp32(pred_df, parity_report, out=OUT_DIR):
     ax[2].invert_yaxis()
     ax[2].set_xlim(0, 680.0)
     ax[2].set_xlabel("ESP32 Xtensa flash (KiB)")
-    ax[2].set_title(f"ESP32 fit: {tot_kb:.0f} / {max_kb:.0f} KiB (46%)\n0 B extra RAM, 0 own warnings",
-                    fontsize=7.1, fontweight="bold")
+    ax[2].set_title(f"ESP32 (3 models; no Time-GBT)\n{tot_kb:.0f}/{max_kb:.0f} KiB ({pct_used}%), 0 B +RAM",
+                    fontsize=7.0, fontweight="bold")
 
     fig.suptitle(
         f"Predicted vs observed severity and combined ESP32 footprint ({REAL_DATA_STAMP})",

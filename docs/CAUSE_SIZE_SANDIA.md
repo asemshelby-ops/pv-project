@@ -17,12 +17,12 @@ When real-trained `NASIM-GBT` fires an alarm at its low-false-alarm operating po
 - **(b) Remaining temperature rise (`Size-GBT`, 30 depth-3 L1 trees) — MODERATE PASS (§9.6; useful for coarse tiering):**
   - Overall `test` MAE = **`3.34 °C`** (`95% CI: 2.96–3.78 °C`, Spearman $\rho = 0.473$), significantly beating both **`val median` (`3.76 °C`, paired `−0.42 °C [−0.58, −0.26]`)** and **`Linear rise_2m (L1)` (`3.63 °C`, paired `−0.29 °C [−0.42, −0.16]`)**.
   - On **wind-lull spikes (`n = 80`)**, MAE drops to **`2.22 °C`** (vs `2.65` / `2.62 °C`), and cause-stratified split-conformal 80% prediction intervals achieve **`76.3%` coverage** at **`3.01 °C` median width** — **`3.4×` sharper** than the `val median` baseline (`10.27 °C`). Overall 80% PI coverage is **`72.0%`** (inside `[70%, 90%]`).
-- **(c) Minutes until peak (`Time-GBT`, 30 depth-3 L1 trees) — STATISTICALLY PASSES §9.6, PRACTICALLY TOO NOISY FOR VARIABLE LONG SPRAYING:**
-  - Overall `test` MAE = **`9.21 min`** (`8.07–10.56 min`), barely beating `val median` (`9.51 min`, paired `−0.31 min [−0.56, −0.07]`, **`−3.2%`**) and `Linear rise_2m` (`9.54 min`, `−0.34 min`), with wide **`18.2 min`** 80% intervals (`75.1%` coverage) and Spearman $\rho = 0.280$.
-  - On **irradiance spikes (`n = 384`, 71% of alarms)**, `Time-GBT` (`6.70 min`) **does not beat `val median` (`6.48 min`)** ($\rho = 0.116$) — reflecting the physical fact that future cloud/wind cessation is unobservable at alarm time. On wind-lull spikes (`n = 80`), it improves modestly (`9.73` vs `10.80 min`, `78.8%` coverage, `13.5 min` width, $\rho = 0.520$).
-- **(d) Combined ESP32 fit & PC-vs-C parity (compile-only, no flashing):**
-  - All **four** models (`NASIM-GBT` + `Cause-GBT` + `Size-GBT` + `Time-GBT` + 12 conformal PI constants) compile live inside `firmware/logger` for `esp32:esp32:esp32wrover` with **`0` own warnings**, using **`606,742 B` flash (`46%` of `1,310,720 B`, `+46,888 B` over detector-only, `54%` free)** and **`36,032 B` static RAM (`10%`, exact `0 B` extra RAM)**.
-  - Across all **`120,947`** held-out test samples (`911` alarms), PC-vs-C parity shows **`0` alarm mismatches and `0` cause flips** in both **`double` (`0.0` exact error across all 18 features, Cause, Size, Time, and 80% PIs)** and **`float` (`cause max |Δp| = 1.58 × 10⁻⁷`, `size max diff = 1.38 × 10⁻⁶ °C`, `time max diff = 4.58 × 10⁻⁶ min`)**.
+- **(c) Minutes until peak (`Time-GBT`, 30 depth-3 L1 trees) — NEGATIVE RESULT (removed from firmware build):**
+  - **No better than the validation median; controller uses fixed short spray pulses instead.** Overall `test` MAE = **`9.21 min`** (`8.07–10.56 min`), barely moving past `val median` (`9.51 min`, paired `−0.31 min [−0.56, −0.07]`, **`−3.2%`**) and `Linear rise_2m` (`9.54 min`, `−0.34 min`), with wide **`18.2 min`** 80% intervals (`75.1%` coverage) and weak ranking ($\rho = 0.280$).
+  - On **irradiance spikes (`n = 384`, 71% of alarms)**, `Time-GBT` (`6.70 min`) is **slightly worse than `val median` (`6.48 min`)** ($\rho = 0.116$) — reflecting the physical fact that future cloud/wind cessation is unobservable at alarm time. On wind-lull spikes (`n = 80`), it improves modestly (`9.73` vs `10.80 min`, `78.8%` coverage, `13.5 min` width, $\rho = 0.520$). Because this does not justify variable open-loop spray scheduling, **`Time-GBT` (model, bridge hook, and PI constants) has been removed from the ESP32 firmware build**; its training code, test metrics, and figures remain documented here as a negative result.
+- **(d) Combined ESP32 fit (3 deployed models: `NASIM-GBT` + `Cause-GBT` + `Size-GBT`; compile-only, no flashing):**
+  - The **three deployed models** (`NASIM-GBT` + `Cause-GBT` + `Size-GBT` + 6 Size-GBT PI constants; **no `Time-GBT`**) compile live inside `firmware/logger` for `esp32:esp32:esp32wrover` with **`0` own warnings**, using **`596,218 B` flash (`45%` of `1,310,720 B`, `+36,364 B` over detector-only, `10,524 B` saved by dropping `Time-GBT`, `55%` free)** and **`36,032 B` static RAM (`10%`, exact `0 B` extra RAM)**.
+  - Across all **`120,947`** held-out test samples (`911` alarms), PC-vs-C parity shows **`0` alarm mismatches and `0` cause flips** in both **`double` (`0.0` exact error across all 18 features, Cause, Size, and 80% PIs)** and **`float` (`cause max |Δp| = 1.58 × 10⁻⁷`, `size max diff = 1.38 × 10⁻⁶ °C`)**.
 
 ---
 
@@ -85,7 +85,9 @@ When real-trained `NASIM-GBT` fires an alarm at its low-false-alarm operating po
 
 *(Notes: Global-conformal 80% PIs gave `69.2%` overall / `91.3%` over-coverage on wind lulls at `7.07 °C` width vs `76.3%` at `3.01 °C` for cause-conformal PIs — proving `Cause-GBT` sharpens uncertainty intervals by `2.3–3.4×` on wind lulls. OLS sensitivity on `rise_2m` gave `3.58 °C` overall MAE and `3.18 °C` on wind lulls. On the `10` test false alarms, `Size-GBT` predicted a lower median remaining rise of `2.65 °C` vs `3.74 °C` on true spikes.)*
 
-### 3.2 Minutes Until Peak (`time_to_peak_min`, min) — Split by Cause
+### 3.2 Minutes Until Peak (`time_to_peak_min`, min) — Negative Result (Excluded from Firmware)
+
+> **Negative result:** `Time-GBT` is practically **no better than the validation median; the controller uses fixed short spray pulses instead**, and `Time-GBT` has been removed from the ESP32 firmware build. Its full training and held-out test evaluation are retained below for transparency.
 
 `Time-GBT` selected `30` depth-3 L1 trees (`val` OOF MAE `7.10 min`). Top features by gain: `t_excess` (`610`), `kc` (`213`), `g_drop_10m` (`169`), `rise_5m` (`168`), `rise_10m` (`159`).
 
@@ -117,13 +119,13 @@ Following §9.6, we translate the held-out test evidence honestly into concrete 
 |---|---|---|
 | **1. Separate wind-lull vs cloud-edge alarms without a wind sensor** | **YES (strong)** — `95.6%` binary accuracy, `88.9%` wind-lull precision, `0%` wind-lull → irradiance swaps | `Cause-GBT` reliably distinguishes steady-sun wind lulls (typically modest `1.6 °C` remaining rise, `3.0 °C` 80% PI width, shorter duration) from cloud-recovery / mixed climbs (`3.6–6.4 °C` median remaining rise), enabling cause-aware spray rules and clean diagnostic logging without adding an anemometer. |
 | **2. Coarse 2- or 3-tier spray dosing (`skip/light` vs `standard` vs `heavy`)** | **YES (coarse tiers only)** — `Size-GBT` $\rho = 0.473$, `2.22 °C` wind-lull MAE, `3.01 °C` wind-lull PI width, lower scores on false alarms (`2.65` vs `3.74 °C`) | Use `(predicted_cause, size_pred_gbt)` for coarse dosing: e.g., **light pulse** when `cause == non_irradiance` and `rem_hat < 2.0 °C` (saving water on brief wind lulls and suppressing weak false alarms), **standard pulse** for `2.0–5.0 °C`, and **stronger pulse / earlier second check** when `rem_hat >= 5.0 °C` (large cloud recovery or mixed climb). Do **not** assume sub-degree accuracy (`MAE = 2.9–3.3 °C` on irradiance). |
-| **3. Open-loop variable spray duration scheduled from `Time-GBT`** | **NO — DO NOT USE** — only `−3.2%` overall MAE reduction (`9.21` vs `9.51 min`), **worse than median on irradiance (`6.70` vs `6.48 min`)**, `18.2 min` 80% PI width | Because future cloud return and wind-gust arrival cannot be observed at alarm time, `Time-GBT` cannot reliably schedule a 5-min vs 20-min open-loop spray. Use a **fixed short closed-loop spray pulse** (e.g., `CTRL_SPRAY_S` in `firmware/logger`) and re-evaluate real module temperature afterward. Dropping `Time-GBT` from firmware also saves `10.7 KiB` of flash with zero operational loss. |
+| **3. Open-loop variable spray duration scheduled from `Time-GBT`** | **NO — NEGATIVE RESULT (removed from firmware)** — practically no better than the validation median (`9.21` vs `9.51 min`, `−3.2%`), **worse than median on irradiance (`6.70` vs `6.48 min`)**, `18.2 min` 80% PI width | Because future cloud return and wind-gust arrival cannot be observed at alarm time, `Time-GBT` cannot reliably schedule a 5-min vs 20-min open-loop spray. **Controller uses fixed short closed-loop spray pulses** (e.g., `CTRL_SPRAY_S` in `firmware/logger`) and re-evaluates module temperature afterward. `Time-GBT` has been removed from the firmware build (saving `10,524 B` of flash). |
 
 ---
 
-## 5. Combined C Export, ESP32 Logger Fit, and PC-vs-C Parity (Compile-Only, No Flashing)
+## 5. Combined C Export, ESP32 Logger Fit (3 Deployed Models), and PC-vs-C Parity (Compile-Only, No Flashing)
 
-All four models (`NASIM-GBT` + `Cause-GBT` + `Size-GBT` + `Time-GBT`) plus the 12 split-conformal 80% PI constants were exported via `m2cgen 0.10.0` into `out/cause_size_sandia/export_c/esp32_inc/` (tracked `export/c/generated/*` and `firmware/logger/*` remain untouched) and wired live into an isolated copy of `firmware/logger` inside `ctrlAlarm()` so Xtensa `--gc-sections` could not strip a single byte.
+The three deployed models (`NASIM-GBT` + `Cause-GBT` + `Size-GBT`) plus the 6 Size-GBT split-conformal PI constants were exported via `m2cgen 0.10.0` into `out/cause_size_sandia/export_c/esp32_inc/` (`Time-GBT`, its bridge hook, and its PI constants are excluded from `esp32_inc/` and from the ESP32 sketch; tracked `export/c/generated/*` and `firmware/logger/*` remain untouched) and wired live into an isolated copy of `firmware/logger` inside `ctrlAlarm()` so Xtensa `--gc-sections` could not strip a single byte.
 
 ### 5.1 Model Structure & Live ESP32 Xtensa Footprint (`esp32:esp32:esp32wrover`, `esp32:esp32@3.3.8`)
 
@@ -132,23 +134,22 @@ All four models (`NASIM-GBT` + `Cause-GBT` + `Size-GBT` + `Time-GBT`) plus the 1
 | `NASIM-GBT` detector (`nasim_model.c.o`) | 50 / 678 / 728 | 99,635 | 29,340 / 23,820 | **38,137** | **0 / 0** |
 | `Cause-GBT` (`nasim_cause_model.c.o`) | 75 / 489 / 564 | 68,264 | 21,452 / 17,180 | **25,807** | **0 / 0** |
 | `Size-GBT` (`nasim_size_model.c.o`) | 30 / 188 / 218 | 26,199 | 8,476 / 6,748 | **10,663** | **0 / 0** |
-| `Time-GBT` (`nasim_time_model.c.o`) | 30 / 201 / 231 | 27,631 | 8,780 / 7,084 | **10,961** | **0 / 0** |
-| Feature bridge + 12 PI constants (`bridge.c.o`) | — | 881 *(header)* | — | **1,088** | **0 / 0** |
-| **All 4 ML models + bridge combined** | **185 / 1,556 / 1,741** | **222,610** | **68,048 / 54,832** | **86,656 (84.6 KiB)** | **0 / 0** |
-| **Full `firmware/logger` sketch (compile-only)** | — | — | — | **606,742 B (`46%` of 1,310,720 B)** | **36,032 B RAM (`10%`, `+0 B`)** |
+| Feature bridge + 6 Size PI constants (`bridge.c.o`) | — | 705 *(header)* | — | **804** | **0 / 0** |
+| **`Time-GBT` *(negative result — excluded from firmware)*** | *(30 / 201 / 231)* | *(PC-only: 27,641)* | *(8,780 / 7,084)* | **0 *(removed)*** | **0 / 0** |
+| **All 3 deployed ML models + bridge combined** | **155 / 1,355 / 1,510** | **194,803** | **59,268 / 47,748** | **75,411 (73.6 KiB)** | **0 / 0** |
+| **Full `firmware/logger` sketch (compile-only)** | — | — | — | **596,218 B (`45%` of 1,310,720 B)** | **36,032 B RAM (`10%`, `+0 B`)** |
 
-- **Compiler warnings (`--warnings all`, project files):** **`0` own warnings** (`703,978 B` = `54%` app flash and `291,648 B` = `90%` static DRAM remain free).
-- **Recommended 3-model build (omitting `Time-GBT`):** Saves `10,961 B` → **`~595.8 KB` (`45%` flash)** and `0 B` extra RAM.
+- **Compiler warnings (`--warnings all`, project files):** **`0` own warnings** (`714,502 B` = `55%` app flash and `291,648 B` = `90%` static DRAM remain free). Removing `Time-GBT` trimmed **`10,524 B`** of flash relative to the 4-model prototype (`606,742 B → 596,218 B`, `46% → 45%`).
 
 ### 5.2 End-to-End 1-Minute PC-vs-C Parity Across All `120,947` Held-Out Test Rows (`911` Alarms)
 
-| C Precision (`gcc 16.2.0 -O2`) | Valid rows | Max diff across all 18 features | Detector `max |Δp|` / mismatches | **`Cause-GBT` `max |Δp|` / class flips** | **`Size-GBT` `max |Δ°C|` (point / PI)** | **`Time-GBT` `max |Δm|` (point / PI)** |
+| C Precision (`gcc 16.2.0 -O2`) | Valid rows | Max diff across all 18 features | Detector `max |Δp|` / mismatches | **`Cause-GBT` `max |Δp|` / class flips** | **`Size-GBT` `max |Δ°C|` (point / PI)** | *`Time-GBT` PC-only `max |Δm|` (point / PI)* |
 |---|---:|---:|---:|---:|---:|---:|
-| **`double`** | 119,226 | **`0.0`** *(all 18)* | `1.11e-16` / **0** | **`0.0` / 0** | **`0.0` / `0.0`** | **`0.0` / `0.0`** |
-| **`float`** *(ESP32 FPU)* | 119,226 | `2.19e-3` (`cusum_S`) | `1.76e-07` / **0** | **`1.58e-07` / 0** | **`1.38e-06` / `1.63e-06`** | **`4.58e-06` / `5.89e-06`** |
+| **`double`** | 119,226 | **`0.0`** *(all 18)* | `1.11e-16` / **0** | **`0.0` / 0** | **`0.0` / `0.0`** | *`0.0` / `0.0`* |
+| **`float`** *(ESP32 FPU)* | 119,226 | `2.19e-3` (`cusum_S`) | `1.76e-07` / **0** | **`1.58e-07` / 0** | **`1.38e-06` / `1.63e-06`** | *`4.58e-06` / `5.89e-06`* |
 
 ![Predicted vs observed remaining rise, time to peak, and combined ESP32 flash footprint (real data, Sandia 2020)](cause_size_sandia/fig3_predicted_vs_actual_and_esp32.png)  
-*Figure 3 — real data, Sandia 2020: Held-out test scatter of predicted vs observed remaining rise (`Size-GBT`, left, $\rho = 0.473$) and minutes until peak (`Time-GBT`, center, $\rho = 0.280$, illustrating wide irreducible scatter from unseen future weather), plus the exact ESP32-WROVER Xtensa flash footprint of all four models compiled live into `firmware/logger` (right: `593 / 1,280 KiB = 46%`, `0 B` extra static RAM).*
+*Figure 3 — real data, Sandia 2020: Held-out test scatter of predicted vs observed remaining rise (`Size-GBT`, left, $\rho = 0.473$) and minutes until peak (`Time-GBT`, center, $\rho = 0.280$, negative result excluded from firmware), plus the exact ESP32-WROVER Xtensa flash footprint of the three deployed models compiled live into `firmware/logger` (right: `582 / 1,280 KiB = 45%`, `596,218 B`, `0 B` extra static RAM).*
 
 ---
 
