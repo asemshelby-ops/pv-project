@@ -74,3 +74,56 @@ def test_cause_classifier_train_eval_and_m2cgen_export(tmp_path):
     cm = np.array(tres["summary"]["models"]["Cause-GBT"]["metrics"]["confusion_matrix"])
     assert cm.shape == (3, 3) and cm.sum() == len(test_df)
     assert tres["summary"]["models"]["Cause-GBT"]["metrics"]["balanced_accuracy"] > 0.75
+
+
+def test_size_and_duration_regressors_conformal_intervals_and_m2cgen_export(tmp_path):
+    rng = np.random.default_rng(19)
+    rows = []
+    days = [f"2020-04-{d:02d}" for d in range(1, 21)]
+    for i in range(180):
+        c_idx = i % 3
+        cname = sandia_cause_size.CAUSE_CLASSES[c_idx]
+        r2 = float(max(0.1, 0.5 + 0.6 * c_idx + rng.normal(0, 0.25)))
+        gr10 = float(max(0.0, 20.0 + 220.0 * c_idx + rng.normal(0, 40.0)))
+        rem = float(max(0.0, 1.0 + 2.2 * r2 + 0.004 * gr10 + rng.normal(0, 0.5)))
+        ttp = float(max(0.0, 3.0 + 3.5 * c_idx + 1.5 * r2 + rng.normal(0, 1.0)))
+        rec = {
+            "event_id": i, "row_idx": i * 10, "date_local": days[i % len(days)],
+            "cause": cname, "cause_idx": c_idx,
+            "cause_oof_pred": cname, "cause_pred_gbt": cname,
+            "remaining_rise_C": rem, "time_to_peak_min": ttp,
+        }
+        for fname in sandia_cause_size.ALL_NAMES:
+            rec[fname] = float(rng.normal(0, 1))
+        rec["rise_2m"] = r2
+        rec["g_rise_10m"] = gr10
+        rows.append(rec)
+
+    df_all = pd.DataFrame(rows)
+    val_df = df_all.iloc[:120].reset_index(drop=True)
+    test_df = df_all.iloc[120:].reset_index(drop=True)
+    val_days = sorted(val_df["date_local"].unique())
+    test_days = sorted(test_df["date_local"].unique())
+
+    rv = sandia_cause_size.train_regressors_on_val(val_df, val_days, out_dir=tmp_path, log=lambda *_: None)
+    for tgt, fn_name in (("remaining_rise_C", "nasim_size_score"), ("time_to_peak_min", "nasim_time_score")):
+        dump = rv["models"][tgt].booster_.dump_model()
+        assert len(dump["tree_info"]) <= max(sandia_cause_size.REG_N_ESTIMATORS)
+        c_code = m2cgen.export_to_c(rv["models"][tgt], function_name=fn_name)
+        assert f"double {fn_name}(" in c_code
+
+    frozen_before = (tmp_path / "val_artifacts" / "frozen_reg_val.json").read_text(encoding="utf-8")
+    rt = sandia_cause_size.eval_regressors_once_on_test(
+        test_df, pd.DataFrame(), test_days, out_dir=tmp_path, n_boot=50, seed=0, log=lambda *_: None
+    )
+    assert (tmp_path / "val_artifacts" / "frozen_reg_val.json").read_text(encoding="utf-8") == frozen_before
+    assert (tmp_path / "test_reg_results.csv").exists()
+    assert (tmp_path / "test_reg_summary.json").exists()
+
+    p = rt["predictions"]
+    assert (p["size_pred_gbt"] >= 0.0).all() and (p["time_pred_gbt"] >= 0.0).all()
+    assert (p["size_pi80_lo"] <= p["size_pi80_hi"]).all()
+    assert (p["time_pi80_lo"] <= p["time_pi80_hi"]).all()
+    assert set(rt["results"]["cause_subset"].unique()) == {"all", "non_irradiance", "irradiance", "mixed"}
+    assert rt["summary"]["prereg_verdicts_reg"]["remaining_rise_C"]["MAE_all"] < 1.5
+
