@@ -396,3 +396,39 @@ Every Makkah stage (Stage 1 zero-shot and Stage 2 local-adapted/retrained) repor
 2. **Alarm timing:** Median and IQR `[Q25, Q75]` of `onset → alarm`, `3 °C crossing → alarm`, `alarm → peak`, and `fraction of rise still to come at alarm`, both on all detected spikes and on the paired mutually-detected subset (`NASIM ∩ CUSUM`), plus post-peak alarm percentage.
 3. **Downstream alarm-time models:** `Cause-GBT` balanced accuracy, 3×3 confusion matrix, binary wind-lull accuracy, and paired 95% day-bootstrap CIs vs both `dG/dt` (`dg_2m`) and the `10-min g_rise_10m` rule; `Size-GBT` MAE, paired ΔMAE vs `val` median and `Linear rise_2m (L1)`, and approximate 80% PI coverage & median width.
 4. **Honest negative-result & safety commitment:** Report zero-shot transfer failures, false-alarm overshoots, or any case where `CUSUM` or `g_rise_10m` matches or beats `NASIM-GBT` / `Cause-GBT` verbatim without test peeking. Any Makkah-retrained model must pass full C export, PC-vs-C `double`/`float` parity (`0` alarm mismatches, `0` cause flips), and compile-only ESP32 verification (`0` own warnings, `<= 75%` app flash) before flashing hardware.
+
+---
+
+## 12. Secondary PC-Only Deep-Learning Benchmark (Sandia 2020)
+
+**Date frozen:** `2026-12-02` (added on branch `dl-benchmark` from `nasim-v1-freeze` commit `5aad1dd` / tag `nasim-v1.0`, **before training any deep-learning model**)  
+**Status — SECONDARY BENCHMARK & CONSERVATIVE COMPLETION NOTE:**
+1. **Secondary analysis disclosure:** Because the Sandia PSEL 2020 test split (`2020-07-17`–`2020-12-31`, `168` days, `591` valid spikes) was already evaluated in Sections 7–10, this deep-learning comparison is explicitly classified as a **secondary benchmark** rather than a fresh blind confirmation.
+2. **Scope (PC only, nothing goes into firmware):** No deep-learning model is exported to C or integrated into `firmware/logger`; `models/nasim_v1.0/` and all ESP32 sketches remain untouched.
+3. **Conservative design choices (documented transparently):** Where the overnight task prompt was truncated after *"same primary metric (recall at matched FA/day, by cause, wind-lull first), same"*, we adopt the most conservative parallel to §8: **same zero-wind strictly causal inputs**, **same 5-fold blocked whole-day OOF tuning budget on `val`**, **same paired 95% whole-day bootstrap CIs (`n = 2000`, `seed = 0`)**, **same honest reporting rule if DL does not beat `NASIM-GBT`**, and **zero unpinned external DL dependency installs** (clean, deterministic NumPy/BLAS implementations with finite-difference gradient verification in `pytest` so the repo's Python `3.14.2` environment remains intact and reproducible).
+
+### 12.1 Frozen Split and Strictly Causal Zero-Wind Inputs
+- **Same dataset, exclusions, and chronological split:** `val` = `2020-02-01`–`2020-07-16` (`167` days, `1,114` valid spikes) for all training, early stopping, variant selection, and threshold calibration; `test` = `2020-07-17`–`2020-12-31` (`168` days, `591` valid spikes) evaluated **once** at frozen `val` models and thresholds.
+- **Zero wind inputs (verified by unit test):** Wind is NEVER passed to any DL model.
+- **Two causal input representations (both standardized strictly on training-fold statistics):**
+  1. **Same 10 `NASIM` 1-min features (`f[0..9]`):** Isolates neural capacity vs 50-tree GBT on identical engineered features.
+  2. **Raw causal 1-min sensor sequence (`5` channels, zero hand-crafted `CUSUM` or `kc`):** At each step $\tau \in [t - L + 1,\; t]$ within the same continuous `segment` (`L = 11` matched 10-min lookback primary; `L = 31` 30-min extended-context sensitivity):
+     - `dT_win(tau)` $= T_{\text{mod}}(\tau) - T_{\text{mod}}(t - L + 1)$ (°C, window-relative temperature trajectory)
+     - `T_excess(tau)` $= T_{\text{mod}}(\tau) - T_{\text{amb}}(\tau)$ (°C, excess above ambient)
+     - `dT_1m(tau)` $= T_{\text{mod}}(\tau) - T_{\text{mod}}(\tau - 1)$ (°C/min, causal 1-min increment)
+     - `G_poa(tau)` (W/m², POA irradiance)
+     - `cos_zenith(tau)` (deterministic solar geometry)
+
+### 12.2 Frozen PC-Only Deep-Learning Model Suite (Deterministic Seed `0`)
+All models train on binary spike sample targets (`gbt.sample_targets`, identical to `NASIM-GBT`) via mini-batch AdamW (`lr = 2e-3`, `weight_decay = 1e-4`, cosine LR decay, `batch_size = 512`, `max_epochs = 25`, early stopping patience `5` on an inner chronological 20% validation slice of each training fold — zero leakage into held-out OOF fold or `test`):
+1. **`MLP (10 NASIM features)`:** 3-hidden-layer MLP (`10 → 64 → 64 → 32 → 1`, ReLU, `~6.9k` params) on the exact 10 NASIM features.
+2. **`1D-CNN (10-min raw window, L = 11)`:** 3-layer causal 1D ConvNet (`Conv1D 5→24→24→24`, kernel size `3`, ReLU, concatenated `[last-step, max-pool, mean-pool]` → `72 → 32 → 1`, `~6.3k` params).
+3. **`GRU (10-min raw window, L = 11)`:** Single-layer Gated Recurrent Unit (`GRU 5→32` over 11 causal steps, concatenated `[h_last, max_pool(h)]` → `64 → 32 → 1`, `~5.9k` params).
+4. **`Dilated 1D-CNN (30-min raw window, L = 31)` *(extended-context sensitivity)*:** 3-layer causal dilated 1D ConvNet (`dilations = 1, 2, 4`, kernel size `3`, channels `5→24→24→24`, `[last, max, mean]` → `72 → 32 → 1`, `~6.3k` params) testing whether 3× longer lookback beats 10-min `NASIM-GBT`.
+
+### 12.3 Equal `val`-Only Tuning Budget, Metrics, and Honest Reporting Rule
+- **Tuning (strictly on `val` OOF):** Same 5 contiguous whole-day `val` folds as §8; bounded sweep over `weighting ∈ {none, sqrt}` × `persist ∈ {1, 2}` × `P_GRID_DENSE` (`106` thresholds), picking one `(weighting, persist, p_thr)` per architecture by §8.3's rule at `<= 0.20 FA/day` (and freezing the `0.50 FA/day` threshold similarly). Final model is trained once on all `val` days for the median best epoch from the 5 OOF folds.
+- **Primary metrics on `test` (`wind-lull non_irradiance` FIRST, then `irradiance`, `mixed`, `all`):**
+  - Recall at the `val`-calibrated `0.20 FA/day` operating point (reporting achieved `test` `FA/day`) **and** recall at exact `test`-matched `0.20` and `0.50 FA/day` (so threshold calibration offset is separated from discrimination).
+  - Paired differences **`DL minus NASIM-GBT`** and **`DL minus CUSUM`** with 95% whole-day percentile bootstrap CIs (`n = 2000`, `seed = 0`), plus alarm timing (`3 °C → alarm` median) and PC compute/size overhead (parameter count, float32 weights, training seconds, inference ms / 1,000 samples).
+- **Reporting commitment:** Report every `test` metric and paired CI verbatim in `docs/DL_BENCHMARK_SANDIA.md`. If no DL model beats `NASIM-GBT` with paired 95% CI strictly $> 0$ on wind-lull recall at matched `0.20 FA/day`, state plainly that the 50-tree ESP32-sized `NASIM-GBT` matches or outperforms PC-only deep learning on this 1-min field PV task at a fraction of the size and compute cost.
