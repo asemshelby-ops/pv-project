@@ -253,10 +253,17 @@ def aggregate_multiseed_vs_v1(model_name, eval_mode, seed_rows, seed_pairs, seed
     )
     for col in agg_cols:
         vals = np.array([r[col] for r in seed_rows], dtype=np.float64)
-        out[f"{col}_mean"] = float(np.nanmean(vals))
-        out[f"{col}_sd"] = float(np.nanstd(vals, ddof=1)) if len(vals) > 1 else 0.0
-        out[f"{col}_min"] = float(np.nanmin(vals))
-        out[f"{col}_max"] = float(np.nanmax(vals))
+        fin = vals[np.isfinite(vals)]
+        if len(fin) == 0:
+            out[f"{col}_mean"] = np.nan
+            out[f"{col}_sd"] = np.nan
+            out[f"{col}_min"] = np.nan
+            out[f"{col}_max"] = np.nan
+        else:
+            out[f"{col}_mean"] = float(np.mean(fin))
+            out[f"{col}_sd"] = float(np.std(fin, ddof=1)) if len(fin) > 1 else 0.0
+            out[f"{col}_min"] = float(np.min(fin))
+            out[f"{col}_max"] = float(np.max(fin))
 
     for k in keys:
         dvals = np.array([sm[k] - ref_summ[k] for sm in seed_summs], dtype=np.float64)
