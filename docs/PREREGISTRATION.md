@@ -432,3 +432,62 @@ All models train on binary spike sample targets (`gbt.sample_targets`, identical
   - Recall at the `val`-calibrated `0.20 FA/day` operating point (reporting achieved `test` `FA/day`) **and** recall at exact `test`-matched `0.20` and `0.50 FA/day` (so threshold calibration offset is separated from discrimination).
   - Paired differences **`DL minus NASIM-GBT`** and **`DL minus CUSUM`** with 95% whole-day percentile bootstrap CIs (`n = 2000`, `seed = 0`), plus alarm timing (`3 °C → alarm` median) and PC compute/size overhead (parameter count, float32 weights, training seconds, inference ms / 1,000 samples).
 - **Reporting commitment:** Report every `test` metric and paired CI verbatim in `docs/DL_BENCHMARK_SANDIA.md`. If no DL model beats `NASIM-GBT` with paired 95% CI strictly $> 0$ on wind-lull recall at matched `0.20 FA/day`, state plainly that the 50-tree ESP32-sized `NASIM-GBT` matches or outperforms PC-only deep learning on this 1-min field PV task at a fraction of the size and compute cost.
+
+---
+
+## 13. Hybrid v2 (secondary, Sandia)
+
+**Date frozen:** `2026-12-02` (added on branch `hybrid-v2` created from `origin/dl-benchmark` commit `78324e4`, **before running any v2 experiment**)  
+**Status — SECONDARY RESEARCH ONLY (`nasim-v1.0` REMAINS FROZEN):**
+1. **Secondary analysis disclosure:** Because the Sandia PSEL 2020 test split (`2020-07-17`–`2020-12-31`, `168` valid local days, `591` valid natural spikes: `103` `non_irradiance` wind-lull, `395` `irradiance`, `93` `mixed`) was already evaluated in §§7–12, every test-set metric, CI, and verdict below is explicitly classified as a **SECONDARY analysis (test reused)** — NOT a fresh blind confirmation.
+2. **Scope boundary:** `main`, tag `nasim-v1.0`, `nasim-v1-freeze`, `bench-v1`, `models/nasim_v1.0/`, `firmware/`, and `export/c/generated/` remain strictly untouched. `NASIM-GBT v1.0` stays the frozen official model for prospective Makkah field evaluation (§11); this section specifies PC-only `v2` research experiments on Sandia 2020.
+
+### 13.1 Frozen Dataset, Splits, Labels, and Tuning Protocol
+- **Identical data, exclusions, labels, cause classes, and scoring code** as §§7–12 (`analysis/sandia_ingest.py`, `analysis/sandia_spikes.py`, `analysis/sandia_transfer.py`, `analysis/sandia_real_train.py`, `analysis/sandia_learning_curve.py`, `analysis/sandia_timing.py`, `analysis/sandia_dl_multiseed.py`): January 2020 excluded; daytime `06:00–18:00` MST (`DAY_H = 12.0 h`); valid spikes $\ge 3.0\ ^\circ\text{C}$ within `10 min`, `5 min` peak hold, onset $\cos\theta_z \ge 0.20$; causes `non_irradiance` ($f_G \le 1/3$, wind-lull, reported FIRST), `irradiance` ($f_G \ge 2/3$), `mixed` ($1/3 < f_G < 2/3$).
+- **Model selection / tuning (`val` only):** `2020-02-01`–`2020-07-16` (`167` valid local days, `1,114` valid spikes: `294` `non_irradiance`, `677` `irradiance`, `143` `mixed`), using 5-fold contiguous whole-day blocked OOF CV (`weighting ∈ {none, sqrt}`, `persist ∈ {1, 2}`, `P_GRID_DENSE`, targeting `<= 0.20 FA/day` via §8.3's tie-breaking rule).
+- **Held-out test evaluation (evaluated ONCE per final model, SECONDARY — test reused):** `2020-07-17`–`2020-12-31` (`168` days, `591` spikes, `103` `non_irradiance`).
+- **Zero wind at inference (all detectors):** Wind speed is NEVER passed as a detector input feature at inference time (verified by unit tests). *(In Experiment B only, the Sandia `N`-day calibration fit uses `twin/fit.py:thermal_from_days` to identify the 3 physical constants `u0, u1, C` on those `N` calibration days; inference still uses a fixed constant wind speed with zero real-time wind input. Zero-wind 2-parameter `(u0, C)` calibration and fixed `v_const = 1.5 m/s` sensitivities are logged alongside.)*
+
+### 13.2 Pre-Registered Experiments (A, B, C, D)
+
+1. **Experiment A — Physics ablation of `NASIM-GBT`** (exact §8 `sandia_real_train` 50-tree ESP32 recipe: `max_depth = 4`, `num_leaves = 15`, `min_child_samples = 50`, 5-fold blocked whole-day OOF CV on `val`, `seed = 0`):
+   - **(A1) Full 10 features:** `rise_2m, rise_5m, rise_10m, g_change_2m, g_range_10m, kc, cos_zenith, excess_per_g, cusum_d, cusum_S` (must reproduce frozen `NASIM-GBT v1.0`).
+   - **(A2) Without online thermal-model residuals (`8` features):** drop `cusum_d` and `cusum_S`.
+   - **(A3) Without physics residual or Faiman $1/U$ proxy (`7` features):** drop `cusum_d`, `cusum_S`, and `excess_per_g`.
+   - *Small-data check:* Also evaluate A2 and A3 on the exact `N = 14` day cold-start protocol (`1` chronological prefix + `5` random whole-day subsets `COLD_SEEDS = 100..104`) to test Criterion 2 of the Decision Rule.
+   - *Question:* How much does the physics part contribute?
+
+2. **Experiment B — Locally re-calibrated physics (`N ∈ {7, 14, 30}` cold-start + `N = 167` full `val`):**
+   - Fit the 3 physical thermal parameters — Faiman `u0`, `u1`, and lumped heat capacity `C` (`heat_capacity_j_per_k` at `area_m2 = config.AREA_M2 = 0.648 m²`) — strictly on the `N` local calibration days ONLY (`G >= 50 W/m²`), reusing `twin/fit.py:thermal_from_days(..., max_days=None)`.
+   - Recompute the causal 1-min residual features (`cusum_d`, `cusum_S`) on both the `N` training days and `test` using those fitted `(u0, u1, C)` parameters with zero real-time wind at inference (primary: constant inference wind set to the calibration subset's own mean daylight wind `v_cal` so `U(v_cal)` matches the site's operating point without using test data or an inference anemometer; sensitivities logged for fixed `v_const = 1.5 m/s` and anemometer-free 2-parameter `(u0, C)` calibration).
+   - Retrain `NASIM-GBT` (50 depth-4 trees, 5-fold blocked OOF CV inside those `N` days only) on the exact same `N` days (`N ∈ {7, 14, 30}` chronological prefixes `val_dates[:N]` AND the exact same 5 random whole-day subsets `COLD_SEEDS = 100..104` from `analysis/sandia_learning_curve.py`, plus full `val` `N = 167` for head-to-head evaluation against `NASIM-GBT v1.0`). Compare directly against the existing cold-start `NASIM-GBT` (frozen Makkah physics) and `CUSUM` learning-curve results (`docs/LEARNING_CURVE_AND_TIMING.md`).
+   - *Question:* Does calibrating 3 physical parameters reduce the `~30`-day cold-start requirement?
+
+3. **Experiment C — Physics-informed GRU (`6` channels, `L = 11`):**
+   - Exact existing 10-min raw `CausalGRUNet` (`hidden_dim = 32`, `head_dim = 32`, `[h_last, max_pool]`, AdamW `lr = 2e-3`, `wd = 1e-4`, cosine decay, `batch_size = 512`, `max_epochs = 25`, inner 20% chronological early-stopping `patience = 5`, 5-fold blocked whole-day OOF CV on `val`) with `in_ch = 6`: the 5 existing causal zero-wind raw channels (`dT_win, T_excess, dT_1m, G_poa, cos_zenith`) **plus 1 extra channel = per-minute thermal-model residual sequence `cusum_d(t-10..t)`** (from the frozen Makkah online thermal model, identical to `build_features_1min`, `0.0` at segment step `0`, zero look-ahead, zero wind).
+   - Run **5 independent seeds (`0, 1, 2, 3, 4`)** on full `val` (`167` days).
+   - **Small-data runs (`N = 14` and `N = 30` days):** Evaluate on the exact `sandia_learning_curve.py` cold-start subsets (`1` chronological prefix with 5 seeds `0–4` + `5` random whole-day subsets `COLD_SEEDS = 100..104` with `seed = 0`, matching `sandia_learning_curve.py`'s subset protocol). Also run the baseline 5-channel raw `GRU` on the same `N = 14` and `N = 30` subsets so the small-data effect of adding `cusum_d` and the Decision Rule's `N = 14` check are cleanly isolated.
+
+4. **Experiment D — Stacking (`10` `NASIM-GBT` features + OOF `GRU` score → `50`-tree `GBT`):**
+   - For each of **5 seeds (`0, 1, 2, 3, 4`)** of the 10-min raw 5-channel `GRU`:
+     - Generate strictly out-of-fold 5-fold blocked whole-day probabilities `p_oof_gru` on `val` (using that seed's `val`-selected GRU weighting) and final `val`-trained probabilities `p_test_gru` on `test`.
+     - Append `gru_score` as the 11th feature to the 10 `NASIM-GBT` features (`X11_val = [X10_val, p_oof_gru]`, `X11_test = [X10_test, p_test_gru]`).
+     - Train and calibrate a 50-tree ESP32-sized meta-`GBT` (`max_depth = 4`, `num_leaves = 15`, `min_child_samples = 50`) using 5-fold blocked whole-day OOF CV on `val` (`weighting ∈ {none, sqrt}`, `persist ∈ {1, 2}`, `P_GRID_DENSE`), then fit one final 50-tree meta-`GBT` on all `val` days and evaluate once on `test`. *(Standard 1-level OOF stacking on `val`; zero `test` leakage.)*
+   - **Small-data check (`N = 14` days):** Repeat the exact same stacking pipeline on the `N = 14` day cold-start subsets (prefix with 5 seeds `0–4` + 5 random subsets `100..104` with `seed = 0`, reusing the `N = 14` raw GRU OOF/test scores) to evaluate Criterion 2 of the Decision Rule.
+
+### 13.3 Frozen Metrics (Reported for Every Model)
+Evaluated on `test` (`Jul 17 – Dec 31`, `168` days, `591` valid spikes, `103` wind-lull) using the exact existing metrics and timing code (`sandia_transfer.Scorer1Min`, `sandia_transfer.fast_bootstrap_difference`, `sandia_dl_multiseed.multiseed_bootstrap_difference`, `sandia_timing.extract_spike_timing_table`):
+1. **Wind-lull (`non_irradiance`) recall** and **overall recall** at `<= 0.20 FA/day` — reported under **BOTH** the strict `val`-calibrated threshold AND the exact `test`-matched `<= 0.20 FA/day` operating point.
+2. **Achieved `test` `FA/day`** under both operating modes.
+3. **Alarm-to-peak median minutes (`alarm_to_peak_min`)** — median (and IQR) across detected spikes (reported both overall and for wind-lull spikes; 5-seed mean for multi-seed models).
+4. **Fraction of rise still to come (`frac_rise_remaining`)** — median (and IQR) across detected spikes (reported both overall and for wind-lull spikes; 5-seed mean for multi-seed models).
+5. **Paired whole-day bootstrap 95% CI vs `NASIM-GBT v1.0`** (`n = 2000`, `seed = 0`) for wind-lull recall, overall recall, and `FA/day` — reporting **two-stage day+seed 95% CI** (plus whole-day 95% CI) wherever 5 seeds apply.
+6. **On-device cost estimate (explicitly labelled `[ESTIMATE]`):** parameter count, estimated flash footprint (KiB), approximate operations per inference (MACs/FLOPs or tree comparisons + transcendentals), and **ESP32-feasible (`Yes`/`No` `[ESTIMATE]`)** judged conservatively against `firmware/logger`'s measured headroom (`733 KiB` free flash, `284 KiB` free SRAM, 240 MHz Xtensa LX6 single-precision FPU at 10–60 s sampling cadence: require estimated flash `<= 256 KiB`, scratch RAM `<= 32 KiB`, inference latency `<= 50 ms`, and zero wind input at inference).
+
+### 13.4 Frozen Decision Rule (Pre-Registered Prior to Running)
+A `v2` candidate is promoted as a **positive `v2` candidate** if and only if ALL THREE conditions hold simultaneously:
+1. **Strictly beats `NASIM-GBT v1.0` on wind-lull recall at matched `<= 0.20 FA/day`:** paired 95% CI for `candidate minus NASIM-GBT v1.0` wind-lull recall lies **strictly `> 0`** (using the conservative two-stage day+seed 95% CI where 5 seeds apply) at exact `test`-matched `<= 0.20 FA/day`, AND also at `val`-calibrated `<= 0.20 FA/day` while maintaining achieved `test FA/day <= 0.20`.
+2. **Not worse than `NASIM-GBT v1.0` at `N = 14` days (cold-start):** on the exact `N = 14` day cold-start subsets (`1` chronological prefix + `5` random subsets `100..104`), keeps achieved `test FA/day <= 0.20` (both prefix and 5-random median) AND does not fall more than `2.0 pp` (`~2 / 103` spikes) below cold-start `NASIM-GBT` wind-lull recall on either `val`-calibrated `0.20 FA/day` (prefix & random median) or exact `test`-matched `<= 0.20 FA/day` (prefix & random median).
+3. **ESP32-feasible `[ESTIMATE]` = `Yes`** under §13.3 item 6.
+
+**Otherwise, the candidate MUST be reported as a negative result** in `docs/HYBRID_V2_SANDIA.md`, and `NASIM-GBT v1.0` remains the frozen official model without modifying thresholds, splits, or criteria.
