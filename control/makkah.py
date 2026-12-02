@@ -11,7 +11,7 @@ out/control/makkah/<month>/ (logger day files + ctrl_events.csv), then per month
               (-0.40 %/degC, bounds -0.30/-0.50), pump energy, net = gain - pump
 and a yearly extrapolation weighted by the spike-prone-hours table. See docs/TWIN_MAKKAH.md.
 
-    python -m control.makkah     -> out/control/makkah/{table.md, makkah.png, <month>/...}
+    python -m control.makkah     -> out/control/makkah/{table.md, <month>/...} + docs figure
 """
 import pathlib
 
@@ -24,6 +24,7 @@ from control import analyze, sim
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "out/control/makkah"
+FIG = ROOT / "docs/twin_makkah/fig1_makkah_months.png"
 MONTHS = {"Dec": "2026-12-01", "Mar": "2027-03-01", "Jul": "2027-07-01"}
 MATCH_MIN = 30      # [ASSUMPTION] lull / heat-up 20 min + 10 min grace
 REHEAT_MIN = 16     # [ASSUMPTION] lockout 15 min + 1: re-heat after our own spray is not a FA
@@ -186,8 +187,8 @@ def figure(summ, path):
     ax[2].axhline(0, color=ink2, lw=0.8)
     ax[2].set_xticks(range(len(summ)), list(summ))
     ax[2].set_ylabel("Wh per sprayed event", color=ink2)
-    ax[2].set_title("[SIM] net energy per sprayed event\ngamma -0.40 (bars -0.30..-0.50); "
-                    "pump = placeholder", fontsize=10, color=ink, loc="left")
+    ax[2].set_title("[SIM] net energy per sprayed event\ngamma -0.40, bars -0.30..-0.50\n"
+                    "pump = [PLACEHOLDER]", fontsize=10, color=ink, loc="left")
     fig.text(0.01, 0.01, "SIMULATION (control/sim.py, Makkah mode) - not a measurement",
              color=ink2, fontsize=8)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
@@ -201,7 +202,8 @@ def main():
     y = yearly(summ)
     text = table(summ, y)
     (OUT / "table.md").write_text(text)
-    figure(summ, OUT / "makkah.png")
+    FIG.parent.mkdir(parents=True, exist_ok=True)
+    figure(summ, FIG)
     print(text)
     print("# [SIM] month -> simulated month used for the year: " + ", ".join(
         f"{MONTH_NAMES[m]}->{nearest_simulated(m, list(summ))}" for m in range(12)))
