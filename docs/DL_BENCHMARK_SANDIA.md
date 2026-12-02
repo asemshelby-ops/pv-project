@@ -139,3 +139,63 @@ Because `NASIM-GBT`'s `val`-calibrated threshold is more conservative on `test` 
 python -m analysis.sandia_dl_benchmark   # Step C3: 5-fold OOF CV on val + single test eval -> out/dl_benchmark_sandia/
 python -m analysis.sandia_dl_figures     # Step C4: 300 dpi figures ("real data, Sandia 2020") -> docs/dl_benchmark_sandia/
 ```
+
+---
+
+## 5-seed re-run
+
+To quantify training-seed sensitivity (Limitation 3), both 10-minute raw-window models — **`GRU (10-min raw)`** and **`1D-CNN (10-min raw)`** — were re-run across **5 independent seeds (`0, 1, 2, 3, 4`)** using the exact same Sandia 2020 chronological split (`val` `2020-02-01`–`2020-07-16`, `167` days; `test` `2020-07-17`–`2020-12-31`, `168` days, `591` spikes, `103` wind-lull), exact same 5-channel zero-wind `L = 11` causal windows, exact same `val`-only 5-fold blocked whole-day OOF CV and early stopping (`analysis/sandia_dl_benchmark.py:_select_dl_on_val`), exact same `FA/day` budgets (`<= 0.20` and `<= 0.50 FA/day`), and exact same evaluation and paired whole-day bootstrap code (`n = 2000`, `seed = 0`). Seed `0` reproduces Tables 1.1, 1.2, 2.1, and 2.2 bit-for-bit (`max |diff| < 1e-15`).
+
+### Headline Finding at Exact Matched `<= 0.20 FA/day`
+
+- **`GRU (10-min raw)` holds up cleanly and is actually stronger across 5 seeds than on seed `0` alone:** wind-lull recall averages **`97.5%`** (SD `0.9 pp`, **min–max `96.1–98.1%`**, `99–101 / 103` spikes) at mean `0.188 FA/day` (`0.179–0.196`), beating frozen **`NASIM-GBT`** (`90.3%` = `93 / 103` at `0.190 FA/day`) by **`+7.2 pp`** (min–max `+5.8` to `+7.8 pp`; **paired 95% whole-day bootstrap CI `+1.9` to `+13.3 pp`**; two-stage day+seed 95% CI **`+1.9` to `+13.5 pp`**). **All `5 / 5` seeds individually** have paired 95% CIs strictly `> 0` on both wind-lull and overall recall.
+- **`1D-CNN (10-min raw)` beats `NASIM-GBT` on average across 5 seeds but exhibits wider seed-to-seed variance:** wind-lull recall averages **`95.5%`** (SD `2.8 pp`, **min–max `91.3–99.0%`**, `94–102 / 103` spikes) at mean `0.185 FA/day` (`0.149–0.196`), beating **`NASIM-GBT`** by **`+5.2 pp`** (min–max `+1.0` to `+8.7 pp`; **paired 95% whole-day bootstrap CI `+1.0` to `+10.4 pp`**; two-stage day+seed 95% CI **`+0.2` to `+11.1 pp`**). Every seed stays above `NASIM-GBT`'s point estimate, but only **`3 / 5` seeds** (`0, 2, 4`) have individual 95% CIs strictly `> 0`, with seed `3` dropping to `91.3%` (`+1.0 pp`, 95% CI `−5.3` to `+7.1 pp`).
+
+### 5-Seed Summary at Exact Test-Matched `<= 0.20 FA/day` (Primary)
+
+| Model (`seeds 0–4`) | Achieved `test` FA/d: mean (min–max) | **Wind-lull recall: mean (min–max)** | Overall recall: mean (min–max) | **Δ Wind-lull vs `NASIM-GBT`: mean (min–max)** | **Paired 95% CI (whole-day boot)** | Two-stage 95% CI (day + seed) | Individual seeds w/ CI `> 0` |
+|---|---:|---:|---:|---:|---:|---:|:---:|
+| **`GRU (10-min raw)`** *(PC)* | 0.188 (0.179–0.196) | **97.5%** (96.1–98.1%) | **98.4%** (98.0–98.8%) | **+7.2 pp** (+5.8 to +7.8) | **+1.9 to +13.3 pp** | +1.9 to +13.5 pp | **5 / 5** |
+| **`1D-CNN (10-min raw)`** *(PC)* | 0.185 (0.149–0.196) | **95.5%** (91.3–99.0%) | 97.8% (95.3–99.2%) | **+5.2 pp** (+1.0 to +8.7) | **+1.0 to +10.4 pp** | +0.2 to +11.1 pp | 3 / 5 |
+| **`NASIM-GBT` (`nasim-v1.0`)** *(ESP32, ref)* | 0.190 | **90.3%** (93 / 103) | 95.8% | *(ref)* | *(ref)* | *(ref)* | *(ref)* |
+
+*Bootstrap details (`n = 2000`, `seed = 0`): "Paired 95% CI (whole-day boot)" resamples the `168` test days with replacement identically to §2.1 and computes the 2.5th–97.5th percentiles of the 5-seed mean difference $\bar{R}_{\text{DL}}^{(b)} - R_{\text{NASIM}}^{(b)}$ (quantifying test-day sampling uncertainty for the 5-seed mean). "Two-stage 95% CI (day + seed)" additionally resamples the `5` seeds with replacement on each draw, capturing both test-day and seed-to-seed variance simultaneously.*
+
+### Per-Seed Breakdown at Exact Test-Matched `<= 0.20 FA/day`
+
+| Model | Seed | `val`-selected config (`w, persist, ep`) | Matched `test` thr | Achieved `test` FA/d (`FP`) | **Wind-lull recall (`n/103`)** | Overall recall | `F1` | **Δ Wind-lull vs `NASIM-GBT` (95% CI)** |
+|---|:---:|---|---:|---:|---:|---:|---:|---:|
+| `GRU (10-min raw)` | `0` | `none, p=2, ep=18` | `>= 0.84` | 0.179 (30) | **96.1%** (99/103) | 98.8% | 0.969 | **+5.8 pp (+0.9 to +11.6)** |
+| `GRU (10-min raw)` | `1` | `none, p=2, ep=16` | `>= 0.82` | 0.190 (32) | **97.1%** (100/103) | 98.6% | 0.967 | **+6.8 pp (+1.6 to +12.8)** |
+| `GRU (10-min raw)` | `2` | `none, p=1, ep=17` | `>= 0.93` | 0.196 (33) | **98.1%** (101/103) | 98.5% | 0.965 | **+7.8 pp (+1.8 to +14.7)** |
+| `GRU (10-min raw)` | `3` | `none, p=1, ep=16` | `>= 0.93` | 0.179 (30) | **98.1%** (101/103) | 98.0% | 0.965 | **+7.8 pp (+1.8 to +14.7)** |
+| `GRU (10-min raw)` | `4` | `none, p=1, ep=15` | `>= 0.91` | 0.196 (33) | **98.1%** (101/103) | 98.1% | 0.963 | **+7.8 pp (+1.1 to +14.7)** |
+| `1D-CNN (10-min raw)` | `0` | `none, p=2, ep=17` | `>= 0.77` | 0.196 (33) | **96.1%** (99/103) | 98.6% | 0.966 | **+5.8 pp (+1.0 to +11.5)** |
+| `1D-CNN (10-min raw)` | `1` | `none, p=2, ep=12` | `>= 0.81` | 0.149 (25) | 95.1% (98/103) | 98.3% | 0.971 | +4.9 pp (−0.9 to +10.9) |
+| `1D-CNN (10-min raw)` | `2` | `none, p=2, ep=12` | `>= 0.76` | 0.190 (32) | **96.1%** (99/103) | 97.8% | 0.963 | **+5.8 pp (+0.9 to +11.5)** |
+| `1D-CNN (10-min raw)` | `3` | `none, p=2, ep=15` | `>= 0.80` | 0.190 (32) | 91.3% (94/103) | 95.3% | 0.949 | +1.0 pp (−5.3 to +7.1) |
+| `1D-CNN (10-min raw)` | `4` | `none, p=2, ep=18` | `>= 0.74` | 0.196 (33) | **99.0%** (102/103) | 99.2% | 0.969 | **+8.7 pp (+3.7 to +14.9)** |
+
+*Notes:* All 5 seeds of both models selected `weighting = none` on `val` OOF (`final_epochs` `15–18` for `GRU`, `12–18` for `1D-CNN`). On `1D-CNN` seed `1`, thresholds `0.78–0.81` tied at `98.3%` overall / `95.1%` wind-lull recall, so `_pick_at_budget_with_fallback` selected the lowest `FA/day` tie (`0.149` at `p >= 0.81`).
+
+### Companion 5-Seed Summary Across Remaining Budgets (`val`-Calibrated `0.20`/`0.50` and Matched `<= 0.50 FA/day`)
+
+| Operating mode & budget | Model (`seeds 0–4`) | Achieved `test` FA/d: mean (min–max) | **Wind-lull recall: mean (min–max)** | Overall recall: mean (min–max) | **Δ Wind-lull vs `NASIM-GBT` (day 95% CI / day+seed 95% CI)** |
+|---|---|---:|---:|---:|---:|
+| Strict `val`-cal. `0.20 FA/d` | **`GRU (10-min raw)`** | 0.129 (0.095–0.155) | **95.3%** (93.2–97.1%) | **97.2%** (96.3–97.8%) | **+17.7 pp** (+10.5 to +26.3 / +10.3 to +26.9) |
+| Strict `val`-cal. `0.20 FA/d` | `1D-CNN (10-min raw)` | 0.094 (0.071–0.113) | 86.8% (81.6–94.2%) | 94.2% (91.7–96.4%) | **+9.1 pp** (+3.4 to +15.8 / +2.4 to +17.1) |
+| Strict `val`-cal. `0.20 FA/d` | `NASIM-GBT` *(ref)* | 0.060 | 77.7% (80 / 103) | 91.7% | *(ref)* |
+| Strict `val`-cal. `0.50 FA/d` | **`GRU (10-min raw)`** | 0.277 (0.238–0.316) | **99.2%** (99.0–100.0%) | **99.3%** (99.0–99.7%) | **+8.0 pp** (+2.8 to +14.0 / +2.8 to +14.0) |
+| Strict `val`-cal. `0.50 FA/d` | `1D-CNN (10-min raw)` | 0.231 (0.214–0.262) | 96.7% (94.2–99.0%) | 98.5% (97.0–99.3%) | **+5.4 pp** (+1.2 to +10.6 / +0.8 to +10.9) |
+| Strict `val`-cal. `0.50 FA/d` | `NASIM-GBT` *(ref)* | 0.232 | 91.3% (94 / 103) | 96.1% | *(ref)* |
+| Exact matched `<= 0.50 FA/d` | **`GRU (10-min raw)`** | 0.369 (0.310–0.446) | **100.0%** (100.0–100.0%) | **99.8%** (99.7–99.8%) | **+3.9 pp** (+0.9 to +8.3 / +0.9 to +8.3) |
+| Exact matched `<= 0.50 FA/d` | `1D-CNN (10-min raw)` | 0.456 (0.375–0.494) | 98.8% (98.1–99.0%) | 99.7% (99.5–99.8%) | +2.7 pp (−0.2 to +6.6 / −0.2 to +6.8) |
+| Exact matched `<= 0.50 FA/d` | `NASIM-GBT` *(ref)* | 0.482 | 96.1% (99 / 103) | 98.8% | *(ref)* |
+
+*Note on strict `val`-calibrated `0.20 FA/day` sensitivity:* Under strict `val`-calibrated thresholds, seed `0` was the strongest of the 5 `1D-CNN` seeds (`94.2%` wind-lull at `0.113 FA/day`), while seeds `1–4` landed more conservatively (`0.071–0.113 FA/day`, `81.6–89.3%` wind-lull; 5-seed mean `86.8%` vs `77.7%` for `NASIM-GBT` at `0.060 FA/day`). `GRU (10-min raw)` showed no such single-seed optimism (`93.2–97.1%` across all 5 seeds, every seed `< 0.16 FA/day`).
+
+### Reproducibility (5-Seed Re-Run)
+
+```bash
+python -m analysis.sandia_dl_multiseed --workers 5   # 5 seeds (0-4) for GRU & 1D-CNN (10-min raw) -> out/dl_benchmark_sandia_5seed/
+```
