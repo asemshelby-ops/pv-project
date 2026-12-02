@@ -241,3 +241,21 @@ CELL_BACK_DT_C = CELL_MINUS_BACK_C   # same Sandia offset, used by the gamma ana
 # further off (0.55 % at 100 W/m2) without the NOT_SETTLED flag being set, and at <= 90
 # W/m2 the sweep is flagged. [ASSUMPTION] until bench B4 gives the real time constant.
 SWEEP_MIN_G_WM2 = 200.0
+
+# --- Makkah climate mode of control/sim.py (branch twin-makkah; SIMULATION only) ------------
+# Default OFF: the generic weather of control/sim.py stays byte-identical. Tables: PVGIS v5.3,
+# 21.3316 N 39.9498 E, 2005-2023, panel 35 deg south (Asim, 2026-12-02); months Jan..Dec.
+MAKKAH_CLIMATE = False
+MAKKAH_TA_MIDDAY_C = (26.2, 28.4, 31.6, 34.9, 38.3, 40.3, 38.7, 38.1, 38.1, 35.6, 31.1, 28.0)
+                            # [PVGIS] mean air temperature 11-15 h local, degC
+MAKKAH_WIND10_MIDDAY_MS = (3.3, 3.7, 4.2, 4.3, 4.1, 4.6, 4.7, 4.5, 4.1, 3.9, 3.5, 3.2)
+                            # [PVGIS] mean 10-m wind 11-15 h, m/s; used as the module's wind
+                            # as-is (no height correction): same scale as the 1.5 m/s below
+MAKKAH_SPIKE_PRONE_H = (20, 13, 6, 2, 3, 2, 0, 1, 4, 17, 17, 23)
+                            # [PVGIS] hours per month with G_poa >= 700 W/m2 and wind <= 1.5 m/s
+                            # (read as the mean per month of one year)
+MAKKAH_LULLS_PER_SPIKE_H = 1.0   # [ASSUMPTION] one 20-min lull per spike-prone hour (a calm
+                                 # hour = one onset; not three back-to-back lulls): conservative
+MAKKAH_LULL_WIND_MS = 1.5   # [ASSUMPTION] lull wind = the spike-prone limit, the shallowest
+                            # lull that still counts (conservative: smallest spikes)
+MAKKAH_LULL_MIN_G_WM2 = 700.0    # lulls start only where clear-sky G_poa >= 700 (same table rule)

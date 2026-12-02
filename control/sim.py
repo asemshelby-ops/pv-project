@@ -19,6 +19,9 @@ instead of 0.20 A: the twin's pump draws 0.17 A at 30 %) and the twin's pump cur
 linearly from its 50 % point down to 30 %. The simulation therefore stands for the case
 "the bucket test found that the pump runs at 30 %". [SIM ASSUMPTION]
 
+Makkah climate mode (Scenario(makkah=True, start=...), default OFF = config.MAKKAH_CLIMATE):
+monthly midday ambient and wind means and a lull rate from PVGIS tables; see docs/TWIN_MAKKAH.md.
+
     python -m control.sim        16 synthetic days: prints the events table, writes
                                  out/control/sim/ (logger day files CSV v5 + ctrl_events.csv)
 """
@@ -131,6 +134,8 @@ class Scenario:
     low_battery: tuple = (5, "11:00", "13:30")  # (day, from, to): bat_V 12.0 V
     reboot_event: int = 24                    # the board resets 20 s into this event
     ctrl: dict = dataclasses.field(default_factory=dict)   # controller overrides (caps...)
+    start: str = START_LOCAL                  # first simulated local date
+    makkah: bool = config.MAKKAH_CLIMATE      # Makkah monthly climate (config.py, PVGIS tables)
 
 
 @dataclasses.dataclass
@@ -174,26 +179,51 @@ def _place(rng, n, lo_s, hi_s, gap_s):
     return sorted(out)
 
 
+def makkah_lulls_per_day(day):
+    """Mean injected lulls per day in Makkah mode: the month's spike-prone hours spread over
+    its days, x config.MAKKAH_LULLS_PER_SPIKE_H (one lull per spike-prone hour)."""
+    return (config.MAKKAH_SPIKE_PRONE_H[day.month - 1] / day.days_in_month
+            * config.MAKKAH_LULLS_PER_SPIKE_H)
+
+
+def water_c(sc, date):
+    """Tank water: 30 degC (team simulation); Makkah mode: the month's midday air mean
+    (conservative: a shaded tank does not stay below the midday air for long)."""
+    return config.MAKKAH_TA_MIDDAY_C[pd.Timestamp(date).month - 1] if sc.makkah else T_WATER_C
+
+
 def _weather(rng, date, sc):
     """10 s samples 06:00-18:00 local: in-plane G (clear sky; x0.8 under a shade cloth),
-    ambient, wind (2 m/s with noise; lulls), plus the injected spikes."""
+    ambient, wind (2 m/s with noise; lulls), plus the injected spikes.
+    Makkah mode: the month's midday ambient mean and wind mean, a Poisson number of lulls in
+    proportion to the month's spike-prone hours, each down to 1.5 m/s and starting where the
+    clear-sky G >= 700 W/m2 (config.py, all [ASSUMPTION] mappings of the PVGIS tables)."""
     times = pd.date_range(f"{date} 06:00:00", f"{date} 17:59:50", freq="10s", tz=config.TZ)
     n = len(times)
     g = synth.clear_sky_poa(times) * (1 + rng.normal(0, 0.003, n))
     h = 6 + np.arange(n) * DT_ROW_S / 3600
-    ta = 27.0 + 7.0 * np.sin(np.pi * (h - 8.0) / 14.0) + synth.ou_process(rng, n, 0.15, 600)
-    wind = 2.0 + synth.ou_process(rng, n, 0.25, 120)
+    shape = 7.0 * np.sin(np.pi * (h - 8.0) / 14.0)
+    base_ta, base_v, lull_v, n_nat = 27.0, 2.0, sc.lull_wind, sc.natural_per_day
+    lo_s, hi_s = 1.5 * 3600, 10.0 * 3600
+    if sc.makkah:
+        m = times[0].month - 1
+        base_ta = config.MAKKAH_TA_MIDDAY_C[m] - shape[(h >= 11) & (h < 15)].mean()
+        base_v, lull_v = config.MAKKAH_WIND10_MIDDAY_MS[m], config.MAKKAH_LULL_WIND_MS
+        n_nat = int(rng.poisson(makkah_lulls_per_day(times[0])))
+        sunny = np.flatnonzero(g >= config.MAKKAH_LULL_MIN_G_WM2) * DT_ROW_S
+        lo_s, hi_s = sunny[0], sunny[-1] - 20 * 60
+    ta = base_ta + shape + synth.ou_process(rng, n, 0.15, 600)
+    wind = base_v + synth.ou_process(rng, n, 0.25, 120)
     rows_20 = 20 * 60 // DT_ROW_S
-    starts = _place(rng, sc.natural_per_day + sc.controlled_per_day, 1.5 * 3600, 10.0 * 3600,
-                    50 * 60)
-    kinds = ["controlled"] * sc.controlled_per_day + ["natural"] * sc.natural_per_day
+    starts = _place(rng, n_nat + sc.controlled_per_day, lo_s, hi_s, 50 * 60)
+    kinds = ["controlled"] * sc.controlled_per_day + ["natural"] * n_nat
     rng.shuffle(kinds)
     truth, marks = [], []
     for s, kind in zip(starts, kinds):
         k = int(s // DT_ROW_S)
         w = synth.ramp_window(n, k, k + rows_20, 6)
         if kind == "natural":
-            wind = wind - w * (2.0 - sc.lull_wind)
+            wind = wind - w * (base_v - lull_v)
             truth.append((date, times[k], "natural (wind lull)"))
         else:                                   # cloth on for 20 min; the spike comes after it
             g = g * (1 - 0.2 * w)
@@ -214,7 +244,7 @@ def run(sc=None):
     pump = clib.Pump(**SIM_PUMP)
     rows, lines, pump_max, truth = [], [], {}, []
     pulses = 0.0
-    t0_unix = int(pd.Timestamp(f"{START_LOCAL} 00:00", tz=config.TZ).timestamp())
+    t0_unix = int(pd.Timestamp(f"{sc.start} 00:00", tz=config.TZ).timestamp())
     rebooted = False
 
     def line(ev):
@@ -222,10 +252,11 @@ def run(sc=None):
             if ev.unix_s else ""
         lines.append(clib.event_line(ev, utc, sc.load_mode, FLOW_PPL_SIM))
 
-    dates = pd.date_range(START_LOCAL, periods=sc.n_days, freq="D").strftime("%Y-%m-%d")
+    dates = pd.date_range(sc.start, periods=sc.n_days, freq="D").strftime("%Y-%m-%d")
     for day, date in enumerate(dates):
         times, g, ta, wind, marks, tr = _weather(rng, date, sc)
         truth += tr
+        t_w = water_c(sc, date)
         nasim.reset()                            # a new day starts with empty buffers
         if pump.tripped or ctrl.C.flow_fault:    # the morning check: a person types PUMP RESET
             pump.clear()
@@ -255,10 +286,10 @@ def run(sc=None):
                             pump.reading(ms, amps)
                             d = pump.service(ms)
                             q, w_el = spray.pump_point(p, d) if d > 0 else (0.0, 0.0)
-                        k_w, q_ev, _ = spray.cooling(p, t_mod, T_WATER_C, q, ta[k - 1], RH_PCT,
+                        k_w, q_ev, _ = spray.cooling(p, t_mod, t_w, q, ta[k - 1], RH_PCT,
                                                      wind[k - 1])
                         t_mod = float(thermal.step(p, t_mod, g[k - 1], ta[k - 1], wind[k - 1],
-                                                   1.0, float(k_w), T_WATER_C, float(q_ev))[0])
+                                                   1.0, float(k_w), t_w, float(q_ev))[0])
                         pulses += q * FLOW_PPL_SIM / 60.0
                         if ctrl.C.active:
                             eid = ctrl.C.ev.id
