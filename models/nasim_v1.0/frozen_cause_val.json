@@ -1,0 +1,169 @@
+{
+  "n_val_alarm_events": 1049,
+  "val_cause_counts": {
+    "non_irradiance": 251,
+    "irradiance": 666,
+    "mixed": 132
+  },
+  "cause_gbt_selected": {
+    "n_estimators": 25,
+    "total_trees": 75,
+    "class_weight": "balanced",
+    "max_depth": 3,
+    "num_leaves": 8
+  },
+  "cause_oof_variant_comparison": [
+    {
+      "n_estimators": 15,
+      "total_trees": 45,
+      "class_weight": "balanced",
+      "val_oof_balanced_accuracy": 0.8408581526111406,
+      "val_oof_accuracy": 0.8665395614871306,
+      "val_oof_macro_f1": 0.8108267843305891,
+      "val_oof_recall_non_irradiance": 0.9123505976095617,
+      "val_oof_recall_irradiance": 0.8753753753753754,
+      "val_oof_recall_mixed": 0.7348484848484849
+    },
+    {
+      "n_estimators": 15,
+      "total_trees": 45,
+      "class_weight": "none",
+      "val_oof_balanced_accuracy": 0.7763873979013421,
+      "val_oof_accuracy": 0.8894184938036225,
+      "val_oof_macro_f1": 0.7938768077887198,
+      "val_oof_recall_non_irradiance": 0.9243027888446215,
+      "val_oof_recall_irradiance": 0.9654654654654654,
+      "val_oof_recall_mixed": 0.4393939393939394
+    },
+    {
+      "n_estimators": 25,
+      "total_trees": 75,
+      "class_weight": "balanced",
+      "val_oof_balanced_accuracy": 0.8443616561146442,
+      "val_oof_accuracy": 0.8732125834127741,
+      "val_oof_macro_f1": 0.8166269707496782,
+      "val_oof_recall_non_irradiance": 0.9123505976095617,
+      "val_oof_recall_irradiance": 0.8858858858858859,
+      "val_oof_recall_mixed": 0.7348484848484849
+    },
+    {
+      "n_estimators": 25,
+      "total_trees": 75,
+      "class_weight": "none",
+      "val_oof_balanced_accuracy": 0.7848134262476892,
+      "val_oof_accuracy": 0.888465204957102,
+      "val_oof_macro_f1": 0.7976825177390721,
+      "val_oof_recall_non_irradiance": 0.9282868525896414,
+      "val_oof_recall_irradiance": 0.9564564564564565,
+      "val_oof_recall_mixed": 0.4696969696969697
+    }
+  ],
+  "cause_feature_importance": [
+    {
+      "feature": "rise_2m",
+      "gain": 22.27,
+      "splits": 8
+    },
+    {
+      "feature": "rise_5m",
+      "gain": 31.06,
+      "splits": 5
+    },
+    {
+      "feature": "rise_10m",
+      "gain": 612.49,
+      "splits": 38
+    },
+    {
+      "feature": "g_change_2m",
+      "gain": 82.37,
+      "splits": 13
+    },
+    {
+      "feature": "g_range_10m",
+      "gain": 1871.09,
+      "splits": 65
+    },
+    {
+      "feature": "kc",
+      "gain": 101.32,
+      "splits": 21
+    },
+    {
+      "feature": "cos_zenith",
+      "gain": 136.3,
+      "splits": 22
+    },
+    {
+      "feature": "excess_per_g",
+      "gain": 137.5,
+      "splits": 28
+    },
+    {
+      "feature": "cusum_d",
+      "gain": 187.56,
+      "splits": 36
+    },
+    {
+      "feature": "cusum_S",
+      "gain": 185.11,
+      "splits": 33
+    },
+    {
+      "feature": "g_now",
+      "gain": 305.54,
+      "splits": 37
+    },
+    {
+      "feature": "dg_2m",
+      "gain": 69.75,
+      "splits": 8
+    },
+    {
+      "feature": "dg_5m",
+      "gain": 88.07,
+      "splits": 12
+    },
+    {
+      "feature": "dg_10m",
+      "gain": 290.14,
+      "splits": 14
+    },
+    {
+      "feature": "g_rise_10m",
+      "gain": 4530.89,
+      "splits": 80
+    },
+    {
+      "feature": "g_drop_10m",
+      "gain": 130.19,
+      "splits": 23
+    },
+    {
+      "feature": "t_excess",
+      "gain": 226.16,
+      "splits": 38
+    },
+    {
+      "feature": "accel_2m_5m",
+      "gain": 42.2,
+      "splits": 8
+    }
+  ],
+  "dg_dt_baseline": {
+    "feature": "dg_2m",
+    "tau_lo": 10.0,
+    "tau_hi": 50.0,
+    "val_in_sample_balanced_accuracy": 0.5681620591979158,
+    "val_oof_balanced_accuracy": 0.5572420482779049,
+    "val_oof_recall_non_irradiance": 0.9482071713147411
+  },
+  "g_rise_10m_diagnostic": {
+    "feature": "g_rise_10m",
+    "tau_lo": 30.0,
+    "tau_hi": 270.0,
+    "val_in_sample_balanced_accuracy": 0.822826085774293,
+    "val_oof_balanced_accuracy": 0.8162285791767864,
+    "val_oof_recall_non_irradiance": 0.852589641434263
+  }
+}

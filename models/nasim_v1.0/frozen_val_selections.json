@@ -1,0 +1,953 @@
+{
+  "val_dates": [
+    "2020-02-01",
+    "2020-07-16",
+    167
+  ],
+  "n_val_valid_spikes": 1114,
+  "n_val_by_cause": {
+    "non_irradiance": 294,
+    "irradiance": 677,
+    "mixed": 143
+  },
+  "oof_folds": [
+    [
+      "2020-02-01",
+      "2020-03-05",
+      34
+    ],
+    [
+      "2020-03-06",
+      "2020-04-08",
+      34
+    ],
+    [
+      "2020-04-09",
+      "2020-05-11",
+      33
+    ],
+    [
+      "2020-05-12",
+      "2020-06-13",
+      33
+    ],
+    [
+      "2020-06-14",
+      "2020-07-16",
+      33
+    ]
+  ],
+  "nasim_selected": {
+    "weighting": "none",
+    "persist": 2
+  },
+  "nasim_oof_variant_comparison": [
+    {
+      "weighting": "sqrt",
+      "persist": 1,
+      "val_oof_02_setting": 0.94,
+      "val_oof_02_FA_per_day": 0.18639609169485155,
+      "val_oof_02_recall": 0.9326750448833034,
+      "val_oof_02_recall_non_irradiance": 0.8537414965986394,
+      "val_oof_02_recall_irradiance": 0.982274741506647,
+      "val_oof_02_lead_min": 1.0,
+      "val_oof_05_recall": 0.9829443447037702,
+      "val_oof_05_recall_non_irradiance": 0.9761904761904762
+    },
+    {
+      "weighting": "sqrt",
+      "persist": 2,
+      "val_oof_02_setting": 0.9,
+      "val_oof_02_FA_per_day": 0.1503194287861706,
+      "val_oof_02_recall": 0.9371633752244165,
+      "val_oof_02_recall_non_irradiance": 0.8435374149659864,
+      "val_oof_02_recall_irradiance": 0.9852289512555391,
+      "val_oof_02_lead_min": 0.0,
+      "val_oof_05_recall": 0.9793536804308797,
+      "val_oof_05_recall_non_irradiance": 0.9523809523809523
+    },
+    {
+      "weighting": "none",
+      "persist": 1,
+      "val_oof_02_setting": 0.9,
+      "val_oof_02_FA_per_day": 0.14430665163472378,
+      "val_oof_02_recall": 0.9192100538599641,
+      "val_oof_02_recall_non_irradiance": 0.826530612244898,
+      "val_oof_02_recall_irradiance": 0.9793205317577548,
+      "val_oof_02_lead_min": 1.0,
+      "val_oof_05_recall": 0.9829443447037702,
+      "val_oof_05_recall_non_irradiance": 0.9727891156462585
+    },
+    {
+      "weighting": "none",
+      "persist": 2,
+      "val_oof_02_setting": 0.81,
+      "val_oof_02_FA_per_day": 0.1984216459977452,
+      "val_oof_02_recall": 0.9416517055655296,
+      "val_oof_02_recall_non_irradiance": 0.8537414965986394,
+      "val_oof_02_recall_irradiance": 0.983751846381093,
+      "val_oof_02_lead_min": 1.0,
+      "val_oof_05_recall": 0.9784560143626571,
+      "val_oof_05_recall_non_irradiance": 0.9523809523809523
+    }
+  ],
+  "nasim_feature_importance": [
+    {
+      "feature": "rise_2m",
+      "gain": 58735.52,
+      "splits": 95
+    },
+    {
+      "feature": "rise_5m",
+      "gain": 76812.04,
+      "splits": 82
+    },
+    {
+      "feature": "rise_10m",
+      "gain": 4241.64,
+      "splits": 57
+    },
+    {
+      "feature": "g_change_2m",
+      "gain": 22450.85,
+      "splits": 123
+    },
+    {
+      "feature": "g_range_10m",
+      "gain": 10169.83,
+      "splits": 86
+    },
+    {
+      "feature": "kc",
+      "gain": 2214.0,
+      "splits": 39
+    },
+    {
+      "feature": "cos_zenith",
+      "gain": 14531.11,
+      "splits": 99
+    },
+    {
+      "feature": "excess_per_g",
+      "gain": 4672.6,
+      "splits": 61
+    },
+    {
+      "feature": "cusum_d",
+      "gain": 463.09,
+      "splits": 13
+    },
+    {
+      "feature": "cusum_S",
+      "gain": 1006.09,
+      "splits": 23
+    }
+  ],
+  "tuning_grid_sizes": {
+    "Threshold (tuned)": 71,
+    "CUSUM": 460,
+    "Short-window slope": 93,
+    "Irradiance step (dG/dt)": 24,
+    "NASIM-GBT": 424
+  },
+  "selections_overall": {
+    "0.05": {
+      "Threshold (tuned)": null,
+      "CUSUM": {
+        "setting": [
+          0.25,
+          2.4
+        ],
+        "val_FA_per_day": 0.036076662908680945,
+        "val_recall": 0.5107719928186715,
+        "val_recall_non_irradiance": 0.12244897959183673,
+        "val_recall_irradiance": 0.7045790251107829,
+        "val_recall_mixed": 0.3916083916083916,
+        "val_F1": 0.6737714624037893,
+        "val_lead_median_min": -1.0
+      },
+      "Short-window slope": {
+        "setting": 1.8,
+        "val_FA_per_day": 0.048102217211574594,
+        "val_recall": 0.47755834829443444,
+        "val_recall_non_irradiance": 0.15306122448979592,
+        "val_recall_irradiance": 0.6691285081240768,
+        "val_recall_mixed": 0.23776223776223776,
+        "val_F1": 0.6432889963724303,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": null,
+      "NASIM-GBT": {
+        "setting": 0.9,
+        "val_FA_per_day": 0.04208944006012777,
+        "val_recall": 0.8204667863554758,
+        "val_recall_non_irradiance": 0.6394557823129252,
+        "val_recall_irradiance": 0.9202363367799113,
+        "val_recall_mixed": 0.7202797202797203,
+        "val_F1": 0.8982800982800982,
+        "val_lead_median_min": 0.0
+      }
+    },
+    "0.1": {
+      "Threshold (tuned)": {
+        "setting": 3.85,
+        "val_FA_per_day": 0.09620443442314919,
+        "val_recall": 0.5385996409335727,
+        "val_recall_non_irradiance": 0.2653061224489796,
+        "val_recall_irradiance": 0.6765140324963073,
+        "val_recall_mixed": 0.44755244755244755,
+        "val_F1": 0.6936416184971098,
+        "val_lead_median_min": -3.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.22,
+          2.0
+        ],
+        "val_FA_per_day": 0.09620443442314919,
+        "val_recall": 0.6714542190305206,
+        "val_recall_non_irradiance": 0.3401360544217687,
+        "val_recall_irradiance": 0.8360413589364845,
+        "val_recall_mixed": 0.5734265734265734,
+        "val_F1": 0.7965921192758254,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.625,
+        "val_FA_per_day": 0.09019165727170236,
+        "val_recall": 0.5682226211849192,
+        "val_recall_non_irradiance": 0.2857142857142857,
+        "val_recall_irradiance": 0.7459379615952733,
+        "val_recall_mixed": 0.3076923076923077,
+        "val_F1": 0.7185017026106697,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": null,
+      "NASIM-GBT": {
+        "setting": 0.87,
+        "val_FA_per_day": 0.08417888012025554,
+        "val_recall": 0.86983842010772,
+        "val_recall_non_irradiance": 0.7312925170068028,
+        "val_recall_irradiance": 0.9527326440177253,
+        "val_recall_mixed": 0.7622377622377622,
+        "val_F1": 0.9241773962804006,
+        "val_lead_median_min": 0.0
+      }
+    },
+    "0.2": {
+      "Threshold (tuned)": {
+        "setting": 3.1,
+        "val_FA_per_day": 0.18038331454340473,
+        "val_recall": 0.8132854578096947,
+        "val_recall_non_irradiance": 0.7585034013605442,
+        "val_recall_irradiance": 0.8301329394387001,
+        "val_recall_mixed": 0.8461538461538461,
+        "val_F1": 0.8839024390243903,
+        "val_lead_median_min": -1.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.22,
+          1.5
+        ],
+        "val_FA_per_day": 0.1984216459977452,
+        "val_recall": 0.8545780969479354,
+        "val_recall_non_irradiance": 0.6938775510204082,
+        "val_recall_irradiance": 0.9453471196454948,
+        "val_recall_mixed": 0.7552447552447552,
+        "val_F1": 0.9070986183897094,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.5,
+        "val_FA_per_day": 0.16835776024051108,
+        "val_recall": 0.6481149012567325,
+        "val_recall_non_irradiance": 0.4217687074829932,
+        "val_recall_irradiance": 0.8005908419497785,
+        "val_recall_mixed": 0.3916083916083916,
+        "val_F1": 0.7746781115879828,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 525.0,
+        "val_FA_per_day": 0.18038331454340473,
+        "val_recall": 0.16337522441651706,
+        "val_recall_non_irradiance": 0.0,
+        "val_recall_irradiance": 0.26440177252584934,
+        "val_recall_mixed": 0.02097902097902098,
+        "val_F1": 0.2745098039215686,
+        "val_lead_median_min": 1.5
+      },
+      "NASIM-GBT": {
+        "setting": 0.81,
+        "val_FA_per_day": 0.1984216459977452,
+        "val_recall": 0.9416517055655296,
+        "val_recall_non_irradiance": 0.8537414965986394,
+        "val_recall_irradiance": 0.983751846381093,
+        "val_recall_mixed": 0.9230769230769231,
+        "val_F1": 0.9553734061930783,
+        "val_lead_median_min": 1.0
+      }
+    },
+    "0.5": {
+      "Threshold (tuned)": {
+        "setting": 2.65,
+        "val_FA_per_day": 0.48703494926719276,
+        "val_recall": 0.8994614003590664,
+        "val_recall_non_irradiance": 0.9183673469387755,
+        "val_recall_irradiance": 0.8729689807976366,
+        "val_recall_mixed": 0.986013986013986,
+        "val_F1": 0.9121529358215749,
+        "val_lead_median_min": 0.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.18,
+          1.4
+        ],
+        "val_FA_per_day": 0.4930477264186396,
+        "val_recall": 0.9829443447037702,
+        "val_recall_non_irradiance": 0.9659863945578231,
+        "val_recall_irradiance": 0.9896602658788775,
+        "val_recall_mixed": 0.986013986013986,
+        "val_F1": 0.9559144478393714,
+        "val_lead_median_min": 1.0
+      },
+      "Short-window slope": {
+        "setting": 1.325,
+        "val_FA_per_day": 0.4509582863585118,
+        "val_recall": 0.7540394973070018,
+        "val_recall_non_irradiance": 0.6020408163265306,
+        "val_recall_irradiance": 0.8714918759231906,
+        "val_recall_mixed": 0.5104895104895105,
+        "val_F1": 0.8279940857565303,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 400.0,
+        "val_FA_per_day": 0.4208944006012777,
+        "val_recall": 0.2459605026929982,
+        "val_recall_non_irradiance": 0.003401360544217687,
+        "val_recall_irradiance": 0.39438700147710487,
+        "val_recall_mixed": 0.04195804195804196,
+        "val_F1": 0.3758573388203018,
+        "val_lead_median_min": 2.0
+      },
+      "NASIM-GBT": {
+        "setting": 0.69,
+        "val_FA_per_day": 0.4990605035700864,
+        "val_recall": 0.9784560143626571,
+        "val_recall_non_irradiance": 0.9523809523809523,
+        "val_recall_irradiance": 0.9926144756277696,
+        "val_recall_mixed": 0.965034965034965,
+        "val_F1": 0.9532138172278094,
+        "val_lead_median_min": 1.0
+      }
+    },
+    "1": {
+      "Threshold (tuned)": {
+        "setting": 2.35,
+        "val_FA_per_day": 0.9379932356257046,
+        "val_recall": 0.9156193895870736,
+        "val_recall_non_irradiance": 0.9421768707482994,
+        "val_recall_irradiance": 0.8877400295420975,
+        "val_recall_mixed": 0.993006993006993,
+        "val_F1": 0.890829694323144,
+        "val_lead_median_min": 0.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.2,
+          1.0
+        ],
+        "val_FA_per_day": 0.9981210071401728,
+        "val_recall": 0.9973070017953322,
+        "val_recall_non_irradiance": 1.0,
+        "val_recall_irradiance": 0.9955686853766618,
+        "val_recall_mixed": 1.0,
+        "val_F1": 0.929318276871602,
+        "val_lead_median_min": 2.0
+      },
+      "Short-window slope": {
+        "setting": 1.225,
+        "val_FA_per_day": 0.9019165727170236,
+        "val_recall": 0.8132854578096947,
+        "val_recall_non_irradiance": 0.7142857142857143,
+        "val_recall_irradiance": 0.9054652880354506,
+        "val_recall_mixed": 0.5804195804195804,
+        "val_F1": 0.8350230414746543,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 275.0,
+        "val_FA_per_day": 0.9680571213829388,
+        "val_recall": 0.3877917414721723,
+        "val_recall_non_irradiance": 0.006802721088435374,
+        "val_recall_irradiance": 0.6085672082717873,
+        "val_recall_mixed": 0.1258741258741259,
+        "val_F1": 0.5061511423550088,
+        "val_lead_median_min": 2.0
+      },
+      "NASIM-GBT": {
+        "setting": 0.55,
+        "val_FA_per_day": 0.9800826756858324,
+        "val_recall": 0.9919210053859964,
+        "val_recall_non_irradiance": 0.9897959183673469,
+        "val_recall_irradiance": 0.9926144756277696,
+        "val_recall_mixed": 0.993006993006993,
+        "val_F1": 0.927791771620487,
+        "val_lead_median_min": 2.0
+      }
+    }
+  },
+  "selections_non_irradiance": {
+    "0.05": {
+      "Threshold (tuned)": null,
+      "CUSUM": {
+        "setting": [
+          0.2,
+          3.0
+        ],
+        "val_FA_per_day": 0.04208944006012777,
+        "val_recall": 0.49281867145421904,
+        "val_recall_non_irradiance": 0.1292517006802721,
+        "val_recall_irradiance": 0.6587887740029542,
+        "val_recall_mixed": 0.45454545454545453,
+        "val_F1": 0.6574850299401198,
+        "val_lead_median_min": -1.0
+      },
+      "Short-window slope": {
+        "setting": 1.8,
+        "val_FA_per_day": 0.048102217211574594,
+        "val_recall": 0.47755834829443444,
+        "val_recall_non_irradiance": 0.15306122448979592,
+        "val_recall_irradiance": 0.6691285081240768,
+        "val_recall_mixed": 0.23776223776223776,
+        "val_F1": 0.6432889963724303,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": null,
+      "NASIM-GBT": {
+        "setting": 0.9,
+        "val_FA_per_day": 0.04208944006012777,
+        "val_recall": 0.8204667863554758,
+        "val_recall_non_irradiance": 0.6394557823129252,
+        "val_recall_irradiance": 0.9202363367799113,
+        "val_recall_mixed": 0.7202797202797203,
+        "val_F1": 0.8982800982800982,
+        "val_lead_median_min": 0.0
+      }
+    },
+    "0.1": {
+      "Threshold (tuned)": {
+        "setting": 3.85,
+        "val_FA_per_day": 0.09620443442314919,
+        "val_recall": 0.5385996409335727,
+        "val_recall_non_irradiance": 0.2653061224489796,
+        "val_recall_irradiance": 0.6765140324963073,
+        "val_recall_mixed": 0.44755244755244755,
+        "val_F1": 0.6936416184971098,
+        "val_lead_median_min": -3.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.25,
+          1.75
+        ],
+        "val_FA_per_day": 0.08417888012025554,
+        "val_recall": 0.6651705565529623,
+        "val_recall_non_irradiance": 0.35034013605442177,
+        "val_recall_irradiance": 0.8404726735598228,
+        "val_recall_mixed": 0.4825174825174825,
+        "val_F1": 0.7929373996789726,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.625,
+        "val_FA_per_day": 0.09019165727170236,
+        "val_recall": 0.5682226211849192,
+        "val_recall_non_irradiance": 0.2857142857142857,
+        "val_recall_irradiance": 0.7459379615952733,
+        "val_recall_mixed": 0.3076923076923077,
+        "val_F1": 0.7185017026106697,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": null,
+      "NASIM-GBT": {
+        "setting": 0.87,
+        "val_FA_per_day": 0.08417888012025554,
+        "val_recall": 0.86983842010772,
+        "val_recall_non_irradiance": 0.7312925170068028,
+        "val_recall_irradiance": 0.9527326440177253,
+        "val_recall_mixed": 0.7622377622377622,
+        "val_F1": 0.9241773962804006,
+        "val_lead_median_min": 0.0
+      }
+    },
+    "0.2": {
+      "Threshold (tuned)": {
+        "setting": 3.1,
+        "val_FA_per_day": 0.18038331454340473,
+        "val_recall": 0.8132854578096947,
+        "val_recall_non_irradiance": 0.7585034013605442,
+        "val_recall_irradiance": 0.8301329394387001,
+        "val_recall_mixed": 0.8461538461538461,
+        "val_F1": 0.8839024390243903,
+        "val_lead_median_min": -1.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.22,
+          1.5
+        ],
+        "val_FA_per_day": 0.1984216459977452,
+        "val_recall": 0.8545780969479354,
+        "val_recall_non_irradiance": 0.6938775510204082,
+        "val_recall_irradiance": 0.9453471196454948,
+        "val_recall_mixed": 0.7552447552447552,
+        "val_F1": 0.9070986183897094,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.5,
+        "val_FA_per_day": 0.16835776024051108,
+        "val_recall": 0.6481149012567325,
+        "val_recall_non_irradiance": 0.4217687074829932,
+        "val_recall_irradiance": 0.8005908419497785,
+        "val_recall_mixed": 0.3916083916083916,
+        "val_F1": 0.7746781115879828,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 525.0,
+        "val_FA_per_day": 0.18038331454340473,
+        "val_recall": 0.16337522441651706,
+        "val_recall_non_irradiance": 0.0,
+        "val_recall_irradiance": 0.26440177252584934,
+        "val_recall_mixed": 0.02097902097902098,
+        "val_F1": 0.2745098039215686,
+        "val_lead_median_min": 1.5
+      },
+      "NASIM-GBT": {
+        "setting": 0.81,
+        "val_FA_per_day": 0.1984216459977452,
+        "val_recall": 0.9416517055655296,
+        "val_recall_non_irradiance": 0.8537414965986394,
+        "val_recall_irradiance": 0.983751846381093,
+        "val_recall_mixed": 0.9230769230769231,
+        "val_F1": 0.9553734061930783,
+        "val_lead_median_min": 1.0
+      }
+    },
+    "0.5": {
+      "Threshold (tuned)": {
+        "setting": 2.65,
+        "val_FA_per_day": 0.48703494926719276,
+        "val_recall": 0.8994614003590664,
+        "val_recall_non_irradiance": 0.9183673469387755,
+        "val_recall_irradiance": 0.8729689807976366,
+        "val_recall_mixed": 0.986013986013986,
+        "val_F1": 0.9121529358215749,
+        "val_lead_median_min": 0.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.18,
+          1.4
+        ],
+        "val_FA_per_day": 0.4930477264186396,
+        "val_recall": 0.9829443447037702,
+        "val_recall_non_irradiance": 0.9659863945578231,
+        "val_recall_irradiance": 0.9896602658788775,
+        "val_recall_mixed": 0.986013986013986,
+        "val_F1": 0.9559144478393714,
+        "val_lead_median_min": 1.0
+      },
+      "Short-window slope": {
+        "setting": 1.325,
+        "val_FA_per_day": 0.4509582863585118,
+        "val_recall": 0.7540394973070018,
+        "val_recall_non_irradiance": 0.6020408163265306,
+        "val_recall_irradiance": 0.8714918759231906,
+        "val_recall_mixed": 0.5104895104895105,
+        "val_F1": 0.8279940857565303,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 400.0,
+        "val_FA_per_day": 0.4208944006012777,
+        "val_recall": 0.2459605026929982,
+        "val_recall_non_irradiance": 0.003401360544217687,
+        "val_recall_irradiance": 0.39438700147710487,
+        "val_recall_mixed": 0.04195804195804196,
+        "val_F1": 0.3758573388203018,
+        "val_lead_median_min": 2.0
+      },
+      "NASIM-GBT": {
+        "setting": 0.69,
+        "val_FA_per_day": 0.4990605035700864,
+        "val_recall": 0.9784560143626571,
+        "val_recall_non_irradiance": 0.9523809523809523,
+        "val_recall_irradiance": 0.9926144756277696,
+        "val_recall_mixed": 0.965034965034965,
+        "val_F1": 0.9532138172278094,
+        "val_lead_median_min": 1.0
+      }
+    },
+    "1": {
+      "Threshold (tuned)": {
+        "setting": 2.35,
+        "val_FA_per_day": 0.9379932356257046,
+        "val_recall": 0.9156193895870736,
+        "val_recall_non_irradiance": 0.9421768707482994,
+        "val_recall_irradiance": 0.8877400295420975,
+        "val_recall_mixed": 0.993006993006993,
+        "val_F1": 0.890829694323144,
+        "val_lead_median_min": 0.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.2,
+          1.0
+        ],
+        "val_FA_per_day": 0.9981210071401728,
+        "val_recall": 0.9973070017953322,
+        "val_recall_non_irradiance": 1.0,
+        "val_recall_irradiance": 0.9955686853766618,
+        "val_recall_mixed": 1.0,
+        "val_F1": 0.929318276871602,
+        "val_lead_median_min": 2.0
+      },
+      "Short-window slope": {
+        "setting": 1.225,
+        "val_FA_per_day": 0.9019165727170236,
+        "val_recall": 0.8132854578096947,
+        "val_recall_non_irradiance": 0.7142857142857143,
+        "val_recall_irradiance": 0.9054652880354506,
+        "val_recall_mixed": 0.5804195804195804,
+        "val_F1": 0.8350230414746543,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 275.0,
+        "val_FA_per_day": 0.9680571213829388,
+        "val_recall": 0.3877917414721723,
+        "val_recall_non_irradiance": 0.006802721088435374,
+        "val_recall_irradiance": 0.6085672082717873,
+        "val_recall_mixed": 0.1258741258741259,
+        "val_F1": 0.5061511423550088,
+        "val_lead_median_min": 2.0
+      },
+      "NASIM-GBT": {
+        "setting": 0.55,
+        "val_FA_per_day": 0.9800826756858324,
+        "val_recall": 0.9919210053859964,
+        "val_recall_non_irradiance": 0.9897959183673469,
+        "val_recall_irradiance": 0.9926144756277696,
+        "val_recall_mixed": 0.993006993006993,
+        "val_F1": 0.927791771620487,
+        "val_lead_median_min": 2.0
+      }
+    }
+  },
+  "selections_irradiance": {
+    "0.05": {
+      "Threshold (tuned)": null,
+      "CUSUM": {
+        "setting": [
+          0.3,
+          2.0
+        ],
+        "val_FA_per_day": 0.048102217211574594,
+        "val_recall": 0.5026929982046678,
+        "val_recall_non_irradiance": 0.11904761904761904,
+        "val_recall_irradiance": 0.7104874446085672,
+        "val_recall_mixed": 0.3076923076923077,
+        "val_F1": 0.6658739595719381,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.8,
+        "val_FA_per_day": 0.048102217211574594,
+        "val_recall": 0.47755834829443444,
+        "val_recall_non_irradiance": 0.15306122448979592,
+        "val_recall_irradiance": 0.6691285081240768,
+        "val_recall_mixed": 0.23776223776223776,
+        "val_F1": 0.6432889963724303,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": null,
+      "NASIM-GBT": {
+        "setting": 0.9,
+        "val_FA_per_day": 0.04208944006012777,
+        "val_recall": 0.8204667863554758,
+        "val_recall_non_irradiance": 0.6394557823129252,
+        "val_recall_irradiance": 0.9202363367799113,
+        "val_recall_mixed": 0.7202797202797203,
+        "val_F1": 0.8982800982800982,
+        "val_lead_median_min": 0.0
+      }
+    },
+    "0.1": {
+      "Threshold (tuned)": {
+        "setting": 3.85,
+        "val_FA_per_day": 0.09620443442314919,
+        "val_recall": 0.5385996409335727,
+        "val_recall_non_irradiance": 0.2653061224489796,
+        "val_recall_irradiance": 0.6765140324963073,
+        "val_recall_mixed": 0.44755244755244755,
+        "val_F1": 0.6936416184971098,
+        "val_lead_median_min": -3.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.25,
+          1.75
+        ],
+        "val_FA_per_day": 0.08417888012025554,
+        "val_recall": 0.6651705565529623,
+        "val_recall_non_irradiance": 0.35034013605442177,
+        "val_recall_irradiance": 0.8404726735598228,
+        "val_recall_mixed": 0.4825174825174825,
+        "val_F1": 0.7929373996789726,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.625,
+        "val_FA_per_day": 0.09019165727170236,
+        "val_recall": 0.5682226211849192,
+        "val_recall_non_irradiance": 0.2857142857142857,
+        "val_recall_irradiance": 0.7459379615952733,
+        "val_recall_mixed": 0.3076923076923077,
+        "val_F1": 0.7185017026106697,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": null,
+      "NASIM-GBT": {
+        "setting": 0.87,
+        "val_FA_per_day": 0.08417888012025554,
+        "val_recall": 0.86983842010772,
+        "val_recall_non_irradiance": 0.7312925170068028,
+        "val_recall_irradiance": 0.9527326440177253,
+        "val_recall_mixed": 0.7622377622377622,
+        "val_F1": 0.9241773962804006,
+        "val_lead_median_min": 0.0
+      }
+    },
+    "0.2": {
+      "Threshold (tuned)": {
+        "setting": 3.1,
+        "val_FA_per_day": 0.18038331454340473,
+        "val_recall": 0.8132854578096947,
+        "val_recall_non_irradiance": 0.7585034013605442,
+        "val_recall_irradiance": 0.8301329394387001,
+        "val_recall_mixed": 0.8461538461538461,
+        "val_F1": 0.8839024390243903,
+        "val_lead_median_min": -1.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.22,
+          1.5
+        ],
+        "val_FA_per_day": 0.1984216459977452,
+        "val_recall": 0.8545780969479354,
+        "val_recall_non_irradiance": 0.6938775510204082,
+        "val_recall_irradiance": 0.9453471196454948,
+        "val_recall_mixed": 0.7552447552447552,
+        "val_F1": 0.9070986183897094,
+        "val_lead_median_min": 0.0
+      },
+      "Short-window slope": {
+        "setting": 1.5,
+        "val_FA_per_day": 0.16835776024051108,
+        "val_recall": 0.6481149012567325,
+        "val_recall_non_irradiance": 0.4217687074829932,
+        "val_recall_irradiance": 0.8005908419497785,
+        "val_recall_mixed": 0.3916083916083916,
+        "val_F1": 0.7746781115879828,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 525.0,
+        "val_FA_per_day": 0.18038331454340473,
+        "val_recall": 0.16337522441651706,
+        "val_recall_non_irradiance": 0.0,
+        "val_recall_irradiance": 0.26440177252584934,
+        "val_recall_mixed": 0.02097902097902098,
+        "val_F1": 0.2745098039215686,
+        "val_lead_median_min": 1.5
+      },
+      "NASIM-GBT": {
+        "setting": 0.81,
+        "val_FA_per_day": 0.1984216459977452,
+        "val_recall": 0.9416517055655296,
+        "val_recall_non_irradiance": 0.8537414965986394,
+        "val_recall_irradiance": 0.983751846381093,
+        "val_recall_mixed": 0.9230769230769231,
+        "val_F1": 0.9553734061930783,
+        "val_lead_median_min": 1.0
+      }
+    },
+    "0.5": {
+      "Threshold (tuned)": {
+        "setting": 2.65,
+        "val_FA_per_day": 0.48703494926719276,
+        "val_recall": 0.8994614003590664,
+        "val_recall_non_irradiance": 0.9183673469387755,
+        "val_recall_irradiance": 0.8729689807976366,
+        "val_recall_mixed": 0.986013986013986,
+        "val_F1": 0.9121529358215749,
+        "val_lead_median_min": 0.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.18,
+          1.4
+        ],
+        "val_FA_per_day": 0.4930477264186396,
+        "val_recall": 0.9829443447037702,
+        "val_recall_non_irradiance": 0.9659863945578231,
+        "val_recall_irradiance": 0.9896602658788775,
+        "val_recall_mixed": 0.986013986013986,
+        "val_F1": 0.9559144478393714,
+        "val_lead_median_min": 1.0
+      },
+      "Short-window slope": {
+        "setting": 1.325,
+        "val_FA_per_day": 0.4509582863585118,
+        "val_recall": 0.7540394973070018,
+        "val_recall_non_irradiance": 0.6020408163265306,
+        "val_recall_irradiance": 0.8714918759231906,
+        "val_recall_mixed": 0.5104895104895105,
+        "val_F1": 0.8279940857565303,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 400.0,
+        "val_FA_per_day": 0.4208944006012777,
+        "val_recall": 0.2459605026929982,
+        "val_recall_non_irradiance": 0.003401360544217687,
+        "val_recall_irradiance": 0.39438700147710487,
+        "val_recall_mixed": 0.04195804195804196,
+        "val_F1": 0.3758573388203018,
+        "val_lead_median_min": 2.0
+      },
+      "NASIM-GBT": {
+        "setting": 0.69,
+        "val_FA_per_day": 0.4990605035700864,
+        "val_recall": 0.9784560143626571,
+        "val_recall_non_irradiance": 0.9523809523809523,
+        "val_recall_irradiance": 0.9926144756277696,
+        "val_recall_mixed": 0.965034965034965,
+        "val_F1": 0.9532138172278094,
+        "val_lead_median_min": 1.0
+      }
+    },
+    "1": {
+      "Threshold (tuned)": {
+        "setting": 2.35,
+        "val_FA_per_day": 0.9379932356257046,
+        "val_recall": 0.9156193895870736,
+        "val_recall_non_irradiance": 0.9421768707482994,
+        "val_recall_irradiance": 0.8877400295420975,
+        "val_recall_mixed": 0.993006993006993,
+        "val_F1": 0.890829694323144,
+        "val_lead_median_min": 0.0
+      },
+      "CUSUM": {
+        "setting": [
+          0.2,
+          1.0
+        ],
+        "val_FA_per_day": 0.9981210071401728,
+        "val_recall": 0.9973070017953322,
+        "val_recall_non_irradiance": 1.0,
+        "val_recall_irradiance": 0.9955686853766618,
+        "val_recall_mixed": 1.0,
+        "val_F1": 0.929318276871602,
+        "val_lead_median_min": 2.0
+      },
+      "Short-window slope": {
+        "setting": 1.225,
+        "val_FA_per_day": 0.9019165727170236,
+        "val_recall": 0.8132854578096947,
+        "val_recall_non_irradiance": 0.7142857142857143,
+        "val_recall_irradiance": 0.9054652880354506,
+        "val_recall_mixed": 0.5804195804195804,
+        "val_F1": 0.8350230414746543,
+        "val_lead_median_min": 1.0
+      },
+      "Irradiance step (dG/dt)": {
+        "setting": 275.0,
+        "val_FA_per_day": 0.9680571213829388,
+        "val_recall": 0.3877917414721723,
+        "val_recall_non_irradiance": 0.006802721088435374,
+        "val_recall_irradiance": 0.6085672082717873,
+        "val_recall_mixed": 0.1258741258741259,
+        "val_F1": 0.5061511423550088,
+        "val_lead_median_min": 2.0
+      },
+      "NASIM-GBT": {
+        "setting": 0.57,
+        "val_FA_per_day": 0.9139421270199173,
+        "val_recall": 0.9910233393177738,
+        "val_recall_non_irradiance": 0.9829931972789115,
+        "val_recall_irradiance": 0.9940915805022157,
+        "val_recall_mixed": 0.993006993006993,
+        "val_F1": 0.9316455696202531,
+        "val_lead_median_min": 2.0
+      }
+    }
+  },
+  "selections_best_f1": {
+    "Threshold (tuned)": {
+      "setting": 2.8,
+      "val_FA_per_day": 0.3487410747839158,
+      "val_recall": 0.8886894075403949,
+      "val_recall_non_irradiance": 0.9013605442176871,
+      "val_recall_irradiance": 0.8641063515509602,
+      "val_F1": 0.9158186864014801,
+      "val_lead_median_min": 0.0
+    },
+    "CUSUM": {
+      "setting": [
+        0.18,
+        1.4
+      ],
+      "val_FA_per_day": 0.4930477264186396,
+      "val_recall": 0.9829443447037702,
+      "val_recall_non_irradiance": 0.9659863945578231,
+      "val_recall_irradiance": 0.9896602658788775,
+      "val_F1": 0.9559144478393714,
+      "val_lead_median_min": 1.0
+    },
+    "Short-window slope": {
+      "setting": 1.175,
+      "val_FA_per_day": 1.1905298759864713,
+      "val_recall": 0.8473967684021544,
+      "val_recall_non_irradiance": 0.7721088435374149,
+      "val_recall_irradiance": 0.9231905465288035,
+      "val_F1": 0.8368794326241135,
+      "val_lead_median_min": 1.0
+    },
+    "Irradiance step (dG/dt)": {
+      "setting": 150.0,
+      "val_FA_per_day": 2.357008643367155,
+      "val_recall": 0.4982046678635548,
+      "val_recall_non_irradiance": 0.013605442176870748,
+      "val_recall_irradiance": 0.7621861152141802,
+      "val_F1": 0.5385735080058225,
+      "val_lead_median_min": 3.0
+    },
+    "NASIM-GBT": {
+      "setting": 0.78,
+      "val_FA_per_day": 0.2705749718151071,
+      "val_recall": 0.9551166965888689,
+      "val_recall_non_irradiance": 0.891156462585034,
+      "val_recall_irradiance": 0.9881831610044313,
+      "val_F1": 0.9572649572649572,
+      "val_lead_median_min": 1.0
+    }
+  }
+}

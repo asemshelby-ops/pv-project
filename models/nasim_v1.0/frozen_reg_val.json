@@ -1,0 +1,375 @@
+{
+  "n_val_alarm_events": 1049,
+  "targets": {
+    "remaining_rise_C": {
+      "model_file": "size_gbt_sandia.txt",
+      "selected": {
+        "n_estimators": 30,
+        "objective": "regression_l1",
+        "max_depth": 3,
+        "num_leaves": 8,
+        "val_oof_MAE": 2.5408399959420613
+      },
+      "oof_variant_comparison": [
+        {
+          "n_estimators": 15,
+          "objective": "regression_l1",
+          "val_oof_MAE": 2.6325051524694354,
+          "val_oof_RMSE": 4.142674474221354
+        },
+        {
+          "n_estimators": 15,
+          "objective": "regression",
+          "val_oof_MAE": 2.787229895066573,
+          "val_oof_RMSE": 3.9488577201250252
+        },
+        {
+          "n_estimators": 30,
+          "objective": "regression_l1",
+          "val_oof_MAE": 2.5408399959420613,
+          "val_oof_RMSE": 4.018452195736404
+        },
+        {
+          "n_estimators": 30,
+          "objective": "regression",
+          "val_oof_MAE": 2.6661096704940093,
+          "val_oof_RMSE": 3.843926446015734
+        }
+      ],
+      "feature_importance": [
+        {
+          "feature": "rise_2m",
+          "gain": 121.47,
+          "splits": 13
+        },
+        {
+          "feature": "rise_5m",
+          "gain": 198.05,
+          "splits": 13
+        },
+        {
+          "feature": "rise_10m",
+          "gain": 77.78,
+          "splits": 7
+        },
+        {
+          "feature": "g_change_2m",
+          "gain": 269.47,
+          "splits": 10
+        },
+        {
+          "feature": "g_range_10m",
+          "gain": 310.0,
+          "splits": 7
+        },
+        {
+          "feature": "kc",
+          "gain": 244.65,
+          "splits": 20
+        },
+        {
+          "feature": "cos_zenith",
+          "gain": 79.75,
+          "splits": 10
+        },
+        {
+          "feature": "excess_per_g",
+          "gain": 86.66,
+          "splits": 9
+        },
+        {
+          "feature": "cusum_d",
+          "gain": 50.8,
+          "splits": 7
+        },
+        {
+          "feature": "cusum_S",
+          "gain": 131.47,
+          "splits": 12
+        },
+        {
+          "feature": "g_now",
+          "gain": 156.54,
+          "splits": 10
+        },
+        {
+          "feature": "dg_2m",
+          "gain": 57.52,
+          "splits": 5
+        },
+        {
+          "feature": "dg_5m",
+          "gain": 580.44,
+          "splits": 17
+        },
+        {
+          "feature": "dg_10m",
+          "gain": 245.17,
+          "splits": 18
+        },
+        {
+          "feature": "g_rise_10m",
+          "gain": 102.29,
+          "splits": 4
+        },
+        {
+          "feature": "g_drop_10m",
+          "gain": 76.41,
+          "splits": 5
+        },
+        {
+          "feature": "t_excess",
+          "gain": 561.58,
+          "splits": 15
+        },
+        {
+          "feature": "accel_2m_5m",
+          "gain": 47.87,
+          "splits": 6
+        }
+      ],
+      "gbt_conformal_80": {
+        "global": [
+          -2.500095877837728,
+          5.8127848562799365
+        ],
+        "by_pred_cause": {
+          "non_irradiance": [
+            -1.2507152797766552,
+            1.763740846436124
+          ],
+          "irradiance": [
+            -2.8669028139221897,
+            6.320794051221053
+          ],
+          "mixed": [
+            -2.785501209074654,
+            8.599988115697933
+          ]
+        }
+      },
+      "val_median_baseline": {
+        "value": 2.569580078125,
+        "conformal_80": {
+          "global": [
+            -2.3662109375,
+            7.902587890625
+          ],
+          "by_pred_cause": {}
+        },
+        "val_MAE": 3.1595637027824117
+      },
+      "linear_l1_baseline": {
+        "feature": "rise_2m",
+        "intercept": 0.5027509258750945,
+        "slope": 1.3081438158930734,
+        "conformal_80": {
+          "global": [
+            -2.413295493026263,
+            7.353677324982943
+          ],
+          "by_pred_cause": {}
+        },
+        "val_oof_MAE": 3.0355043142832887
+      },
+      "linear_ols_sensitivity": {
+        "feature": "rise_2m",
+        "intercept": 2.4463371199330792,
+        "slope": 1.0112346765235778,
+        "conformal_80": {
+          "global": [
+            -3.7644449748645163,
+            6.098997942943728
+          ],
+          "by_pred_cause": {}
+        },
+        "val_oof_MAE": 3.273655630257198
+      }
+    },
+    "time_to_peak_min": {
+      "model_file": "time_gbt_sandia.txt",
+      "selected": {
+        "n_estimators": 30,
+        "objective": "regression_l1",
+        "max_depth": 3,
+        "num_leaves": 8,
+        "val_oof_MAE": 7.101918578183996
+      },
+      "oof_variant_comparison": [
+        {
+          "n_estimators": 15,
+          "objective": "regression_l1",
+          "val_oof_MAE": 7.192138918063239,
+          "val_oof_RMSE": 14.072000853131401
+        },
+        {
+          "n_estimators": 15,
+          "objective": "regression",
+          "val_oof_MAE": 7.604947528602065,
+          "val_oof_RMSE": 12.657556502446123
+        },
+        {
+          "n_estimators": 30,
+          "objective": "regression_l1",
+          "val_oof_MAE": 7.101918578183996,
+          "val_oof_RMSE": 13.894755022953216
+        },
+        {
+          "n_estimators": 30,
+          "objective": "regression",
+          "val_oof_MAE": 7.525169455399693,
+          "val_oof_RMSE": 12.567062917895807
+        }
+      ],
+      "feature_importance": [
+        {
+          "feature": "rise_2m",
+          "gain": 92.48,
+          "splits": 11
+        },
+        {
+          "feature": "rise_5m",
+          "gain": 168.02,
+          "splits": 14
+        },
+        {
+          "feature": "rise_10m",
+          "gain": 158.78,
+          "splits": 18
+        },
+        {
+          "feature": "g_change_2m",
+          "gain": 42.87,
+          "splits": 4
+        },
+        {
+          "feature": "g_range_10m",
+          "gain": 73.11,
+          "splits": 7
+        },
+        {
+          "feature": "kc",
+          "gain": 212.7,
+          "splits": 22
+        },
+        {
+          "feature": "cos_zenith",
+          "gain": 132.78,
+          "splits": 17
+        },
+        {
+          "feature": "excess_per_g",
+          "gain": 27.66,
+          "splits": 3
+        },
+        {
+          "feature": "cusum_d",
+          "gain": 70.34,
+          "splits": 11
+        },
+        {
+          "feature": "cusum_S",
+          "gain": 91.53,
+          "splits": 9
+        },
+        {
+          "feature": "g_now",
+          "gain": 55.62,
+          "splits": 5
+        },
+        {
+          "feature": "dg_2m",
+          "gain": 19.67,
+          "splits": 3
+        },
+        {
+          "feature": "dg_5m",
+          "gain": 112.55,
+          "splits": 10
+        },
+        {
+          "feature": "dg_10m",
+          "gain": 118.9,
+          "splits": 16
+        },
+        {
+          "feature": "g_rise_10m",
+          "gain": 90.91,
+          "splits": 10
+        },
+        {
+          "feature": "g_drop_10m",
+          "gain": 169.26,
+          "splits": 15
+        },
+        {
+          "feature": "t_excess",
+          "gain": 610.18,
+          "splits": 20
+        },
+        {
+          "feature": "accel_2m_5m",
+          "gain": 43.68,
+          "splits": 6
+        }
+      ],
+      "gbt_conformal_80": {
+        "global": [
+          -6.060704727076846,
+          14.242137447857093
+        ],
+        "by_pred_cause": {
+          "non_irradiance": [
+            -4.376245135923028,
+            9.119713043277063
+          ],
+          "irradiance": [
+            -6.445841025630804,
+            11.752563037069159
+          ],
+          "mixed": [
+            -6.876132630267316,
+            32.02930149176996
+          ]
+        }
+      },
+      "val_median_baseline": {
+        "value": 7.0,
+        "conformal_80": {
+          "global": [
+            -6.0,
+            15.0
+          ],
+          "by_pred_cause": {}
+        },
+        "val_MAE": 7.676835081029552
+      },
+      "linear_l1_baseline": {
+        "feature": "rise_2m",
+        "intercept": 6.376554950162978,
+        "slope": 0.36716028063450035,
+        "conformal_80": {
+          "global": [
+            -6.129411361032219,
+            14.93194176792381
+          ],
+          "by_pred_cause": {}
+        },
+        "val_oof_MAE": 7.710091319887108
+      },
+      "linear_ols_sensitivity": {
+        "feature": "rise_2m",
+        "intercept": 13.461203714515781,
+        "slope": -1.6450806741428332,
+        "conformal_80": {
+          "global": [
+            -10.129523743902295,
+            11.870324303618844
+          ],
+          "by_pred_cause": {}
+        },
+        "val_oof_MAE": 8.604438721596406
+      }
+    }
+  }
+}

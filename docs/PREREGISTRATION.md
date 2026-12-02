@@ -342,3 +342,57 @@ Whole-day percentile bootstrap (`n = 2000`, `seed = 0`) over the `168` held-out 
   3. **`alarm → peak` (min):** `(t_peak - t_alarm)` in minutes (positive = remaining climb time before peak; negative down to `-2 min` = alarm fired in post-peak grace window).
   4. **`fraction of rise still to come at alarm`:** `0.0` if `t_alarm >= t_peak` (spike already peaked), else `clip((T_mod(t_peak) - T_mod(t_alarm)) / (T_mod(t_peak) - T_mod(t_onset)), 0, 1)`.
 - **Reporting format:** Report BOTH (i) all spikes detected by each detector (with detection counts `n / N`) and (ii) the **paired mutually-detected subset** (`NASIM ∩ CUSUM`, with paired median difference and 95% whole-day bootstrap CI) so recall differences do not confound timing comparisons, plus the fraction of post-peak grace-window alarms (`t_alarm > t_peak`).
+
+---
+
+## 11. Prospective Makkah Field Evaluation (`nasim-v1.0` Freeze)
+
+**Date frozen:** `2026-12-02` (frozen on branch `nasim-v1-freeze` and tagged as annotated git tag **`nasim-v1.0`**, **prior to ingesting any Makkah outdoor field deployment data**)  
+**Status:** Prospective confirmatory pre-registration for our `100 W` monocrystalline c-Si rooftop stand in Makkah (`21.42° N`, `39.83° E`, `277 m`, `Asia/Riyadh` UTC+3). All model weights, C exports, operating points, and approximate conformal constants below are **bit-frozen at tag `nasim-v1.0`** before Makkah field data are evaluated.
+
+### 11.1 Frozen `nasim-v1.0` Model Files and SHA-256 Checksums
+
+All deployed artifacts are stored with LF line endings under `models/nasim_v1.0/` (manifest: `models/nasim_v1.0/SHA256SUMS.txt`). **`Time-GBT` is explicitly excluded** from `nasim-v1.0` (negative result in [CAUSE_SIZE_SANDIA.md](CAUSE_SIZE_SANDIA.md); the controller uses fixed short closed-loop spray pulses instead).
+
+| Frozen file (`models/nasim_v1.0/`) | Bytes | Role in `nasim-v1.0` | SHA-256 |
+|---|---:|---|---|
+| `nasim_gbt_real_sandia.txt` | 88,380 | `NASIM-GBT` detector (50 depth-4 trees, zero wind) | `2d3e8a27b1904ff5697c0ee2c721cd197f4dffdf0acd551f648d51c7e23bea85` |
+| `cause_gbt_sandia.txt` | 73,664 | `Cause-GBT` 3-class classifier (`25 × 3` depth-3 trees, zero wind) | `6a488e1934741f9b996bbcb1ed53f39f366b302d3232f36fe1ae8fe93566d8a3` |
+| `size_gbt_sandia.txt` | 26,714 | `Size-GBT` remaining-rise regressor (`30` depth-3 L1 trees, zero wind) | `9374301a066b250506cff2d1ec416bc4d7feddb73ab7c2e1f61aa03194c6a779` |
+| `frozen_val_selections.json` | 31,296 | Frozen Sandia `val` operating points (`NASIM`: `p >= 0.81, persist = 2`; `CUSUM`: `kappa = 0.22 °C, h = 1.50 °C`) | `58b8aa4d5b818055388d670c0715cbc11e07e60e31e75c4fc2d569f7bf65aaab` |
+| `frozen_cause_val.json` | 3,987 | Frozen cause metadata & `g_rise_10m` (`30 / 270 W/m²`) / `dg_2m` (`10 / 50 W/m²`) rule thresholds | `ea519537e9f2deb7cf1ac9c7ee0870e2fe6c3250f20f1e3240e63a608d3bf540` |
+| `frozen_reg_val.json` | 8,685 | Frozen `Size-GBT` baselines & approximate 80% split-conformal residual quantiles | `781161504ba0a09f907388ebb1effbda984ef8c6ac332988def32bf0f4b8ab1f` |
+| `esp32/nasim_model_nowind.c` | 96,803 | Exported C (`m2cgen 0.10.0`) for `NASIM-GBT` (`38,137 B` Xtensa `.text`) | `853a1638b73c338234f40f1d9da181e66eafde3e1b11b1250cdf5ed5b8171064` |
+| `esp32/nasim_cause_model.c` | 66,133 | Exported C for `Cause-GBT` (`25,807 B` Xtensa `.text`) | `cd0139cff3f42d74de3eb8a21cd1aa94782d7e6882343a5802f451ba6b979c06` |
+| `esp32/nasim_size_model.c` | 25,379 | Exported C for `Size-GBT` (`10,663 B` Xtensa `.text`) | `3b3b9b83bb902ae8bc0166afec7d095fbe0f6af868b3609bb10f6ac32a7d0374` |
+| `esp32/nasim_cause_size_conformal.h` | 692 | 6 approximate 80% PI constants for `Size-GBT` (no `Time-GBT`) | `f63ccc7bfae938426d1dfce7674f66d3d139db65e0dc8271a7f645eb6b7cb803` |
+| `esp32/nasim_tuned.h` | 291 | Frozen detector threshold header (`p >= 0.81`, `persist = 2`) | `8b0c2dc0ef18b0501801d3d06e0bf409a61218595359cc9db41aba8c86e31d5f` |
+
+### 11.2 10-Second to 1-Minute Causal Resampling Protocol (Makkah Logger CSV → 1-Min Pipeline)
+To evaluate `nasim-v1.0` cleanly on our 10-second Makkah field logs (`firmware/logger` CSV v3, `DT_S = 10 s`) with zero look-ahead:
+1. **Back-of-module temperature (`T_mod`):** At each 10-s row, apply the pre-deployment water-bath offset calibration to `T1..T5` (`DS18B20`), drop flagged sentinel/fault readings, and take the mean across valid sensors (require `>= 3` of `5` valid sensors per 10-s row).
+2. **Causal 1-minute bin averaging:** Aggregate valid 10-s rows into non-overlapping 1-minute bins `(t - 60 s, t]` timestamped at the **right bin edge `t`** (`Asia/Riyadh` local time, exact minute boundary) so every 1-min value uses strictly past/present samples — exact zero look-ahead. Compute arithmetic means of `T_mod`, POA irradiance `G` (PYR20), ambient temperature `T_ambient` (BME280/BMP280), and (for offline characterization ONLY, **never as a model input**) wind speed.
+3. **Bin-coverage, exclusion, and segmentation rules:**
+   - Require `>= 4` valid 10-s samples out of `6` inside a 1-minute bin; otherwise mark the bin missing.
+   - Exclude 1-minute bins overlapping active spray pulses plus post-spray cooling recovery windows, manual cleaning/maintenance windows, or PWM battery charge-limiting runs (`charge_limited == 1` per `config.CHARGE_LIMIT_V` / `CHARGE_LIMIT_ROWS`), matching `analysis/ingest.py`.
+   - Restrict to daytime `06:00–18:00` local time (`Asia/Riyadh`). Any gap `> 60 s` between consecutive valid 1-min rows increments `segment`, resetting all 10-min ring buffers and CUSUM state identically to `analysis/sandia_transfer.py:build_features_1min`.
+4. **Site solar geometry & spike labeller:** Use Makkah coordinates (`21.42° N`, `39.83° E`, `tz = +3.0 h`) and the physically measured stand tilt/azimuth (recorded before evaluation, nominal `20°` tilt / `180°` south) in `solar_angles_site` and `clear_sky_poa_site`. Apply the exact same frozen 1-min spike labeller (`>= 3.0 °C` within `10 min`, `5 min` peak hold, `cos(zenith) >= 0.20`, first-order lag cause fraction `f_G <= 1/3` wind-lull `non_irradiance`, `f_G >= 2/3` `irradiance`, else `mixed`; wind used strictly offline to verify that `non_irradiance` spikes coincide with wind lulls).
+
+### 11.3 Evaluation Order: Zero-Shot First, Then Learning-Curve-Derived Local Retraining Rule
+1. **Stage 1 — Zero-Shot Evaluation First (MANDATORY):**
+   - Verify all SHA-256 checksums in §11.1 before scoring.
+   - Run the frozen `nasim-v1.0` models (`NASIM-GBT` at `p >= 0.81, persist = 2`, `Cause-GBT`, `Size-GBT`, and frozen Sandia `CUSUM` at `kappa = 0.22 °C, h = 1.50 °C`) **completely unchanged** on all collected valid Makkah days first (no threshold or weight edits).
+   - Report both (a) raw zero-shot performance at the frozen Sandia thresholds (achieved `FA/day` and per-cause recall) and (b) zero-shot discrimination at matched `0.20` and `0.50 FA/day` (to distinguish a simple threshold offset from true domain shift between the `325 W` Albuquerque HIT rack and the `100 W` Makkah mono c-Si stand).
+2. **Stage 2 — Pre-Registered Local Retraining Rule (Derived From [LEARNING_CURVE_AND_TIMING.md](LEARNING_CURVE_AND_TIMING.md) §1):**
+   All local adaptation/retraining uses **strict chronological day splits** (never evaluating on any day used for training or threshold calibration):
+   - **After `14` valid Makkah days (threshold-recalibration check, if `>= 30` total days are available so days `15+` remain held out):** Keep the frozen 50-tree `nasim-v1.0` weights untouched and recalibrate only `(p_thr, persist)` on days `1..14` targeting `<= 0.20 FA/day` (motivated by §1.2 of the Sandia learning curve, where threshold recalibration alone beat `CUSUM` at `14` days without small-sample tree overfitting). Evaluate prospectively on days `15+`.
+   - **After `30` valid Makkah days (PRIMARY local retraining trigger, once `>= 60` total days exist so days `31+` form a `>= 30`-day held-out test split):** Guided by §1.1 of the Sandia learning curve — where cold-start `NASIM-GBT` reliably crossed above `CUSUM` at **`N = 30` days** (`78.6%` vs `54.4%` median wind-lull recall at `0.089` vs `0.083 FA/day`) while `7–14` days were insufficient or unstable — retrain `NASIM-GBT` (50 depth-4 trees, 5-fold blocked OOF CV on days `1..30`), `Cause-GBT` (`25 × 3` depth-3 trees), and `Size-GBT` (`30` depth-3 L1 trees + Makkah split-conformal approximate 80% quantiles) strictly on days `1..30`, tuning `CUSUM`, `Threshold`, `Short-window slope`, `dG/dt`, and the `g_rise_10m` cause rule with the exact same tuning budget on days `1..30`. Evaluate **ONCE** on held-out days `31+`.
+   - **After `60` valid Makkah days (full-saturation update, once `>= 90` total days exist so days `61+` form a `>= 30`-day held-out test split):** Guided by §1.1's `N = 60` saturation point (`81.6%` vs `51.5%` prefix wind-lull recall at tightly matched `0.077` vs `0.065 FA/day`), run one final retrain on days `1..60` (all baselines retuned equally on days `1..60`) and evaluate **ONCE** on held-out days `61+`.
+   - *(Note: If 10-second native models are later explored in Makkah, they must be pre-registered as `nasim-v2` in a separate dated section and never conflated with this `nasim-v1.0` 1-minute evaluation.)*
+
+### 11.4 Frozen Metrics by Cause and Reporting Commitments
+Every Makkah stage (Stage 1 zero-shot and Stage 2 local-adapted/retrained) reports the **exact same metrics split by cause (`non_irradiance` wind-lull FIRST, then `irradiance`, `mixed`, `all`)** with 95% whole-day percentile bootstrap CIs (`n = 2000`, `seed = 0`):
+1. **Detection:** Recall at matched `FA/day` (`0.20 FA/day` primary, `0.50 FA/day` secondary), achieved `FA/day`, `F1`, and paired `NASIM-GBT minus CUSUM` recall differences (95% CI).
+2. **Alarm timing:** Median and IQR `[Q25, Q75]` of `onset → alarm`, `3 °C crossing → alarm`, `alarm → peak`, and `fraction of rise still to come at alarm`, both on all detected spikes and on the paired mutually-detected subset (`NASIM ∩ CUSUM`), plus post-peak alarm percentage.
+3. **Downstream alarm-time models:** `Cause-GBT` balanced accuracy, 3×3 confusion matrix, binary wind-lull accuracy, and paired 95% day-bootstrap CIs vs both `dG/dt` (`dg_2m`) and the `10-min g_rise_10m` rule; `Size-GBT` MAE, paired ΔMAE vs `val` median and `Linear rise_2m (L1)`, and approximate 80% PI coverage & median width.
+4. **Honest negative-result & safety commitment:** Report zero-shot transfer failures, false-alarm overshoots, or any case where `CUSUM` or `g_rise_10m` matches or beats `NASIM-GBT` / `Cause-GBT` verbatim without test peeking. Any Makkah-retrained model must pass full C export, PC-vs-C `double`/`float` parity (`0` alarm mismatches, `0` cause flips), and compile-only ESP32 verification (`0` own warnings, `<= 75%` app flash) before flashing hardware.
