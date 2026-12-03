@@ -1,8 +1,9 @@
-"""Figures of the Jeddah cross-site test (docs/PREREGISTRATION.md §12), plain matplotlib.
+"""Figures of the Jeddah cross-site test (docs/PREREGISTRATION.md §13), plain matplotlib.
 
   python -m analysis.jeddah_figures      # after `python -m analysis.jeddah_transfer test`
 
-The Sandia half of figure 4 and the cells of rows A and C are pending (Sandia file).
+Figure 2b and the Sandia panel of figure 4 need `python -m analysis.jeddah_after` (run after
+the primary result).
 """
 import json
 import pathlib
@@ -91,21 +92,45 @@ def fig3_learning_curve(res):
     plt.close(fig)
 
 
+def fig2b_matrix_after(after):
+    """All cells of the design matrix (rows A, C and the Sandia column: run after the primary result)."""
+    cells = after["scorer_of_primary_result"]
+    rows = ["A (Sandia)", "B (Jeddah TRAIN)", "C (Sandia + Jeddah TRAIN)"]
+    bars = [(c, r) for c in ("Jeddah TEST / pooled", "Sandia TEST") for r in rows]
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    for k, det in enumerate(["NASIM-GBT", "CUSUM"]):
+        names = [(c, r if det == "NASIM-GBT" else "CUSUM") for c, r in bars]
+        y = np.array([cells[c]["stats"][n][KEY] for c, n in names])
+        ci = np.array([cells[c]["ci"][n][KEY] for c, n in names])
+        ax.bar(np.arange(len(bars)) + (k - 0.5) * 0.38, 100 * y, 0.38, label=det,
+               yerr=100 * np.abs(ci.T - y), capsize=4)
+    ax.set_xticks(np.arange(len(bars)), [f"{r[0]} → {c.split()[0]}" for c, r in bars])
+    ax.set_ylabel("Wind-lull recall on TEST (%)")
+    ax.set_ylim(0, 105)
+    ax.set_title("Design matrix. B → Jeddah is the primary cell; all others were run after it")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(FIG / "fig2b_matrix_after_primary.png", dpi=150)
+    plt.close(fig)
+
+
 def fig4_months():
     mon = pd.read_csv(DOCS / "spikes_per_month.csv").fillna(0)
+    sandia = pd.read_csv(DOCS / "sandia_spikes_per_month.csv").fillna(0)
     causes = ["non_irradiance", "irradiance", "mixed"]
-    fig, axes = plt.subplots(2, 1, sharex=True, figsize=(10, 6))
-    for ax, villa in zip(axes, (1, 2)):
-        m = mon[mon["villa"] == villa]
+    fig, axes = plt.subplots(3, 1, figsize=(10, 9))
+    panels = [(mon[mon["villa"] == 1], "Jeddah villa 1"), (mon[mon["villa"] == 2], "Jeddah villa 2"),
+              (sandia, "Sandia 2020 (5-min)")]
+    for ax, (m, name) in zip(axes, panels):
         bottom = np.zeros(len(m))
         for c in causes:
             rate = (m[c] / m["days"]).to_numpy()
             ax.bar(m["month"], rate, bottom=bottom, label="wind-lull (non-irradiance)" if c == causes[0] else c)
             bottom += rate
-        ax.set_ylabel(f"Villa {villa}: spikes per day")
-    axes[0].set_title("Valid spikes per usable day, by month (Jeddah). Sandia panel: pending")
+        ax.set_ylabel(f"{name}: spikes per day")
+        ax.tick_params(axis="x", rotation=90)
+    axes[0].set_title("Valid spikes per usable day, by month (Sandia panel added after the primary result)")
     axes[0].legend()
-    axes[1].tick_params(axis="x", rotation=90)
     fig.tight_layout()
     fig.savefig(FIG / "fig4_spikes_per_month.png", dpi=150)
     plt.close(fig)
@@ -118,3 +143,4 @@ if __name__ == "__main__":
     fig2_matrix(results)
     fig3_learning_curve(results)
     fig4_months()
+    fig2b_matrix_after(json.loads((DOCS / "after_primary.json").read_text()))
