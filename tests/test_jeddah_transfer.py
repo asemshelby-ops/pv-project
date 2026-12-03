@@ -1,4 +1,4 @@
-"""Jeddah cross-site test (docs/PREREGISTRATION.md §12): ingest, label rule, splits, leakage."""
+"""Jeddah cross-site test (docs/PREREGISTRATION.md §13): ingest, label rule, splits, leakage."""
 import numpy as np
 import pandas as pd
 
@@ -191,3 +191,29 @@ def test_learning_curve_subsets_stay_inside_train():
     tr = jt.days_between(pd.date_range("2022-06-01", "2024-06-05").strftime("%Y-%m-%d"), jt.TRAIN)
     sub = np.random.default_rng(jt.LC_SEEDS[0]).choice(tr, 30, replace=False)
     assert len(set(sub)) == 30 and max(sub) <= jt.TRAIN[1]
+
+
+# --- run after the primary result (analysis/jeddah_after.py) -------------------------------
+
+def test_per_event_rule_credits_overlapping_events():
+    df = _spike_day()
+    i = _at(df, "12:25")
+    df.loc[i + 1:, "Tm"] += 2.0
+    df.loc[i + 2:, "Tm"] += 2.0                             # second rise, starts inside the first window
+    df.loc[df["time"] == "12:20:00", "Tm"] -= 4.0           # dip: the second rise starts at 12:20
+    ev = jt.label(df)
+    ev = pd.concat([ev, ev.assign(start=ev["start"] + pd.Timedelta("5min"))], ignore_index=True)
+    al = (df["time"] == "12:10:00").to_numpy()
+    days = ["2023-07-01"]
+    assert jt.summarise(*jt.score(df, al, ev, days))["recall"] < 1.0          # primary scorer: earlier event only
+    assert jt.summarise(*jt.score(df, al, ev, days, per_event=True))["recall"] == 1.0
+
+
+def test_resample_5min_right_labelled_and_needs_4_minutes():
+    from analysis.jeddah_after import resample_5min
+    t = pd.date_range("2020-03-01 10:01", "2020-03-01 10:15", freq="1min")
+    one = pd.DataFrame({"t_local": t, "Tm": np.arange(15.0), "Ta": 20.0, "G": 500.0, "wind": 1.0})
+    one.loc[5:6, "Tm"] = np.nan                             # 10:06, 10:07 missing: bin 10:10 has 3 minutes
+    out = resample_5min(one)
+    assert out["t_local"].tolist() == [pd.Timestamp("2020-03-01 10:05"), pd.Timestamp("2020-03-01 10:15")]
+    assert out["Tm"].tolist() == [2.0, 12.0]                # mean of minutes 10:01..10:05 and 10:11..10:15

@@ -1,4 +1,4 @@
-"""Western Region (Jeddah) cross-site test, row B (docs/PREREGISTRATION.md §12).
+"""Western Region (Jeddah) cross-site test, row B (docs/PREREGISTRATION.md §13).
 
   python -m analysis.jeddah_transfer checks   # data checks, no labels
   python -m analysis.jeddah_transfer fit      # villa 1 rows up to 2023-05-31 only; freezes all
@@ -56,7 +56,7 @@ def days_between(dates, span):
     return [d for d in sorted(set(dates)) if span[0] <= d <= span[1]]
 
 
-# --- label (§12.2) -----------------------------------------------------------------------
+# --- label (§13.2) -----------------------------------------------------------------------
 
 def label(frame, site=SITE):
     """Spike events on a 5-min detector frame. Times are local timestamps."""
@@ -115,7 +115,7 @@ def targets(frame, events):
     return y, use
 
 
-# --- features (§12.4) --------------------------------------------------------------------
+# --- features (§13.4) --------------------------------------------------------------------
 
 def fit_u(frame, rows=None):
     """Faiman U = median G / (Tm - Ta) on steady rows of the given (training) rows only."""
@@ -185,10 +185,13 @@ def cusum_alarms(tm, seg, kappa, h):
     return cusum_inc_alarms_1min(tm, seg, kappa, h, warmup_n=N10, silence_n=SILENCE_N)
 
 
-# --- scoring and bootstrap (§12.6) -------------------------------------------------------
+# --- scoring and bootstrap (§13.6) -------------------------------------------------------
 
-def score(frame, alarms, events, dates):
-    """Per-day counts and per-event matches on the given local dates."""
+def score(frame, alarms, events, dates, per_event=False):
+    """Per-day counts and per-event matches on the given local dates.
+    Default (the scorer of the primary result): an alarm inside two overlapping event windows
+    is credited to the earlier event only. `per_event=True` is the §13.6 rule as written
+    (every event whose window holds the alarm is detected); used for the labelled second look."""
     dates = sorted(dates)
     in_d = frame["date"].isin(dates).to_numpy()
     t_al = frame["t_local"].to_numpy()[in_d & alarms]
@@ -200,7 +203,8 @@ def score(frame, alarms, events, dates):
     for t in t_al:
         k = np.flatnonzero((s0 < t) & (t <= s1))
         if len(k):
-            first.setdefault(int(k[0]), t)
+            for j in (k if per_event else k[:1]):
+                first.setdefault(int(j), t)
         elif not np.any((n0 <= t) & (t <= n1)):
             fa.append(t)
     m = sp[["date_local", "cause", "t_on", "t_pk"]].copy()
@@ -284,7 +288,7 @@ def bootstrap(scored, ref=None, n=N_BOOT, seed=BOOT_SEED):
 
 
 def pick(scored):
-    """Operating point on VAL (§12.6). `scored`: [(setting, stats)] ordered loose -> strict.
+    """Operating point on VAL (§13.6). `scored`: [(setting, stats)] ordered loose -> strict.
     Highest recall with FA/day <= budget; ties -> wind-lull recall -> fewest FA -> stricter."""
     def key(s):
         lull = s["recall_non_irradiance"]
@@ -440,7 +444,7 @@ def test(force=False):
 
     marker = DOCS / "TEST_EVALUATED.json"
     if marker.exists() and not force:
-        raise SystemExit(f"{marker} exists: the Jeddah TEST year was already evaluated (§12.7).")
+        raise SystemExit(f"{marker} exists: the Jeddah TEST year was already evaluated (§13.7).")
     frozen = json.loads((DOCS / "frozen_val_selections.json").read_text())
     for name, rec in list(frozen["nasim"].items()) + [(f"gru_seed{s}", r) for s, r in frozen["gru"].items()]:
         f = OUT / (f"nasim_{name}.txt" if name in frozen["nasim"] else f"{name}.npz")
@@ -520,6 +524,6 @@ def test(force=False):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("step", choices=["checks", "fit", "test"])
-    ap.add_argument("--force", action="store_true", help="test: evaluate again (breaks §12.7)")
+    ap.add_argument("--force", action="store_true", help="test: evaluate again (breaks §13.7)")
     args = ap.parse_args()
     {"checks": checks, "fit": fit, "test": lambda: test(args.force)}[args.step]()
