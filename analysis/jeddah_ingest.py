@@ -1,4 +1,4 @@
-"""Ingest the Jeddah rooftop weather-station sheets (docs/PREREGISTRATION.md §12).
+"""Ingest the Jeddah rooftop weather-station sheets (docs/PREREGISTRATION.md §13).
 
 Source: Alghamdi, Blunden, Alam, Bahaj & James, Energies 2025, 18(11), 2733; dataset
 DOI 10.5258/SOTON/D3503 (CC-BY 4.0). Sheets `met_villa1_5min` / `met_villa2_5min` of
@@ -17,7 +17,7 @@ DATA_DIR = pathlib.Path("data/external/jeddah_kau")
 XLSX = DATA_DIR / "JeddahPV.xlsx"
 SHEETS = {1: "met_villa1_5min", 2: "met_villa2_5min"}
 DT_S = 300.0
-# [ASSUMPTION] fallback of §12.0: the paper's coordinates and sensor tilt were not readable
+# [ASSUMPTION] fallback of §13.0: the paper's coordinates and sensor tilt were not readable
 SITE = {"lat": 21.5, "lon": 39.2, "altitude_m": 0.0, "tz_hours": 3.0,
         "tilt_deg": 20.0, "azimuth_deg": 180.0}
 # part of the header name (lower case) -> our column
@@ -62,7 +62,7 @@ def _daytime(t):
 
 
 def clean(df):
-    """Drop the rows named in §12.1. Returns (clean frame, rows dropped per rule)."""
+    """Drop the rows named in §13.1. Returns (clean frame, rows dropped per rule)."""
     bad = {
         "G < 0": df["G"] < 0,
         "G > 2000": df["G"] > 2000,
