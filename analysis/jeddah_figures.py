@@ -80,6 +80,7 @@ def fig3_learning_curve(res):
         ax.axhline(scale * np.mean([g[key] for g in gru]), linestyle=":", color="C2",
                    label="GRU, mean of 3 seeds (all TRAIN)")
         ax.set_xscale("log")
+        ax.minorticks_off()
         ax.set_xticks(sorted(lc["train_days"].unique()), [str(d) for d in sorted(lc["train_days"].unique())])
         ax.set_xlabel("Training days from Jeddah villa 1 TRAIN")
         ax.set_ylabel(lab + ", Jeddah TEST (villa 1 + 2)")
