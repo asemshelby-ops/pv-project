@@ -1,0 +1,54 @@
+{
+ "villa1": {
+  "first_row": "2022-06-03 00:00:00",
+  "last_row": "2024-06-03 23:55:00",
+  "rows_dropped": {
+   "G < 0": 0,
+   "G > 2000": 0,
+   "Tm outside -10..90": 0,
+   "Ta outside 0..55": 0,
+   "Tm flat >= 60 min (daytime)": 2718,
+   "rows read": 210816
+  },
+  "usable_daytime_rows": 102671,
+  "usable_days": 732,
+  "missing_values_raw": {
+   "Tm": 82,
+   "Ta": 82,
+   "G": 81,
+   "wind": 83
+  },
+  "share_whole_degree_Tm": 0.8641035618362486,
+  "tz_check_median_peak_minus_solar_noon_min": 2.6182091264,
+  "tz_check_days": 685,
+  "wind_check_corr": -0.21719666915220429,
+  "wind_check_rows": 40852,
+  "wind_median_ms": 1.0
+ },
+ "villa2": {
+  "first_row": "2022-06-03 00:00:00",
+  "last_row": "2024-06-03 23:55:00",
+  "rows_dropped": {
+   "G < 0": 0,
+   "G > 2000": 0,
+   "Tm outside -10..90": 0,
+   "Ta outside 0..55": 24,
+   "Tm flat >= 60 min (daytime)": 1918,
+   "rows read": 210816
+  },
+  "usable_daytime_rows": 103436,
+  "usable_days": 732,
+  "missing_values_raw": {
+   "Tm": 93,
+   "Ta": 93,
+   "G": 93,
+   "wind": 98
+  },
+  "share_whole_degree_Tm": 0.8610403230781642,
+  "tz_check_median_peak_minus_solar_noon_min": -13.219636074666667,
+  "tz_check_days": 729,
+  "wind_check_corr": -0.2029092702283763,
+  "wind_check_rows": 43456,
+  "wind_median_ms": 1.0
+ }
+}
