@@ -14,6 +14,7 @@ import json
 import math
 import pathlib
 import sys
+import zoneinfo
 
 import numpy as np
 import pandas as pd
@@ -100,16 +101,33 @@ def parse_time(s, tz):
         offs = s[aware].map(_offset_hours)
         if offs.nunique() > 1:
             note = f"several UTC offsets in the source {sorted(offs.unique())} (DST?); converted to one fixed offset"
-        tz = float(offs.mode()[0]) if tz is None else tz
         t = pd.to_datetime(s, utc=True, format="ISO8601", errors="coerce")
+        tz = float(offs.mode()[0]) if tz is None else fixed_offset(tz, t.dropna().dt.tz_localize(None))
         return (t + pd.Timedelta(hours=tz)).dt.tz_localize(None), tz, note
     if tz is None:
-        raise SystemExit("timestamps carry no time zone: pass --tz <hours east of UTC> (contract §2)")
+        raise SystemExit("timestamps carry no time zone: pass --tz <hours east of UTC, or a name "
+                         "without daylight saving such as Asia/Riyadh> (contract §2)")
     t = pd.to_datetime(s, format="ISO8601", errors="coerce")
     if t.isna().mean() > 0.5:
         t = pd.to_datetime(s, dayfirst=True, format="mixed", errors="coerce")
         note = "timestamps not ISO 8601; parsed day-first - check the date range"
-    return t, tz, note
+    return t, fixed_offset(tz, t.dropna()), note
+
+
+def fixed_offset(tz, t):
+    """--tz as hours east of UTC or an IANA name (Asia/Riyadh). A name must keep one UTC
+    offset over the data period (no daylight saving time); otherwise the run stops."""
+    try:
+        return float(tz)
+    except ValueError:
+        pass
+    zone = zoneinfo.ZoneInfo(tz)
+    days = pd.date_range(t.min().floor("D"), t.max().ceil("D"), freq="D")
+    offs = {zone.utcoffset(d.to_pydatetime()).total_seconds() / 3600.0 for d in days}
+    if len(offs) != 1:
+        raise SystemExit(f"--tz {tz} changes its UTC offset in this period {sorted(offs)} "
+                         "(daylight saving): pass the standard offset in hours instead")
+    return offs.pop()
 
 
 def read_table(path, sheet=None):
@@ -213,6 +231,16 @@ def label_5min(df):
     return frame, jeddah_transfer.label(frame, df.attrs["site"])
 
 
+def flat_runs(day, dt):
+    """Stuck-sensor flag, reported and never removed: daytime runs of identical Tm without a
+    gap lasting >= 60 min (the Jeddah rule: 13 rows at 5 min). Returns (sorted times, runs)."""
+    t, tm = day["t_local"], day["Tm"]
+    new = (tm != tm.shift()) | (t.diff().dt.total_seconds() != dt) | (t.dt.date != t.dt.date.shift())
+    run = new.cumsum()
+    flat = (run.map(run.value_counts()) >= round(3600.0 / dt) + 1).to_numpy()
+    return np.sort(t[flat].to_numpy()), int(run[flat].nunique())
+
+
 def quality(df):
     """Data-quality report as a dict (also the contract verdicts)."""
     a, dt = df.attrs, df.attrs["dt_s"]
@@ -228,6 +256,9 @@ def quality(df):
     usable_days = int((complete >= DAY_COMPLETE).sum())
     _, ev = label_5min(df)
     valid = ev[ev["valid"]]
+    flat_t, n_runs = flat_runs(df.loc[ok, ["t_local", "Tm"]], dt)
+    touched = (np.searchsorted(flat_t, valid["end"].to_numpy(), "right")
+               > np.searchsorted(flat_t, valid["start"].to_numpy(), "right"))
     tm_day = df.loc[ok, "Tm"]
     rep = {
         "files": a["files"], "mapping": a["mapping"], "site": a["site"],
@@ -240,6 +271,8 @@ def quality(df):
         "longest_daytime_gap_min": round(float(step[gap].max() / 60.0), 1) if gap.any() else 0.0,
         "missing_share": {c: round(float(df[c].isna().mean()), 3) for c in VALUES},
         "masked_out_of_range": a["masked_out_of_range"],
+        "flat_Tm_runs_ge_60min": n_runs, "flat_Tm_rows": len(flat_t),
+        "spikes_touching_flat_runs": int(touched.sum()),
         "whole_degree_Tm_share": round(float((tm_day.round(2) % 1 == 0).mean()), 3),
         "spikes_valid": len(valid),
         "spikes_by_cause": {c: int((valid["cause"] == c).sum()) for c in jeddah_transfer.CAUSES},
@@ -254,8 +287,10 @@ def quality(df):
     rep["verdict"] = {
         "required_columns": "PASS",
         "resolution": "PREFERRED" if dt <= 60 else ("ACCEPTED" if dt <= MAX_DT_S else "REJECTED"),
-        "length": "PASS" if usable_days >= MIN_DAYS else f"SHORT (< {MIN_DAYS} complete days)",
-        "spikes": "PASS" if len(valid) >= MIN_SPIKES else f"LOW (< {MIN_SPIKES} valid spikes)",
+        "length": "PASS" if usable_days >= MIN_DAYS else
+                  f"WARNING: below provisional minimum ({MIN_DAYS} complete days), see Step 3b",
+        "spikes": "PASS" if len(valid) >= MIN_SPIKES else
+                  f"WARNING: below provisional minimum ({MIN_SPIKES} valid spikes), see Step 3b",
     }
     return rep
 
@@ -264,7 +299,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", required=True, help="folder (all tables, one site) or one file")
     ap.add_argument("--out", required=True, help="output .parquet")
-    ap.add_argument("--tz", type=float, help="hours east of UTC (required for naive timestamps)")
+    ap.add_argument("--tz", help="hours east of UTC, or an IANA name without daylight saving "
+                    "(Asia/Riyadh); required when timestamps carry no offset")
     ap.add_argument("--lat", type=float)
     ap.add_argument("--lon", type=float)
     ap.add_argument("--tilt", type=float)
@@ -277,6 +313,9 @@ def main(argv=None):
     df = ingest(a.src, a.tz, a.lat, a.lon, a.tilt, a.azimuth, overrides, a.sheet)
     rep = quality(df)
     print(json.dumps(rep, indent=2, default=str))
+    for k, v in rep["verdict"].items():
+        if v.startswith("WARNING"):
+            print(f"{k}: {v}", file=sys.stderr)
     if rep["verdict"]["resolution"] == "REJECTED":
         print(f"NOT WRITTEN: resolution {rep['resolution_s']} s is coarser than {MAX_DT_S:.0f} s", file=sys.stderr)
         return 1

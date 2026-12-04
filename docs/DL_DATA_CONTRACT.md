@@ -42,8 +42,12 @@ their timestamp does not parse.
   the most common offset in the file). Several offsets in one file (daylight saving time) are
   reported and converted to the fixed one.
 - Timestamps without an offset need `--tz`; they are taken as local standard time. The run
-  stops without it. If such a file actually uses daylight saving time, nothing in the data
-  can show it: ask the data owner.
+  stops without it. `--tz` is either hours east of UTC (`3`) or a time-zone name. A name is
+  accepted only if it keeps one UTC offset over the whole data period: Saudi Arabia has no
+  daylight saving time, so `--tz Asia/Riyadh` is enough for Saudi data; a zone with daylight
+  saving (e.g. `America/Denver`) is refused and needs the standard offset in hours. If a file
+  without offsets actually uses daylight saving time, nothing in the data can show it: ask
+  the data owner.
 - `--lat`, `--lon` are required: the spike label uses the sun height (cos zenith ≥ 0.20).
   `--tilt` / `--azimuth` feed only the clear-sky index; when missing they are set to 20° / 180°
   and the report says "ASSUMED".
@@ -53,12 +57,13 @@ their timestamp does not parse.
 | Item | Rule | Why |
 |---|---|---|
 | Resolution | **1 min or finer preferred; 5 min accepted; coarser refused** (nothing written) | The label is a 3 °C rise within 10 min. At 5 min it is seen with three samples, it equals one of NASIM's inputs, and nothing shorter than 5 min can be timed (`docs/JEDDAH_TRANSFER_REPORT.md` §1, §6). |
-| Length | **at least 60 complete days and at least 100 valid spikes**; one full year preferred | Chronological whole-day splits need events in train, validation and test. With ~2–3.7 spikes per day (Sandia, Jeddah), 60 days give roughly 120–220 events. These two numbers are a team choice [EST], not a literature value; the learning-curve experiment (Step 3b) will say how many days each model needs. |
+| Length | **provisional minimum: 60 complete days and 100 valid spikes** (a warning, not a refusal); one full year preferred | Chronological whole-day splits need events in train, validation and test. With ~2–3.7 spikes per day (Sandia, Jeddah), 60 days give roughly 120–220 events. These two numbers are a team choice [EST], not a literature value; the learning-curve experiment (Step 3b) will say how many days each model needs. |
 | Complete day | ≥ 80 % of the daytime rows (06:00–18:00 local) present with `Tm`, `Ta`, `G` | Same day window as every other study in this repo (`config.DAY_START`, `DAY_END`). |
 
-The report marks each item PASS / PREFERRED / ACCEPTED / SHORT / LOW. Only a resolution
-coarser than 5 min stops the run; a short or low-spike data set is still written, with the
-warning, so it can be inspected.
+The report marks each item PASS / PREFERRED / ACCEPTED / WARNING. Only a resolution coarser
+than 5 min stops the run. Shorter data are still ingested and written; the report then says
+"WARNING: below provisional minimum …, see Step 3b" (also printed on stderr). Step 3b
+(learning curve) replaces the 60 / 100 numbers (lead's decision, 2026-12-05).
 
 ## 4. Gaps and bad values
 
@@ -67,6 +72,11 @@ warning, so it can be inspected.
 - Daytime gaps are counted and the longest is reported.
 - Physically impossible values become NaN and are counted per column (same limits as the
   Sandia ingest: `Tm` −40…120 °C, `Ta` −40…80 °C, `G` 0…2000 W/m², wind 0…60 m/s).
+- **Stuck sensor (flat line), any site: flagged, never removed.** A daytime run of identical
+  `Tm` values without a gap that lasts ≥ 60 min (the Jeddah rule: 13 rows at 5 min) is
+  counted; the report gives the number of runs, rows, and valid spikes whose event window
+  touches such a run (`flat_Tm_runs_ge_60min`, `flat_Tm_rows`, `spikes_touching_flat_runs`).
+  Whether to drop them is a decision for the study that uses the data, not for the adapter.
 - Warnings, not corrections: daytime `G` median below 5 (probably kW/m²), `Tm` median above
   150 (probably kelvin), timestamps that only parse day-first, share of whole-degree `Tm`
   values (integer sensors: a "3 °C" rise is then three counts).
@@ -82,19 +92,20 @@ count is not in this report yet (open question for Step 3a).
 
 ## 6. Checked on the data on this laptop (2026-12-05)
 
-| Source | Command input | Rows | Resolution | Complete days | Daytime gaps (longest) | Valid spikes (non-irr / irr / mixed) | Verdict |
-|---|---|---:|---|---:|---|---|---|
-| Jeddah villa 1 (cached CSV) | `met_villa1_5min.csv --tz 3 --lat 21.5 --lon 39.2` | 210,816 | 300 s | 732 | 6 (50 min) | 2,704 (1,012 / 618 / 1,074) | ACCEPTED, PASS |
-| Jeddah villa 2 (original workbook) | `JeddahPV.xlsx --sheet met_villa2_5min --map wind="Digital 2"` | 210,816 | 300 s | 732 | 8 | 2,347 (847 / 677 / 823) | ACCEPTED, PASS |
-| Jeddah villa 2 (cached CSV) | `met_villa2_5min.csv` | 210,816 | 300 s | 732 | 8 | 2,347 | same as the workbook |
-| Sandia 2020 (NetCDF) | `tmod_sample_data.nc` | 240,692 daytime | 60 s | 333 | 6 (223 min) | 918 (139 / 509 / 270) | PREFERRED, PASS |
-| Jeddah weather mast `met.csv` | — | — | — | — | — | — | refused: no module or ambient temperature column found |
+| Source | Command input | Rows | Resolution | Complete days | Daytime gaps (longest) | Flat `Tm` runs / rows / spikes touched | Valid spikes (non-irr / irr / mixed) | Verdict |
+|---|---|---:|---|---:|---|---|---|---|
+| Jeddah villa 1 (cached CSV) | `met_villa1_5min.csv --tz Asia/Riyadh --lat 21.5 --lon 39.2` | 210,816 | 300 s | 732 | 6 (50 min) | 165 / 2,718 / 0 | 2,704 (1,012 / 618 / 1,074) | ACCEPTED, PASS |
+| Jeddah villa 2 (original workbook) | `JeddahPV.xlsx --sheet met_villa2_5min --map wind="Digital 2" --tz 3` | 210,816 | 300 s | 732 | 8 | (as cached CSV) | 2,347 (847 / 677 / 823) | ACCEPTED, PASS |
+| Jeddah villa 2 (cached CSV) | `met_villa2_5min.csv --tz Asia/Riyadh` | 210,816 | 300 s | 732 | 8 | 125 / 1,918 / 0 | 2,347 | same as the workbook |
+| Sandia 2020 (NetCDF) | `tmod_sample_data.nc` | 240,692 daytime | 60 s | 333 | 6 (223 min) | 0 / 0 / 0 | 918 (139 / 509 / 270) | PREFERRED, PASS |
+| Jeddah weather mast `met.csv` | — | — | — | — | — | — | — | refused: no module or ambient temperature column found |
 
 Cross-checks against earlier results: villa 1 gives 2,704 = 973 + 384 + 1,347 (TRAIN + VAL +
 TEST in `docs/JEDDAH_TRANSFER_REPORT.md` §2), with the same cause split; Sandia gives
 918 = 462 + 104 + 352 (fit + validation + TEST at 5 min, same report §2), with the same cause
-split. The adapter does not apply the Jeddah-only cleaning (Ta 0…55 °C, flat `Tm` ≥ 60 min);
-on villa 1 this changes no spike count. The whole-degree share printed for villa 1 (0.77) is
+split. The flat-line flag finds exactly the rows the Jeddah study removed (2,718 and 1,918,
+report §2), and no valid spike touches them, so removing them or not changes no spike count.
+The Jeddah-only ambient range (0…55 °C) is not applied. The whole-degree share printed for villa 1 (0.77) is
 computed on all daytime rows and is not the 86.4 % of the Jeddah report, which used the
 cleaned rows.
 
@@ -102,7 +113,7 @@ cleaned rows.
 
 - It does not choose train / validation / test splits; they will be fixed in
   `docs/DL_READINESS_PREREG.md` and done by `dl.score_all`.
-- It does not apply site-specific cleaning (flat-line removal, January 2020 at Sandia is
-  excluded only because the Sandia loader does it).
+- It does not remove anything site-specific: flat lines are flagged only; January 2020 at
+  Sandia is excluded only because the Sandia loader does it.
 - It cannot detect wrong units beyond the two warnings, a sensor in the wrong place, or
   daylight saving time in files without offsets. The data owner must confirm these.

@@ -29,6 +29,21 @@ def test_naive_time_without_tz_is_refused():
         ingest.parse_time(pd.Series(["2023-07-01 12:00"]), None)
 
 
+def test_zone_name_without_dst_is_enough_and_dst_zone_is_refused():
+    s = pd.Series(["2023-01-01 12:00", "2023-07-01 12:00"])
+    t, tz, _ = ingest.parse_time(s, "Asia/Riyadh")
+    assert tz == 3.0 and t[1] == pd.Timestamp("2023-07-01 12:00")
+    with pytest.raises(SystemExit, match="daylight saving"):
+        ingest.parse_time(s, "America/Denver")
+
+
+def test_flat_runs_flag_only_runs_of_60_min_or_more():
+    t = pd.Series(pd.date_range("2023-07-01 10:00", periods=40, freq="5min"))
+    tm = pd.Series(np.r_[np.full(13, 40.0), np.arange(14.0), np.full(12, 41.0), [50.0]])
+    flat_t, runs = ingest.flat_runs(pd.DataFrame({"t_local": t, "Tm": tm}), 300.0)
+    assert runs == 1 and len(flat_t) == 13 and flat_t[-1] == t[12]   # 13 rows = 60 min; 12 rows not
+
+
 def test_ambiguous_column_is_refused():
     with pytest.raises(SystemExit, match="several columns"):
         ingest.map_columns(["time", "Module temp A", "Module temp B", "Ta", "G"], {})
@@ -57,7 +72,7 @@ def test_folder_ingest_counts_one_spike_and_round_trips(tmp_path):
     np.testing.assert_allclose(out["Tm"], df["Tm"])
     rep = ingest.quality(out)
     assert rep["spikes_valid"] == 1 and rep["spikes_by_cause"]["non_irradiance"] == 1
-    assert rep["verdict"]["resolution"] == "PREFERRED" and rep["verdict"]["length"].startswith("SHORT")
+    assert rep["verdict"]["resolution"] == "PREFERRED" and rep["verdict"]["length"].startswith("WARNING")
     path = tmp_path / "x.parquet"
     out.to_parquet(path, index=False)
     back = pd.read_parquet(path)
