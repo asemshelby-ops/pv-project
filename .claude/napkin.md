@@ -1,0 +1,31 @@
+# Napkin Runbook
+
+## Curation Rules
+- Re-prioritize on every read.
+- Keep recurring, high-value notes only.
+- Max 10 items per category.
+- Each item includes date + "Do instead".
+
+## Execution & Validation (Highest Priority)
+1. **[2026-12-05] The bare `python` on this laptop is NOT the project env (no h5py, lightgbm)**
+   Do instead: run everything with `.venv/Scripts/python.exe` (Bash) and `pip install` into it; pin new packages in requirements.txt AND requirements-lock.txt.
+2. **[2026-12-05] Check a new loader against known counts before trusting it**
+   Do instead: compare spike totals with `docs/JEDDAH_TRANSFER_REPORT.md` §2 (villa 1 = 2,704; Sandia 5-min = 918).
+
+## Shell & Command Reliability
+1. **[2026-12-05] Reading `JeddahPV.xlsx` takes ~45 s per sheet**
+   Do instead: use the cached `data/external/jeddah_kau/met_villa{1,2}_5min.csv` unless the test is about the Excel path.
+
+## Domain Behavior Guardrails
+1. **[2026-12-05] Pre-registration before any new TEST score**
+   Do instead: commit the prereg doc first; diagnostics (resolution, learning curve) score validation folds only.
+2. **[2026-12-05] At 5 min the spike label equals a NASIM input (3 degC / 10 min)**
+   Do instead: never present 5-min recall as detection skill; compare against the threshold rule too.
+3. **[2026-12-05] Never commit raw data or parquet outputs**
+   Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
+
+## User Directives
+1. **[2026-12-05] Step mode: one step per session, handover doc in `handover/`, ask before the next step**
+   Do instead: end each step with `handover/NN-topic.md` and a question; never run ahead.
+2. **[2026-12-05] Branch rules for DL work: `dl-readiness` from `jeddah-transfer`, never merge into main**
+   Do instead: commit and push only that branch; finish with a "For MAIN" summary.

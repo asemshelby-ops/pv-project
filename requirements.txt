@@ -5,6 +5,7 @@ scipy==1.18.1
 pvlib==0.16.1
 h5py==3.16.0
 openpyxl==3.1.5         # Jeddah .xlsx sheets (analysis/jeddah_ingest.py)
+pyarrow==26.0.1         # parquet files of dl.ingest (docs/DL_DATA_CONTRACT.md)
 lightgbm==4.7.0
 scikit-learn==1.9.1
 m2cgen==0.10.0
