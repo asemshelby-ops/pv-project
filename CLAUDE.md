@@ -325,3 +325,15 @@ number without "simulation"; never write "the system saves x %".
 - Scope test for new ideas: same research question? same measurement system? no
   reopening of Phase 0? fits the time? sharpens the contribution?
 - Pin library versions; keep code reproducible (fixed random seeds, requirements file).
+
+## Step workflow and handover docs
+
+> Claude Code only. Intentionally NOT in the claude.ai Project copy: do not sync it
+> there, and the "Project copy wins" rule does not remove this section.
+
+- Work in steps. At the end of every step, write a handover doc in /handover named
+  with the step number and topic (for example 03-motor-sizing.md). It must include:
+  what was done, decisions made and why, files changed, open questions, and the
+  exact next step.
+- Then start the next step in a new session that reads the latest handover doc first.
+- Before starting each step, stop and ask me for direction.
