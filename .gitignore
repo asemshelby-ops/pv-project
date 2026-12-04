@@ -20,3 +20,5 @@ media/
 export/c/generated/*.ini
 # External public datasets (downloaded locally, never committed)
 data/external/
+# Claude Code worktrees
+.claude/worktrees/
