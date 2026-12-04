@@ -13,13 +13,19 @@
    Do instead: compare spike totals with `docs/JEDDAH_TRANSFER_REPORT.md` §2 (villa 1 = 2,704; Sandia 5-min = 918).
 
 ## Shell & Command Reliability
-1. **[2026-12-05] Reading `JeddahPV.xlsx` takes ~45 s per sheet**
+1. **[2026-12-05] Windows code page (cp1252) breaks on κ, §, en dash in console prints and heredoc scripts**
+   Do instead: set `PYTHONIOENCODING=utf-8` for runs that print reports; edit files with § or Greek letters via the Edit tool, not a Python heredoc.
+2. **[2026-12-05] Long runs: smoke-test the full pipeline first**
+   Do instead: monkeypatch trials/epochs down in a scratchpad script, write to scratch, then run the real job in the background with a log in `out/dl_readiness/logs/`.
+3. **[2026-12-05] Reading `JeddahPV.xlsx` takes ~45 s per sheet**
    Do instead: use the cached `data/external/jeddah_kau/met_villa{1,2}_5min.csv` unless the test is about the Excel path.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-05] Pre-registration before any new TEST score**
    Do instead: commit the prereg doc first; diagnostics (resolution, learning curve) score validation folds only.
-2. **[2026-12-05] At 5 min the spike label equals a NASIM input (3 degC / 10 min)**
+2. **[2026-12-05] "GRU 14.6 %" is wind-lull recall on the Jeddah TEST year (trained on 9 months); all-spike recall was 37.4 %**
+   Do instead: always name the metric (all-spike vs wind-lull recall) and the fold when quoting a number.
+3. **[2026-12-05] At 5 min the spike label equals a NASIM input (3 degC / 10 min)**
    Do instead: never present 5-min recall as detection skill; compare against the threshold rule too.
 3. **[2026-12-05] Never commit raw data or parquet outputs**
    Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
