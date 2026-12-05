@@ -235,7 +235,7 @@ throughout (minor 2–3 °C rises are ordinary negatives in training and false a
    and thresholds are selected on the tune days only; the default (TEST-locked) report scores
    the validation days; TEST is scored once with `--unlock-test`, as before.
 2. **Reason:** in Step 2 and D2 the false alarms of the learned models were within the
-   0.20 budget on the tune days (where the thresholds were chosen) but rose to 0.36–0.47 per
+   0.20 budget on the tune days (where the thresholds were chosen) but rose to 0.34–0.47 per
    day on the later report days (Step 2 Jeddah GRU 0.435, 1D-CNN 0.341; D2 re-tuned NASIM
    0.357), so a report on the selection days alone is optimistic.
 3. **Verdict rule, checked, unchanged.** The pre-registered text (§6, Step 4) reads:
