@@ -248,8 +248,9 @@ def retune(d, kind):
             st = point(*evaluate(d, alarms_of(d, p, thr), d["days"]["tune"]))
             met = st["FA_per_day"] <= jt.BUDGET + 1e-12
         else:
-            p, _ = b.gbt_fit(d, prm) if kind == b.NASIM else b.dl_fit(d, kind, prm, 0)
+            p, info = b.gbt_fit(d, prm) if kind == b.NASIM else b.dl_fit(d, kind, prm, 0)
             thr, st, met = tune_threshold(d, p)
+            st = {**st, "size_kb": info["size_kb"]}
         trials.append({"settings": prm, "thr": thr, "tune": st, "met": met, "_p": p})
         print("D2", kind, prm, "tune recall %.3f FA/day %.3f" % (st["recall"], st["FA_per_day"]), flush=True)
     best = max(trials, key=lambda t: b.key(t["tune"], t["met"]))
