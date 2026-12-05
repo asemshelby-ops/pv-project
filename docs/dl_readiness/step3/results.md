@@ -108,3 +108,48 @@ rise ≥ 3 °C), or through the 10-min silence and the scorer's windows. **So th
 over NASIM at 1 min is partly by construction, as at 5 min** (where the label *is* the rule).
 NASIM-GBT is also given `rise_10m` as one of its ten inputs at both resolutions. The tuned
 window and threshold of the D2 rule are compared with the label in the D2 section below.
+
+## D2: 1-min re-tune (prereg §6b D2, `a3a42ac`; code `bb20675`; `retune_D2.json`)
+
+Sandia, 1 min, D1 labelling, all 106 fit days, report fold 34 days (validation only). Every
+re-tuned detector got 8 trials on the 1-min tune days and the same selection rule (highest
+tune recall at FA/day ≤ 0.20). Run time 14.1 min. The fixed rule, NASIM with 5-min settings and
+the GRU with 5-min settings were re-run in the same job and reproduce the D1 numbers exactly.
+
+| Detector | Selected on 1-min tune days | Recall (95 % CI) | FA/day (95 % CI) | Delay, median, detected spikes only | Matched recall, FA ≤ 0.10 (sec.) |
+|---|---|---|---|---|---|
+| Rule, fixed (Step 3) | 10 min, 3.0 °C (not tuned) | 89.2 % (85.7–92.9) | 0.208 (0.089–0.354) | 9.0 min | 62.6 % |
+| Rule, re-tuned | 10 min, 3.5 °C | 64.6 % (55.8–71.5) | 0.119 (0.030–0.237) | 9.0 min | 62.6 % |
+| NASIM-GBT, 5-min settings (D1, **primary**) | Step 2 | 61.5 % (52.6–69.2) | 0.178 (0.030–0.328) | 5.0 min | 57.4 % |
+| NASIM-GBT, re-tuned | 100 trees, depth 3, 15 leaves, lr 0.2, min child 100; p ≥ 0.77 | 71.3 % (64.7–76.8) | **0.357 (0.177–0.563)** | 5.0 min | 52.3 % |
+| GRU, 5-min settings (mean of 3 seeds) | Step 2 | 50.3 % (39.9–58.3) | 0.198 (0.079–0.346) | 4.3 min | 45.0 % |
+| GRU, re-tuned (mean of 3 seeds) | hidden 16, head 32, lr 5e-3, wd 1e-4 | 44.8 % (36.2–51.3) | 0.050 (0.010–0.108) | 5.3 min | 46.2 % |
+
+Why the re-tuned rule is lower than the fixed rule: on the tune days the fixed setting
+(10 min, 3.0 °C) gave 0.259 FA/day, over the 0.20 budget, so the same rule that every model
+had to obey moved it to 3.5 °C. The fixed rule was never held to that budget.
+
+Paired differences in recall on the report fold (same resampled days):
+
+| Difference | Recall | FA/day |
+|---|---|---|
+| **NASIM re-tuned − rule re-tuned (primary D2)** | **+6.7 pp (−1.4 to +15.0)** | +0.238 (+0.029 to +0.471) |
+| NASIM re-tuned − rule fixed | −17.9 pp (−25.5 to −11.1) | +0.149 (−0.089 to +0.387) |
+| NASIM 5-min settings − rule fixed (Step 3 D1, primary pre-registered) | −27.7 pp (−38.1 to −18.9) | −0.030 (−0.238 to +0.179) |
+| NASIM re-tuned − NASIM 5-min settings | +9.7 pp (+4.7 to +15.7) | +0.178 (+0.059 to +0.324) |
+| GRU re-tuned − rule re-tuned | −19.8 pp (−26.7 to −13.3) | −0.069 (−0.188 to +0.030) |
+| GRU re-tuned − NASIM re-tuned | −26.5 pp (−33.5 to −20.3) | −0.307 (−0.498 to −0.129) |
+
+**Verdict (reading rule (b)):** after symmetric re-tuning at 1 min there is **no detectable
+recall difference** between NASIM-GBT and the threshold rule (+6.7 pp, CI −1.4 to +15.0), but
+NASIM gets there with three times the false alarms (0.357 vs 0.119 per day, above the 0.20
+budget on the report fold), and the untuned 10 min / 3.0 °C rule still beats re-tuned NASIM by
+17.9 pp. At matched FA ≤ 0.10 (secondary) the rule leads: 62.6 % vs NASIM 52.3–57.4 % vs GRU
+45.0–46.2 %. The Step 3 number (−27.7 pp) stays the primary pre-registered result; about
+10 pp of it was NASIM's 5-min settings.
+
+**Circularity, with the tuned rule:** the tuning kept the label's own 10-min window and moved
+the threshold from 3.0 to 3.5 °C. The re-tuned rule is still the label's endpoint version,
+only stricter, so its recall and timing remain partly by construction (see the note above).
+Its delay (9.0 min) is the time the label condition itself needs; the learned models alarm
+about 4 min earlier on the spikes they find.
