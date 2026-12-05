@@ -4,7 +4,8 @@
   python -m dl.score_all --data out/dl_readiness/<name>.parquet      # from python -m dl.ingest
          [--split folds.json] [--labels labels.csv] [--unlock-test [--force]]
 
-Folds (prereg §1): complete days, chronological, first 60 % fit, next 20 % tune, last 20 % TEST.
+Folds (prereg D3): complete days, chronological, 50 % fit, 15 % tune (selection), 15 % validation
+(the locked report), 20 % TEST.
 `--split` gives explicit date ranges {"fit": [first, last], "tune": .., "val": .., "test": ..}
 (used to reproduce Steps 2-3). TEST is locked unless --unlock-test: then the working tree must be
 clean, and the commit and time are written to out/dl_readiness/<dataset>/TEST_EVALUATED.json,
@@ -43,10 +44,10 @@ END_DEFAULT = pd.Timedelta(minutes=30)   # [ASSUMPTION] event window when --labe
 # --- folds and the TEST lock ---------------------------------------------------------------
 
 def default_split(df):
-    """prereg §1: complete days, chronological, 60 / 20 / 20 %."""
+    """prereg D3: complete days, chronological, 50 / 15 / 15 / 20 %."""
     days = ingest.complete_days(df)
-    a, c = int(0.6 * len(days)), int(0.8 * len(days))
-    return {"fit": days[:a], "tune": days[a:c], "test": days[c:]}
+    a, b_, c = (int(f * len(days)) for f in (0.5, 0.65, 0.8))
+    return {"fit": days[:a], "tune": days[a:b_], "val": days[b_:c], "test": days[c:]}
 
 
 def split_from_file(path, days):
@@ -333,7 +334,7 @@ def run(data, split=None, labels=None, unlock=False, force=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", required=True, help="parquet written by python -m dl.ingest")
-    ap.add_argument("--split", help="JSON of date ranges per fold (default: prereg 60/20/20 %% of complete days)")
+    ap.add_argument("--split", help="JSON of date ranges per fold (default: prereg D3 50/15/15/20 %% of complete days)")
     ap.add_argument("--labels", help="CSV of spike starts (and ends) not derived from the temperature rule")
     ap.add_argument("--unlock-test", action="store_true", help="score TEST once (clean tree, recorded)")
     ap.add_argument("--force", action="store_true", help="with --unlock-test: re-run TEST (a deviation)")

@@ -18,11 +18,12 @@ def _days(n_complete=10, short_day="2023-01-20"):
     return df
 
 
-def test_default_split_is_60_20_20_of_complete_days_in_time_order():
-    f = sa.default_split(_days())
-    assert [len(f[k]) for k in ("fit", "tune", "test")] == [6, 2, 2]
-    assert f["fit"][-1] < f["tune"][0] < f["tune"][-1] < f["test"][0]
-    assert "2023-01-20" not in sum(f.values(), [])                                 # incomplete day left out
+def test_default_split_is_d3_50_15_15_20_of_complete_days_in_time_order():
+    f = sa.default_split(_days(20, short_day="2023-01-25"))
+    assert [len(f[k]) for k in ("fit", "tune", "val", "test")] == [10, 3, 3, 4]
+    assert f["fit"][-1] < f["tune"][0] <= f["tune"][-1] < f["val"][0] <= f["val"][-1] < f["test"][0]
+    assert "2023-01-25" not in sum(f.values(), [])                                 # incomplete day left out
+    assert sa.scored_folds(f, unlock=False) == ["tune", "val"]                     # TEST locked by default
 
 
 def test_split_file_takes_ranges_and_refuses_overlap(tmp_path):
