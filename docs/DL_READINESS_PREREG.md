@@ -196,6 +196,39 @@ where minor rises are ordinary negatives in 1-min training, as at 5 min; scoring
 Both runs are reported: the pre-registered one (`resolution.json`) and D1
 (`resolution_D1_minor_negative.json`). Nothing else changes.
 
+**D2 — 2026-12-05, after Step 3, before any D2 number [LEAD]: 1-min re-tune.**
+Question: is "the threshold rule beats NASIM-GBT at 1 min" (D1: −27.7 pp, −38.1 to −18.9) real,
+or an artefact of NASIM using its 5-min settings? Sandia only, validation and tuning days only,
+TEST locked. Same folds as 3a, **all 106 fit days only** (no 14-day subsets). D1 labelling
+throughout (minor 2–3 °C rises are ordinary negatives in training and false alarms in scoring).
+
+1. **NASIM-GBT re-tuned at 1 min**: 8 trials (default first, 7 random, sampler seed 0) from the
+   same space as §4, trained on the 1-min fit days, early stopping on the 1-min tune days,
+   each trial's operating point and the trial ranking by the same rule (highest tune-fold
+   recall at FA/day ≤ 0.20, `jeddah_transfer.pick` order).
+2. **Threshold rule — checked: it was NOT tuned at 1 min.** In Step 3 it was fixed at
+   T[k] − T[k−10] ≥ 3.0 °C (10-min silence). So D2 re-tunes it the same way: 8 trials (default
+   (10 min, 3.0 °C) first, 7 random, seed 0) from window w ∈ {5, 10, 15, 20} min ×
+   θ ∈ {2.0, 2.5, 3.0, 3.5, 4.0} °C, rise = T[k] − T[k−w] within a segment, ranked by the
+   same tune-fold rule. The fixed rule is reported too.
+3. **GRU — case "re-tuned".** Estimate before running: one 1-min epoch at hidden 64 (largest
+   setting) = 7.5 s on this laptop (Step 3 smoke run); D1 1-min GRUs stopped at best epoch 2–4,
+   so a run ends by ~12 epochs (~1.5 min). The §4 protocol is 8 trials (seed 0) + seeds 1, 2 of
+   the best = 10 runs: ~15 min typical, ≤ 75 min if every run used all 60 epochs; under the
+   2-hour limit. So the GRU is re-tuned at 1 min under the same rules (space of §4).
+4. Also re-run in the same job (same resampled days, so all differences are paired): the
+   fixed rule, NASIM-GBT and GRU with their Step 2 (5-min) settings.
+5. **Reading rule, fixed now.** Primary D2 comparison: re-tuned NASIM-GBT − re-tuned rule,
+   recall at the tune-chosen points on the report fold (34 days), 95 % day-block bootstrap:
+   (a) CI entirely below 0 → "the rule beats NASIM at 1 min" stands;
+   (b) CI includes 0 → "no detectable difference after re-tuning";
+   (c) CI entirely above 0 → NASIM beats the rule at 1 min.
+   Reported next to it: re-tuned NASIM − fixed rule, and the secondary matched-FA (≤ 0.10)
+   recall of every detector. Median detection delay (rise start → first alarm) is given for
+   detected spikes only.
+6. The Step 3 result with 5-min settings (D1 row) stays the primary pre-registered number;
+   D2 is reported next to it, never in its place.
+
 ## 7. Reporting commitments
 
 - Every pre-registered number is reported, including failures, without re-splitting,
