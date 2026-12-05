@@ -29,9 +29,13 @@
    Do instead: commit the prereg doc first; diagnostics (resolution, learning curve) score validation folds only.
 2. **[2026-12-05] "GRU 14.6 %" is wind-lull recall on the Jeddah TEST year (trained on 9 months); all-spike recall was 37.4 %**
    Do instead: always name the metric (all-spike vs wind-lull recall) and the fold when quoting a number.
-3. **[2026-12-05] At 5 min the spike label equals a NASIM input (3 degC / 10 min)**
-   Do instead: never present 5-min recall as detection skill; compare against the threshold rule too.
-3. **[2026-12-05] Never commit raw data or parquet outputs**
+3. **[2026-12-05] The threshold rule is a copy of the spike label at 5 AND 1 min (1 min: endpoint vs window-minimum, same 10 min)**
+   Do instead: never present rule-vs-model recall as detection skill; say "partly by construction".
+4. **[2026-12-05] An untuned baseline is not held to the tune-fold FA budget; tuned models are**
+   Do instead: tune every detector (rules included) with the same trial budget and selection rule before comparing.
+5. **[2026-12-05] Tune-fold thresholds often miss the FA budget on the report fold (season shift)**
+   Do instead: always report report-fold FA/day next to recall, plus the matched-FA secondary.
+6. **[2026-12-05] Never commit raw data or parquet outputs**
    Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
 
 ## User Directives
