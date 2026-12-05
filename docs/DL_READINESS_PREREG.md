@@ -249,6 +249,19 @@ throughout (minor 2–3 °C rises are ordinary negatives in training and false a
 5. The D3 dry runs on Jeddah and Sandia use only days before their locked TEST periods
    (Jeddah up to 2023-05-31, Sandia up to 2020-07-16), so no locked day is scored.
 
+**D4 — 2026-12-05, after the independent audit (`docs/NEON_AUDIT_DL.md`, HIGH-3, on the local
+branch `neon-audit-dl`), before any new number: point estimate of paired differences.**
+1. Point estimates are reported as the observed difference with the day-block bootstrap 95 %
+   interval. The pre-registered output (bootstrap mean) is kept next to it. No verdict rule
+   changes.
+2. Scope: only Step 2 (`dl/baselines.mean_diff`) reported the bootstrap mean as the point
+   estimate; Step 3, D1, D2 and Step 4 (`dl/diagnostics.ci`, used by `dl.score_all`) already
+   report the observed difference (bootstrap row 0, all days weight 1). The intervals are
+   unchanged (same 2,000 draws, seed 0).
+3. The Step 2 outputs are re-generated into new files (`docs/dl_readiness/step2_D4/`) with the
+   observed difference added; the committed Step 2 files are not overwritten, and the bootstrap
+   means in the new files must equal the committed ones.
+
 ## 7. Reporting commitments
 
 - Every pre-registered number is reported, including failures, without re-splitting,
