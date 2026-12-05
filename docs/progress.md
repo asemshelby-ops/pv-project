@@ -17,6 +17,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-05 | STATUS.md §13: branch work since 22 Nov | docs only | none |
 | 2026-12-05 | Light setup: progress/decisions/known-issues docs + "Done when" rules in CLAUDE.md | 4 files, docs only | none (small step) |
 | 2026-12 | 06 Neon audit fixes | wording fixes, 705 passed / 1 skipped | handover/06-neon-fixes.md |
 | — | 01–05 | see each handover | handover/01…05 |
