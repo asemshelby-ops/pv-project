@@ -32,7 +32,7 @@ def test_best_at_takes_highest_recall_under_the_cap():
     assert dg.best_at(res, -1.0)[1]["recall"] == 0.0
 
 
-def test_rise_1min_equals_the_rise_10m_feature_and_stops_at_segments():
+def test_rise_w_at_1min_equals_the_rise_10m_feature_and_stops_at_segments():
     from analysis import sandia_ingest, sandia_transfer
     from data.schema import BACK_SENSORS
     t = pd.date_range("2020-06-20 10:00", periods=90, freq="1min")
@@ -41,9 +41,9 @@ def test_rise_1min_equals_the_rise_10m_feature_and_stops_at_segments():
                           "segment": np.r_[np.zeros(60, int), np.ones(30, int)]})
     for k, c in enumerate(BACK_SENSORS):
         frame[c] = tm + 0.1 * k
-    d = {"frame": frame, "seg": frame["segment"].to_numpy()}
+    d = {"res": "1 min", "frame": frame, "seg": frame["segment"].to_numpy()}
     X, _ = sandia_transfer.build_features_1min(frame, site=sandia_ingest.DEFAULT_SITE)
-    r = dg.rise_1min(d, 10)
+    r = dg.rise_w(d, 10)
     ok = np.isfinite(X[:, dg.RISE_1M])
     np.testing.assert_allclose(r[ok], X[ok, dg.RISE_1M])
     assert np.isnan(r[60:70]).all()                       # no difference across the segment start

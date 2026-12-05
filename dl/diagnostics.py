@@ -44,11 +44,11 @@ def step2_settings(name):
 MINOR_NEGATIVE = False   # deviation D1 (prereg §8): minor rises are ordinary negatives in training
 
 
-def prepare_1min(frame, site, fit, tune, report):
+def prepare_1min(frame, site, fit, tune, report, events=None):
     days = set(fit) | set(tune) | set(report)
     frame = frame[frame["date"].isin(days)].reset_index(drop=True)
     frame.attrs["site"] = site
-    events = sandia_spikes.label_1min(frame, site)
+    events = sandia_spikes.label_1min(frame, site) if events is None else events
     scored = events[events["class"] == "spike"].reset_index(drop=True)   # parity: minor rises not neutral
     y, use = gbt.sample_targets(frame, detection.training_events(scored if MINOR_NEGATIVE else events, None))
     X, _ = sandia_transfer.build_features_1min(frame, site=site)
@@ -228,11 +228,14 @@ def resolution():
 
 # --- D2: 1-min re-tune (prereg §6b D2) ------------------------------------------------------
 
-def rise_1min(d, w):
-    """T[k] - T[k-w] within a segment, on the unsmoothed back-sheet mean (= rise_10m for w = 10)."""
-    tm = d["frame"][BACK_SENSORS].mean(axis=1).to_numpy(dtype=float)
+def rise_w(d, w):
+    """T[k] - T[k - w min] within a segment, on the unsmoothed module temperature
+    (1 min: back-sheet mean, = rise_10m for w = 10; 5 min: Tm, w / 5 samples)."""
+    one = d.get("res") == "1 min"
+    tm = (d["frame"][BACK_SENSORS].mean(axis=1) if one else d["frame"]["Tm"]).to_numpy(dtype=float)
+    n = w if one else w // 5
     seg, out = d["seg"], np.full(len(tm), np.nan)
-    out[w:] = np.where(seg[w:] == seg[:-w], tm[w:] - tm[:-w], np.nan)
+    out[n:] = np.where(seg[n:] == seg[:-n], tm[n:] - tm[:-n], np.nan)
     return out
 
 
@@ -241,7 +244,7 @@ def retune(d, kind):
     trials = []
     for prm in b.trial_settings(kind):
         if kind == THR:
-            p, thr = rise_1min(d, prm["window"]), prm["theta"] - 1e-9
+            p, thr = rise_w(d, prm["window"]), prm["theta"] - 1e-9
             st = point(*evaluate(d, alarms_of(d, p, thr), d["days"]["tune"]))
             met = st["FA_per_day"] <= jt.BUDGET + 1e-12
         else:
@@ -271,7 +274,7 @@ def retune_1min():
         sel[kind] = {"best": {k: v for k, v in best.items() if k != "_p"}, "trials": trials}
         if kind == THR:
             w = best["settings"]["window"]
-            res["Rule re-tuned"], tabs["Rule re-tuned"] = run_model(d, rise_1min(d, w), best["thr"], THETAS - 1e-9)
+            res["Rule re-tuned"], tabs["Rule re-tuned"] = run_model(d, rise_w(d, w), best["thr"], THETAS - 1e-9)
         elif kind == b.NASIM:
             res["NASIM re-tuned"], tabs["NASIM re-tuned"] = run_model(d, best["_p"], best["thr"], P_GRID_DENSE)
         else:

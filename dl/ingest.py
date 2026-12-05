@@ -216,12 +216,12 @@ def ingest(src, tz=None, lat=None, lon=None, tilt=None, azimuth=None, overrides=
     return df
 
 
-def to_5min(df, dt_s):
+def to_5min(df, dt_s, bin_s=300):
     """Means over (t - 5 min, t], labelled t; a bin needs >= 80 % of its samples with Tm, Ta, G.
     For 1-min data this is analysis.jeddah_after.resample_5min; for 5-min data the identity."""
     s = df.dropna(subset=["Tm", "Ta", "G"]).set_index("t_local")[["Tm", "Ta", "G", "wind"]]
-    r = s.resample("5min", closed="right", label="right")
-    return r.mean()[r["Tm"].count() >= math.ceil(0.8 * 300.0 / dt_s)].reset_index()
+    r = s.resample(f"{bin_s}s", closed="right", label="right")
+    return r.mean()[r["Tm"].count() >= math.ceil(0.8 * bin_s / dt_s)].reset_index()
 
 
 def label_5min(df):
@@ -241,6 +241,14 @@ def flat_runs(day, dt):
     return np.sort(t[flat].to_numpy()), int(run[flat].nunique())
 
 
+def complete_days(df):
+    """Sorted local days with >= 80 % of their daytime rows usable (Tm, Ta, G) - contract §3."""
+    hms = df["t_local"].dt.strftime("%H:%M:%S")
+    ok = (hms >= config.DAY_START) & (hms < config.DAY_END) & df[REQUIRED].notna().all(axis=1)
+    share = df.loc[ok, "t_local"].dt.strftime("%Y-%m-%d").value_counts() / (DAY_S / df.attrs["dt_s"])
+    return sorted(share.index[share >= DAY_COMPLETE])
+
+
 def quality(df):
     """Data-quality report as a dict (also the contract verdicts)."""
     a, dt = df.attrs, df.attrs["dt_s"]
@@ -252,8 +260,7 @@ def quality(df):
     date = day.dt.strftime("%Y-%m-%d")
     step = day.diff().dt.total_seconds()
     gap = (step > 1.5 * dt) & (date == date.shift())
-    complete = date.value_counts() / (DAY_S / dt)
-    usable_days = int((complete >= DAY_COMPLETE).sum())
+    usable_days = len(complete_days(df))
     _, ev = label_5min(df)
     valid = ev[ev["valid"]]
     flat_t, n_runs = flat_runs(df.loc[ok, ["t_local", "Tm"]], dt)
