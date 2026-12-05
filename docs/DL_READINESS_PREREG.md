@@ -229,6 +229,26 @@ throughout (minor 2–3 °C rises are ordinary negatives in training and false a
 6. The Step 3 result with 5-min settings (D1 row) stays the primary pre-registered number;
    D2 is reported next to it, never in its place.
 
+**D3 — 2026-12-05, after Step 4, before any new data are scored [LEAD]: validation fold.**
+1. **New-data split** (replaces the "New data" row of §1): complete days in date order,
+   **50 % fit / 15 % tune / 15 % validation / 20 % TEST**. The TEST share is unchanged. Models
+   and thresholds are selected on the tune days only; the default (TEST-locked) report scores
+   the validation days; TEST is scored once with `--unlock-test`, as before.
+2. **Reason:** in Step 2 and D2 the false alarms of the learned models were within the
+   0.20 budget on the tune days (where the thresholds were chosen) but rose to 0.36–0.47 per
+   day on the later report days (Step 2 Jeddah GRU 0.435, 1D-CNN 0.341; D2 re-tuned NASIM
+   0.357), so a report on the selection days alone is optimistic.
+3. **Verdict rule, checked, unchanged.** The pre-registered text (§6, Step 4) reads:
+   "**DL beats NASIM** if the lower 95 % bound > 0 **and** DL's FA/day on TEST ≤ 0.20;
+   **NASIM beats DL** if the upper 95 % bound < 0; otherwise **no difference shown**."
+   It does include the FA condition for a DL win, and `dl.score_all` applies it (to the
+   scored fold: validation days in the locked report, TEST when unlocked). The reverse
+   direction has no FA condition, as written; it is not changed. The FA/day of both sides is
+   always shown next to every verdict.
+4. `--split` keeps working for explicit date ranges. The hypothesis H4 itself is unchanged.
+5. The D3 dry runs on Jeddah and Sandia use only days before their locked TEST periods
+   (Jeddah up to 2023-05-31, Sandia up to 2020-07-16), so no locked day is scored.
+
 ## 7. Reporting commitments
 
 - Every pre-registered number is reported, including failures, without re-splitting,
