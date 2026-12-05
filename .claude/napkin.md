@@ -7,9 +7,13 @@
 - Each item includes date + "Do instead".
 
 ## Execution & Validation (Highest Priority)
-1. **[2026-12-05] The bare `python` on this laptop is NOT the project env (no h5py, lightgbm)**
+1. **[2026-12-05] Training targets and the scorer must treat the same events the same way**
+   Do instead: when an event class is a false alarm in scoring (e.g. minor rises), make it a negative in training too; check before pre-registering a new arm.
+2. **[2026-12-05] A model that gets worse with more data is a bug signal, not a result**
+   Do instead: debug before reporting; keep the pre-registered run, document the fix as a deviation BEFORE running it, report both.
+3. **[2026-12-05] The bare `python` on this laptop is NOT the project env (no h5py, lightgbm)**
    Do instead: run everything with `.venv/Scripts/python.exe` (Bash) and `pip install` into it; pin new packages in requirements.txt AND requirements-lock.txt.
-2. **[2026-12-05] Check a new loader against known counts before trusting it**
+4. **[2026-12-05] Check a new loader against known counts before trusting it**
    Do instead: compare spike totals with `docs/JEDDAH_TRANSFER_REPORT.md` §2 (villa 1 = 2,704; Sandia 5-min = 918).
 
 ## Shell & Command Reliability
