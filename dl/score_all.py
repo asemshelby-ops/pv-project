@@ -210,15 +210,16 @@ def compare(stats, tables, days, better_dl, size):
     gd = {g: dg.mean_frame([dr[k] for k in ks]) for g, ks in groups.items()}
     fa = {g: float(np.mean([stats[k]["FA_per_day"] for k in ks])) for g, ks in groups.items()}
     rows = {}
-    for g in groups:
-        if g != NASIM:
+    for g in groups:                                    # one row per pair: no mirrored duplicates
+        if g not in (NASIM, RULE, RULE_RT):
             rows[f"{g} − {NASIM}"] = (g, NASIM, dg.ci(gd[g] - gd[NASIM]))
-    rows[f"{NASIM} − {RULE}"] = (NASIM, RULE, dg.ci(gd[NASIM] - gd[RULE]))
+    for r in (RULE, RULE_RT):
+        rows[f"{NASIM} − {r}"] = (NASIM, r, dg.ci(gd[NASIM] - gd[r]))
     out = {}
     for label, (a, ref, c) in rows.items():
-        out[label] = {"recall_diff": c["recall"], "FA_diff": c["FA_per_day"],
+        out[label] = {"recall_diff": c["recall"], "FA_diff": c["FA_per_day"], "FA_a": fa[a], "FA_ref": fa[ref],
                       "verdict": verdict(a, ref, c["recall"], fa[a], size.get(a)),
-                      "primary_H4": a == better_dl, "pre_registered": a not in EXTRA}
+                      "primary_H4": a == better_dl, "pre_registered": a not in EXTRA and ref not in EXTRA}
     return out, {g: dg.ci(f) for g, f in gd.items()}
 
 
@@ -241,7 +242,9 @@ def write_report(run_dir, res):
         lines += ["**Underpowered:** below the provisional minimum (prereg H4).", ""]
     lines += [f"Rows marked * are not pre-registered for Step 4 (reference only). Delay = rise start → first alarm, "
               f"median over detected spikes only. Matched = secondary: best recall at FA/day ≤ 0.10 with the "
-              f"threshold swept on that fold itself. The tune fold is the selection fold (optimistic).", ""]
+              f"threshold swept on that fold itself. The tune fold is the selection fold (optimistic). "
+              f"Verdict rule as pre-registered (H4): A beats B needs the CI above 0 AND A's FA/day ≤ 0.20 on "
+              f"that fold; B beats A needs only the CI below 0, so read the FA/day column too.", ""]
     for fold in res["scored"]:
         st = res["stats"][fold]
         lines += [f"## {fold} fold ({len(res['folds'][fold])} days)" + (" — selection fold" if fold == "tune" else ""), "",
@@ -252,12 +255,13 @@ def write_report(run_dir, res):
             lines.append(f"| {k}{' *' if k in EXTRA else ''} | {100 * s['recall']:.1f} % | {s['FA_per_day']:.3f} | "
                          f"{'—' if s['delay_median_min_detected_only'] != s['delay_median_min_detected_only'] else f"{s['delay_median_min_detected_only']:.1f}"} | {'—' if m is None else f'{100 * m:.1f} %'} | "
                          f"{'—' if sz is None else f'{sz:.1f}'} |")
-        lines += ["", "| Comparison (DL = mean of 3 seeds) | Recall difference (95 % CI) | Verdict |", "|---|---|---|"]
+        lines += ["", "| Comparison A − B (DL = mean of 3 seeds) | Recall difference (95 % CI) | FA/day A / B | Verdict (prereg H4 rule) |",
+                  "|---|---|---|---|"]
         for k, v in res["comparisons"][fold].items():
             r = v["recall_diff"]
             tag = " **(H4 primary)**" if v["primary_H4"] and fold == "test" else ""
             lines.append(f"| {k}{'' if v['pre_registered'] else ' *'}{tag} | {100 * r[0]:+.1f} pp "
-                         f"({100 * r[1]:+.1f} to {100 * r[2]:+.1f}) | {v['verdict']} |")
+                         f"({100 * r[1]:+.1f} to {100 * r[2]:+.1f}) | {v['FA_a']:.3f} / {v['FA_ref']:.3f} | {v['verdict']} |")
         lines.append("")
     lines += [f"Better DL model by tune fold (H4): **{res['better_dl']}**. "
               "H4 is decided on the TEST fold only; folds other than TEST are descriptive.", ""]
