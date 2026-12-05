@@ -21,6 +21,9 @@
 6. **[2026-12-05] New scoring code must reproduce the earlier numbers exactly before it is trusted**
    Do instead: give it the old folds via `--split` and diff every detector/seed against the saved JSON (deterministic seeds -> exact).
 
+7. **[2026-12-05] A default split on the full Jeddah/Sandia files would score days inside their locked TEST periods**
+   Do instead: for dry runs, cut a copy of the parquet before the TEST start (`*_preTEST.parquet`) and run the default split on that.
+
 ## Shell & Command Reliability
 4. **[2026-12-05] Python `write_text` on Windows writes CRLF**
    Do instead: ignore git's "CRLF will be replaced" warning but check `git show --stat` that only changed lines went in.
