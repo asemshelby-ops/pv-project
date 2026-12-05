@@ -1,7 +1,8 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-12-05, by Claude Code (Workshop laptop), on branch `dl-readiness`: §13 lists
-the work done on branches since 22 Nov (none merged to `main`; no new MAIN decision found in the
+**Updated:** 2026-12-06, by Claude Code (Workshop laptop), on `main`: the branches of §13 are
+merged into local `main` (not pushed). Before (2026-12-05): §13 lists
+the work done on branches since 22 Nov (then none merged to `main`; no new MAIN decision found in the
 repo). Before: MAIN decisions of 22 Nov (§12), control-loop PROPOSAL (§11), γ range decided.
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
@@ -265,10 +266,15 @@ Nothing merged. Checked: see the commit message (builds and PC tests). Nothing r
 - New open point: on spray days a full battery makes the controller cut the module current
   (false heating, `charge_limited`); decide how to keep the battery below full (lamp power).
 
-## 13. Work since 22 Nov (2026-11-28 → 2026-12-05, Claude Code) — branches, NOT merged
+## 13. Work since 22 Nov (2026-11-28 → 2026-12-05, Claude Code) — merged into local `main` 2026-12-06
 
 No MAIN decision in this period is recorded in the repo; §2 is unchanged. `main` is still at
-2026-11-15. Merge plan for these branches: **to confirm (MAIN)**.
+2026-11-15. **Merged 2026-12-06 into local `main` (NOT pushed):** fast-forward to `dl-readiness`, then
+`neon-audit-dl`, `twin-makkah`, `bench-v1`, `hybrid-v2` (`dl-benchmark` inside it); every other
+branch of the table was already inside these. Backup tag `backup/main-pre-merge-2026-12-06`.
+One conflict, `docs/PREREGISTRATION.md`: Hybrid v2 renumbered §13 → §14 (text unchanged,
+numbering erratum in the file). Tests after the last merge: 726 passed, 1 skipped.
+Branch `control-loop` (§2) is not in this local repo and is not touched. Push: **to confirm (MAIN)**.
 
 | Branch | Date | What | Report |
 |---|---|---|---|

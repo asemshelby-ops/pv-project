@@ -2,7 +2,15 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
-## Where we are (2026-12-05, branch dl-readiness)
+## 2026-12-06 — branches merged into local main (not pushed)
+- Backup tag `backup/main-pre-merge-2026-12-06` on the old main (51d18aa).
+- main fast-forwarded to dl-readiness, then merged neon-audit-dl, twin-makkah, bench-v1,
+  hybrid-v2. Tests after each step: 705/1, 705/1, 713/1, 713/1, 726/1 (passed/skipped), 0 failed.
+- One conflict: docs/PREREGISTRATION.md (both branches added §13). Hybrid v2 → §14,
+  numbering erratum in the file, note in docs/HYBRID_V2_SANDIA.md.
+- Not done: push (to confirm); ESP32 build of the new rs485_diag sketch not run.
+
+## Where we were (2026-12-05, branch dl-readiness)
 - DL-readiness work: handover 01–06 done. Last: wording fixes from the Neon audit,
   full suite 705 passed, 1 skipped (handover/06-neon-fixes.md).
 - Report docs/DL_READINESS_REPORT.md ready for the PDF (made outside the repo).
