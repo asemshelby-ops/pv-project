@@ -275,8 +275,8 @@ No MAIN decision in this period is recorded in the repo; §2 is unchanged. `main
 | `neon-audit` | 11-28/29 | Engineering audit: firmware pump-safety hardening, NVS AUTO recovery, T_encl logged (CSV v6), ingest masks DS18B20 sentinels / bad PYR20, pre-registration protocol, new baselines (dG/dt, short slope), resistor-mode docs marked outdated, bench checklist | `docs/NEON_AUDIT.md`, `docs/BENCH_CHECKLIST.md` |
 | `transfer-sandia` | 12-01 | Sandia PSEL 2020 real data ingested; zero-retraining 1-min benchmark; natural spike rates by month/cause | `docs/TRANSFER_SANDIA.md` |
 | `nasim-real-train` | 12-01 | NASIM-GBT trained on real Sandia data (val-tuned, test scored once); C export, ESP32 footprint, PC-vs-C parity checked | `docs/REAL_TRAIN_SANDIA.md` |
-| `nasim-cause-size`, `nasim-v1-freeze` | 12-02 | Cause/size models (Time-GBT excluded from firmware: negative result); nasim-v1.0 frozen with SHA-256; Makkah evaluation pre-registered; learning curve and alarm timing | `docs/CAUSE_SIZE_SANDIA.md`, `docs/LEARNING_CURVE_AND_TIMING.md` |
-| `dl-benchmark`, `hybrid-v2` | 12-02 | DL (GRU, 1D-CNN) on Sandia, PC only; hybrid experiments A–D — all verdicts negative | `docs/DL_BENCHMARK_SANDIA.md` |
+| `nasim-cause-size`, `nasim-v1-freeze` | 12-02 | Cause/size models (Time-GBT excluded from firmware: negative result); nasim-v1.0 frozen with SHA-256; Makkah evaluation pre-registered; learning curve and alarm timing | `docs/CAUSE_SIZE_SANDIA.md` (both); `docs/LEARNING_CURVE_AND_TIMING.md` (`nasim-v1-freeze` only) |
+| `dl-benchmark`, `hybrid-v2` | 12-02 | DL (GRU, 1D-CNN) on Sandia, PC only; hybrid experiments A–D — all verdicts negative | `docs/DL_BENCHMARK_SANDIA.md`; `docs/HYBRID_V2_SANDIA.md` (`hybrid-v2` only) |
 | `twin-makkah` | 12-02 | Makkah climate mode in `control/sim.py`, monthly metrics [SIM] | `docs/TWIN_MAKKAH.md` |
 | `bench-v1` | 12-02 | PYR20 RS485 diagnostic sketch | `docs/PYR20_DIAG.md` |
 | `jeddah-transfer` | 12-03/04 | Jeddah cross-site test (pre-registered, TEST year scored once) | `docs/JEDDAH_TRANSFER_REPORT.md` |
