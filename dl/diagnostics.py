@@ -39,17 +39,20 @@ def step2_settings(name):
 
 # --- the 1-min arm (§6a.4): existing Sandia tools, same dict layout as b.prepare ----------------
 
+MINOR_NEGATIVE = False   # deviation D1 (prereg §8): minor rises are ordinary negatives in training
+
+
 def prepare_1min(frame, site, fit, tune, report):
     days = set(fit) | set(tune) | set(report)
     frame = frame[frame["date"].isin(days)].reset_index(drop=True)
     frame.attrs["site"] = site
     events = sandia_spikes.label_1min(frame, site)
-    y, use = gbt.sample_targets(frame, detection.training_events(events, None))
+    scored = events[events["class"] == "spike"].reset_index(drop=True)   # parity: minor rises not neutral
+    y, use = gbt.sample_targets(frame, detection.training_events(scored if MINOR_NEGATIVE else events, None))
     X, _ = sandia_transfer.build_features_1min(frame, site=site)
     ok = np.isfinite(X).all(axis=1)
     seg = frame["segment"].to_numpy()
     raw = np.c_[frame[BACK_SENSORS].mean(axis=1), frame["T_ambient"], frame["irradiance"]]
-    scored = events[events["class"] == "spike"].reset_index(drop=True)   # parity: minor rises not neutral
     rows = {k: frame["date"].isin(v).to_numpy() for k, v in (("fit", fit), ("tune", tune), ("report", report))}
     return {"res": "1 min", "frame": frame, "events": scored, "seg": seg, "y": y, "use": use, "X": X,
             "ok": ok, "W": b.windows(np.hstack([X, raw]), ok, seg, n=30), "rows": rows,
@@ -215,7 +218,9 @@ def resolution():
            "runs": res, "groups": {g: {**ci(f), "matched_recall_secondary": gsec[g]} for g, f in gd.items()},
            "effects": effects, "minutes": round((time.time() - t0) / 60, 1)}
     DOCS.mkdir(parents=True, exist_ok=True)
-    (DOCS / "resolution.json").write_text(json.dumps(out, indent=1, default=str))
+    out["deviation_D1_minor_negative"] = MINOR_NEGATIVE
+    name = "resolution_D1_minor_negative.json" if MINOR_NEGATIVE else "resolution.json"
+    (DOCS / name).write_text(json.dumps(out, indent=1, default=str))
     return out
 
 
@@ -294,7 +299,11 @@ def figure(df):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["resolution", "curve"])
-    {"resolution": resolution, "curve": curve}[ap.parse_args(argv).what]()
+    ap.add_argument("--minor-negative", action="store_true", help="deviation D1 (prereg §8), 1-min arm only")
+    a = ap.parse_args(argv)
+    global MINOR_NEGATIVE
+    MINOR_NEGATIVE = a.minor_negative
+    {"resolution": resolution, "curve": curve}[a.what]()
 
 
 if __name__ == "__main__":

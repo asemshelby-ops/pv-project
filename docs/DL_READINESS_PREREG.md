@@ -181,6 +181,21 @@ when this was written; no Step 3 number was.
 6. 3b's reading rule is unchanged (GRU median within 5 pp of NASIM-GBT at FA/day ≤ 0.20 on
    the report fold); the matched-FA version is given next to it as secondary.
 
+## 6b. Deviations
+
+**D1 — 2026-12-05, after the pre-registered 3a run, before the corrected run.**
+Found: addendum §6a.4 made minor rises (2–3 °C) **neutral in 1-min training**
+(`detect.gbt.sample_targets`) but **false alarms in 1-min scoring** (parity rule). The 1-min
+models were never shown minor rises as negatives and were then charged for alarming on them.
+Evidence (NASIM-GBT, all fit days, tune fold, 181 spikes and 172 minor rises): at p ≥ 0.95,
+recall 89.5 % with 1.44 FA/day under the parity scorer, 0.07 FA/day with minor rises neutral.
+The pre-registered tune rule then chose p = 0.999 (recall 0 %). The 5-min arm has no such
+mismatch: there, minor rises are ordinary negatives in training and false alarms in scoring.
+Change: a second, labelled run of 3a (`python -m dl.diagnostics resolution --minor-negative`)
+where minor rises are ordinary negatives in 1-min training, as at 5 min; scoring unchanged.
+Both runs are reported: the pre-registered one (`resolution.json`) and D1
+(`resolution_D1_minor_negative.json`). Nothing else changes.
+
 ## 7. Reporting commitments
 
 - Every pre-registered number is reported, including failures, without re-splitting,
