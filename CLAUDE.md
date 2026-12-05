@@ -337,3 +337,10 @@ number without "simulation"; never write "the system saves x %".
   exact next step.
 - Then start the next step in a new session that reads the latest handover doc first.
 - Before starting each step, stop and ask me for direction.
+- Every task starts with a goal and a "Done when:" check that can be run (a command,
+  test or script, with its expected result). Run the check before saying done and
+  report its output.
+- Stop after 3 failed fixes on the same problem; report what was tried and ask.
+- Never edit the check to make it pass.
+- At session end, update docs/progress.md and write the handover doc
+  (docs/decisions.md and docs/known-issues.md when they changed).
