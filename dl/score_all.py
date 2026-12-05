@@ -250,7 +250,7 @@ def write_report(run_dir, res):
         for k, s in st.items():
             sz, m = res["sizes"].get(group_of(k)), s.get("matched_recall_fa010_secondary")
             lines.append(f"| {k}{' *' if k in EXTRA else ''} | {100 * s['recall']:.1f} % | {s['FA_per_day']:.3f} | "
-                         f"{s['delay_median_min_detected_only']:.1f} | {'—' if m is None else f'{100 * m:.1f} %'} | "
+                         f"{'—' if s['delay_median_min_detected_only'] != s['delay_median_min_detected_only'] else f"{s['delay_median_min_detected_only']:.1f}"} | {'—' if m is None else f'{100 * m:.1f} %'} | "
                          f"{'—' if sz is None else f'{sz:.1f}'} |")
         lines += ["", "| Comparison (DL = mean of 3 seeds) | Recall difference (95 % CI) | Verdict |", "|---|---|---|"]
         for k, v in res["comparisons"][fold].items():
