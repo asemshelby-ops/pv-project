@@ -185,17 +185,21 @@ def delays(m, events):
 
 def mean_diff(scored, a, b, n=jt.N_BOOT, seed=jt.BOOT_SEED):
     """Day-block bootstrap of mean(models a) - mean(models b) on the same resampled days
-    (the same draws as jt.bootstrap). Returns metric -> [mean, lo, hi]."""
+    (the same draws as jt.bootstrap). Returns metric -> [bootstrap mean, lo, hi] (pre-registered)
+    and "observed" -> {metric: difference on the scored days themselves} (D4)."""
     arr = {k: jt._arrays(*scored[k]) for k in (*a, *b)}
     n_days = len(scored[b[0]][0])
+    cols = ("recall", "recall_non_irradiance", "FA_per_day")
+    diff = lambda st: {c: np.mean([st[k][c] for k in a]) - np.mean([st[k][c] for k in b]) for c in cols}
     rng, out = np.random.default_rng(seed), []
     for _ in range(n):
         w = np.bincount(rng.integers(0, n_days, n_days), minlength=n_days).astype(float)
-        st = {k: jt._stats(v, w) for k, v in arr.items()}
-        out.append({c: np.mean([st[k][c] for k in a]) - np.mean([st[k][c] for k in b])
-                    for c in ("recall", "recall_non_irradiance", "FA_per_day")})
+        out.append(diff({k: jt._stats(v, w) for k, v in arr.items()}))
     x = pd.DataFrame(out)
-    return {c: [float(x[c].mean()), float(x[c].quantile(0.025)), float(x[c].quantile(0.975))] for c in x}
+    res = {c: [float(x[c].mean()), float(x[c].quantile(0.025)), float(x[c].quantile(0.975))] for c in x}
+    obs = diff({k: jt._stats(v, np.ones(n_days)) for k, v in arr.items()})
+    res["observed"] = {c: float(v) for c, v in obs.items()}
+    return res
 
 
 def run(name, loader):
@@ -257,12 +261,14 @@ def table(out):
         rows.append(f"| **{kind}, mean of 3 seeds** | {pct(np.mean([x['recall'] for x in m]))} | "
                     f"{pct(np.mean([x['recall_non_irradiance'] for x in m]))} | "
                     f"{np.mean([x['FA_per_day'] for x in m]):.3f} | | | |")
-    rows += ["", "| Paired difference (report fold, day-block bootstrap) | Recall, all | Wind-lull recall | FA/day |",
-             "|---|---|---|---|"]
+    obs = any("observed" in v for v in out["paired"].values())   # D4 runs only
+    rows += ["", "| Paired difference (report fold, day-block bootstrap) | Recall, all | Wind-lull recall | FA/day |"
+             + (" Recall, all: observed (D4) |" if obs else ""), "|---|---|---|---|" + ("---|" if obs else "")]
     for k, v in out["paired"].items():
         f = lambda c, pp=True: (f"{100 * v[c][0]:+.1f} pp ({100 * v[c][1]:+.1f} to {100 * v[c][2]:+.1f})" if pp
                                 else f"{v[c][0]:+.3f} ({v[c][1]:+.3f} to {v[c][2]:+.3f})")
-        rows.append(f"| {k} | {f('recall')} | {f('recall_non_irradiance')} | {f('FA_per_day', False)} |")
+        rows.append(f"| {k} | {f('recall')} | {f('recall_non_irradiance')} | {f('FA_per_day', False)} |"
+                    + (f" {100 * v['observed']['recall']:+.1f} pp |" if obs else ""))
     rows += ["", "| Model | Selected setting (best of 8 tune-fold trials) | Tune recall | Tune FA/day |", "|---|---|---|---|"]
     for k, m in models.items():
         b = m["best"]
@@ -286,9 +292,12 @@ def write_md(outs):
 
 
 def main(argv=None):
+    global DOCS
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", choices=["jeddah", "sandia"])
+    ap.add_argument("--out", default=str(DOCS), help="output folder (D4 re-run: docs/dl_readiness/step2_D4)")
     a = ap.parse_args(argv)
+    DOCS = pathlib.Path(a.out)
     names = [a.only] if a.only else ["jeddah", "sandia"]
     for n in names:
         run(n, {"jeddah": jeddah, "sandia": sandia}[n])

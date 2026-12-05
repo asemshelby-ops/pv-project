@@ -22,3 +22,28 @@ def test_trial_settings_default_first_then_seven_distinct_draws():
         assert len(t) == b.N_TRIALS and t[0] == b.SPACES[kind][0]
         assert len({str(sorted(x.items())) for x in t}) == b.N_TRIALS
         assert t == b.trial_settings(kind)                # fixed sampler seed
+
+
+def _scored(tp, n, fp):
+    """jt.score-like (day, m) for one detector: one cause column holds every event."""
+    import pandas as pd
+    from analysis import jeddah_transfer as jt
+    days = [f"2020-01-{i + 1:02d}" for i in range(len(tp))]
+    day = pd.DataFrame({"fp": fp, "obs_h": 12.0}, index=days)
+    for j, c in enumerate(jt.CAUSES):
+        day[f"n_{c}"], day[f"tp_{c}"] = (n, tp) if j == 0 else (0, 0)
+    m = pd.DataFrame({"detected": [False], "date_local": [days[0]], "lead_min": [0.0]})
+    return day, m
+
+
+def test_mean_diff_adds_observed_difference_and_keeps_bootstrap_triple():
+    # D4: observed = difference on the scored days themselves (ratio of sums), next to the
+    # pre-registered [bootstrap mean, lo, hi]; with very unequal days the two differ.
+    s = {"A": _scored([1, 9, 0], [10, 10, 1], [0, 1, 0]), "B": _scored([5, 5, 1], [10, 10, 1], [0, 0, 0])}
+    r = b.mean_diff(s, ["A"], ["B"], n=200)
+    assert np.isclose(r["observed"]["recall"], 10 / 21 - 11 / 21)
+    assert np.isclose(r["observed"]["FA_per_day"], 1 / 3)
+    for c in ("recall", "recall_non_irradiance", "FA_per_day"):
+        mean, lo, hi = r[c]
+        assert lo <= mean <= hi
+    assert r["recall"] == b.mean_diff(s, ["A"], ["B"], n=200)["recall"]   # draws unchanged (seed 0)
