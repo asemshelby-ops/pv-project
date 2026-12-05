@@ -23,6 +23,10 @@
 
 7. **[2026-12-05] A default split on the full Jeddah/Sandia files would score days inside their locked TEST periods**
    Do instead: for dry runs, cut a copy of the parquet before the TEST start (`*_preTEST.parquet`) and run the default split on that.
+8. **[2026-12-05] A point estimate is the observed difference (bootstrap row 0), never the bootstrap mean (D4)**
+   Do instead: report "observed X pp (bootstrap mean Y, CI a to b)"; `dl/diagnostics.ci` already does; `dl.baselines.mean_diff` has `observed` since D4.
+9. **[2026-12-05] Audit findings: re-check each one against file:line before acting**
+   Do instead: verify, then fix only what holds; corrected numbers go NEXT TO the pre-registered ones, re-runs into new folders (`*_D4`), never over committed results.
 
 ## Shell & Command Reliability
 4. **[2026-12-05] Python `write_text` on Windows writes CRLF**
@@ -45,7 +49,13 @@
    Do instead: tune every detector (rules included) with the same trial budget and selection rule before comparing.
 5. **[2026-12-05] Tune-fold thresholds often miss the FA budget on the report fold (season shift)**
    Do instead: always report report-fold FA/day next to recall, plus the matched-FA secondary.
-6. **[2026-12-05] Never commit raw data or parquet outputs**
+6. **[2026-12-05] Verdict rule is asymmetric: "A beats NASIM" needs FA ≤ 0.20, "NASIM/rule beats A" has no FA condition**
+   Do instead: whenever "beats" is written, show both sides' FA/day in the same row or sentence.
+7. **[2026-12-05] NASIM-GBT also has the label quantity `rise_10m` as an input**
+   Do instead: never call NASIM's recall on temperature-rule labels "physics learned"; independent labels (`--labels`) are needed for NASIM too.
+8. **[2026-12-05] LightGBM 4.7 `early_stopping` rolls back to `best_iteration`**
+   Do instead: size proxies count only the kept trees; check `trees == best_iteration` before claiming otherwise.
+9. **[2026-12-05] Never commit raw data or parquet outputs**
    Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
 
 ## User Directives
