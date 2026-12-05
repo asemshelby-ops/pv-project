@@ -88,29 +88,42 @@ states the asymmetry; the gap was only in `DL_READINESS_REPORT.md`.
 
 | Finding | Agree? | Action | Reason |
 |---|---|---|---|
-| MED-4 prereg calls the CUSUM baseline a Faiman-residual CUSUM | Agree (verified: `jeddah_transfer.cusum_alarms` → `sandia_transfer.cusum_inc_alarms_1min`, raw `Tm` increments) | Now-able: erratum line in prereg §6b + one line in report | Wording only; no number changes. Not in Part A, so left for the next step |
+| MED-4 prereg calls the CUSUM baseline a Faiman-residual CUSUM | Agree (verified: `analysis/jeddah_transfer.py:184-185` → `analysis/sandia_transfer.py:346-366`, raw `Tm` increments) | **Done (step 2)**: prereg erratum E1.1 (original §3 text kept) + note under report §5 table | Wording only |
 | MED-6.1 handover 05 "no TEST_EVALUATED.json anywhere" | Agree | Done here (A5 in report §1; this handover) | — |
-| MED-6.2 "Primary pre-registered" for the D1 −27.7 pp | Agree | Now-able: say "primary (D1-corrected, 5-min settings)" | Contradicts §8 wording |
-| MED-6.3 "learned models ~4 min earlier (5.0 vs 9.0)" | Agree (GRU 4.3 / 5.3 min, NASIM 5.0) | Now-able: quote both | Wording |
-| MED-6.4 §5 "(identical to Step 2 and D2)" | Agree (Sandia 1-min 1D-CNN and CUSUM rows are new in Step 4) | Now-able | Wording |
-| MED-6.5 citations (handover 02 instead of `frozen_val_selections.json`; 0.8 KB uncited) | Agree | 0.8 KB citation done (§8, with MED-1); the 33–37 % citation now-able | Wording |
+| MED-6.2 "Primary pre-registered" for the D1 −27.7 pp | Agree (prereg D2 item 6 calls the D1 row primary; literal run NASIM 0.0 %, `step3/results.md`) | **Done (step 2)**: report §4 "Primary result (D1-corrected, 5-min settings…)" + the invalid literal run named | Contradicted §8 |
+| MED-6.3 "learned models ~4 min earlier (5.0 vs 9.0)" | Agree (D2 table: NASIM 5.0, GRU 4.3 / 5.3, rule 9.0) | **Done (step 2)**: report §4 "3.7–4.7 min earlier" with all four delays | Wording |
+| MED-6.4 §5 "(identical to Step 2 and D2)" | Agree (`handover/04-dl-score-all.md:54-58`: Sandia 1-min 1D-CNN and CUSUM new in Step 4) | **Done (step 2)**: report §5 says which rows reproduce what | Wording |
+| MED-6.5 citations (handover 02 instead of `frozen_val_selections.json`; 0.8 KB uncited) | Agree (`frozen_val_selections.json` gru seeds 0/1/2 val recall 32.6 / 37.2 / 34.1 %) | **Done**: 0.8 KB in step 1; 33–37 % now cites `frozen_val_selections.json` and `step2/results.md` with the seed values (step 2) | Wording |
 | LOW-1 mid-segment NaN in `b.windows` | Agree (did not trigger on Jeddah/Sandia, per Neon) | Before H4 | Supervisor data may have intermittent channels; add `isfinite(W[fit])` assert |
 | LOW-2 `--unlock-test` overwrite / git failure fails open | Agree | Before H4 | The unlock is the H4 audit trail; check `returncode`, append instead of overwrite |
 | LOW-3.1 all trials over budget → highest recall wins | Partly (prereg §2 "fewest FA" is for thresholds; trial ranking "same key" is ambiguous) | Before H4, as a deviation if changed | Only matters if no trial meets the budget |
 | LOW-3.2 `underpowered` counts rule spikes with `--labels` | Agree | Before H4 | Wrong flag on the H4 report with external labels |
 | LOW-3.3 mutable `dg.MINOR_NEGATIVE` | Agree | Never (unless refactoring) | Works; style only |
 | LOW-3.4 matched recall "0.0 %" when the 0.10 cap is unreachable | Agree | Before H4 | Print "—"; secondary metric only |
-| LOW-4 5-min `start < t` vs 1-min `start <= t` | Agree | Now-able: disclose in prereg §6a.4 note | Disclosure; does not change conclusions |
+| LOW-4 5-min `start < t` vs 1-min `start <= t` | Agree (`analysis/jeddah_transfer.py:204`, `analysis/metrics.py:55`; 1-min `end` = peak) | **Done (step 2)**: prereg erratum E1.2 | Disclosure only |
 | LOW-5 test gaps (TEST-corruption invariance, `--labels` end to end) | Agree | Before H4 | Protects the one confirmatory run |
-| LOW-6 7-day GRU runs hit the 60-epoch cap | Agree | Now-able: one note in step3 results/report | Only the 7-day point |
+| LOW-6 7-day GRU runs hit the 60-epoch cap | Agree (`learning_curve_runs.csv`: three 7-day GRU rows best_epoch 60.0; 14–216 days 7–30) | **Done (step 2)**: note in report §3 (generated `step3/results.md` left as committed) | Only the 7-day point |
+
+## Step 2 (same day, after the lead's go): wording fixes, final check, full tests
+
+- Wording fixes MED-4, MED-6.2–6.5, LOW-4, LOW-6 applied (table above); none disputed. No code
+  change, no new number. Prereg: erratum E1 appended after D4, original text untouched.
+- "beats" check (`beat|better than|outperform|win|tie`): 12 hits; lines with a definition or a
+  question (rule text in §1, the §1 question, "AI beats a rule" in §6) need no FA. Five claims
+  lacked both FA/day and were fixed: §2 heading, §2 "NASIM beats the better DL", §2 "rule ties
+  NASIM", §2 "far better than the DL models", §6 "the rule wins". All claims now show both sides.
+- Source check: added paths for the D3 dry-run file (§1), split shares (§7), fold sizes,
+  bootstrap draws, 64 KB budget and the 30-min `--labels` window (§8).
+- Full suite: `.venv/Scripts/python.exe -m pytest -q` → **705 passed, 1 skipped, 0 failed**
+  (8.5 min). The skip was not named (rerun not worth 8.5 min); every skip marker in the suite
+  is a gcc / optional-dependency gate.
 
 ## Open questions
 
 1. Part B (MED-2, MED-3, MED-5) and the "before H4" LOW items: do them now, before the
    supervisor's data arrive?
-2. The "now-able" wording items (MED-4, MED-6.2–6.5, LOW-4, LOW-6): one small report-only step?
 
 ## Exact next step
 
-Ask the lead which of Part B / the wording items to do; each Part B item starts with its own
-deviation committed and pushed alone.
+Report is ready for the PDF (made outside this session). Part B (MED-2, MED-3, MED-5) waits
+for the supervisor's data; each item starts with its own deviation committed and pushed alone.

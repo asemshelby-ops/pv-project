@@ -55,7 +55,9 @@
    Do instead: never call NASIM's recall on temperature-rule labels "physics learned"; independent labels (`--labels`) are needed for NASIM too.
 8. **[2026-12-05] LightGBM 4.7 `early_stopping` rolls back to `best_iteration`**
    Do instead: size proxies count only the kept trees; check `trees == best_iteration` before claiming otherwise.
-9. **[2026-12-05] Never commit raw data or parquet outputs**
+9. **[2026-12-05] Fix prereg wording with an appended erratum, never by editing the original text**
+   Do instead: add "Erratum En" under §6b (wording only, cites file:line); keep generated results files as committed, put notes in the report.
+10. **[2026-12-05] Never commit raw data or parquet outputs**
    Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
 
 ## User Directives
