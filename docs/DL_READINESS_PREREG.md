@@ -149,6 +149,38 @@ ranked by its tune-fold operating point (same key as §2). The best trial's sett
 - If the data are below the provisional minimum, H4 is still run and labelled
   "underpowered".
 
+## 6a. Addendum for Step 3 — 2026-12-05, after Step 2, before any Step 3 number
+
+Added at the lead's request [LEAD] or to fix details §6 left open. Step 2 results were known
+when this was written; no Step 3 number was.
+
+1. **Threshold rule in 3a and 3b** [LEAD], next to NASIM-GBT and the GRU: 10-min rise of `Tm`
+   ≥ 3 °C (5 min: `features[:, 2]`; 1 min: the `rise_10m` feature), 10-min silence, no
+   training. Question: does NASIM pull ahead of the rule at 1 min?
+2. **Timing at 1 min** [LEAD]: in 3a, detection delay (rise start → first alarm) and alarm →
+   peak lead, median with 95 % day-block bootstrap interval, for every detector and both
+   resolutions.
+3. **Secondary analysis, not in the original plan** [LEAD]: recall at a matched false-alarm
+   level — each model's highest recall with FA/day ≤ 0.10 on the report fold, its threshold
+   swept on the report fold itself (p for NASIM-GBT and DL, θ = 2.0 … 5.0 °C in 0.1 steps for
+   the threshold rule). This is an oracle operating point, used only to compare models at the
+   same false-alarm rate; it is labelled "secondary" wherever shown.
+4. **1-min arm with the existing 1-min Sandia tools** [LEAD] (frozen 5-min Jeddah code not
+   edited): labels `sandia_spikes.label_1min`; features `sandia_transfer.build_features_1min`
+   (fixed v1.0 thermal parameters, no fitted Faiman U); training targets
+   `detect.gbt.sample_targets` (minor rises and low-sun events neutral in training); alarms
+   score ≥ threshold, 10-min silence; scoring `sandia_transfer.Scorer1Min`.
+   **Parity rule:** minor rises (2–3 °C) are removed from the scored events, so an alarm on a
+   2.9 °C rise is a false alarm at both resolutions, as in the 5-min scorer (in the Sandia §7
+   study they were neutral). The grace windows stay each scorer's own (5 min: event end +
+   5 min; 1 min: peak + 2 min); disclosed, not changed.
+5. **Replicates:** "all fit days" = seeds 0, 1, 2; each random day subset = one model (seed 0),
+   the 3 subsets being the replicates. 3a reports means; 3b median and min–max.
+   In 3b the Faiman U of the 5-min features is fitted on the subset's own days. DL window at
+   1 min: 30 steps of 13 channels (the 10 one-min features + `Tm`, `Ta`, `G`).
+6. 3b's reading rule is unchanged (GRU median within 5 pp of NASIM-GBT at FA/day ≤ 0.20 on
+   the report fold); the matched-FA version is given next to it as secondary.
+
 ## 7. Reporting commitments
 
 - Every pre-registered number is reported, including failures, without re-splitting,
