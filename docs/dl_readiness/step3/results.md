@@ -84,3 +84,27 @@ not reached** at any size up to 216 days. Secondary (matched FA ≤ 0.10): not r
 NASIM-GBT is within 0.3 pp of its plateau from 14 days and reaches 0.00 FA/day from 60 days.
 The GRU's recall rises with data up to ~90 days and then flattens at 66–72 %, with FA/day above
 the budget at every size.
+
+## Label circularity at 1 min (Step 2 of the D2 task; no training)
+
+**1-min spike label** (`analysis.sandia_spikes.label_1min` → `find_rises_1min`, `config`):
+signal = mean of the back-sheet sensors, **not smoothed** (median 1, mean 1). A rise is found at
+sample *i* when **T[i] − min(T over the last 10 min, i.e. samples i−10 … i) ≥ 3.0 °C**
+(`SPIKE_WINDOW_MIN = 10`, `SPIKE_THETA_C = 3.0`); its onset is the time of that minimum, its
+peak the first sample not exceeded in the next 5 min (`SPIKE_PEAK_HOLD_MIN = 5`). It is a valid
+spike if cos zenith at the onset ≥ 0.20. Rises of 2–3 °C are "minor" (ordinary negatives
+under D1).
+
+**1-min threshold rule as run in Step 3** (fixed, not tuned): alarm when
+**T[k] − T[k−10] ≥ 3.0 °C** (the `rise_10m` feature, same unsmoothed signal), then 10-min
+silence.
+
+**Comparison.** Same signal, same 10-min window, same 3.0 °C. The only difference is
+endpoint-minus-endpoint (rule) against current-minus-window-minimum (label). Because
+T[k−10] ≥ min(T over k−10 … k), every time the rule fires the label condition is also met at
+or before that sample: the rule is a slightly stricter copy of the label. It misses a spike
+only when the minimum lies inside the window (endpoint difference < 3 °C while the max–min
+rise ≥ 3 °C), or through the 10-min silence and the scorer's windows. **So the rule's advantage
+over NASIM at 1 min is partly by construction, as at 5 min** (where the label *is* the rule).
+NASIM-GBT is also given `rise_10m` as one of its ten inputs at both resolutions. The tuned
+window and threshold of the D2 rule are compared with the label in the D2 section below.
