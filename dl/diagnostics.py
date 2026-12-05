@@ -30,6 +30,8 @@ CAP = 0.10                                   # secondary matched-FA level (§6a.
 THETAS = np.round(np.arange(2.0, 5.001, 0.1), 1)
 THR = "Threshold rule"
 RISE_1M = sandia_transfer.NAMES.index("rise_10m")
+# D2 (prereg §6b): the rule's own 8-trial space, sampled like every other model
+b.SPACES[THR] = ({"window": 10, "theta": 3.0}, {"window": [5, 10, 15, 20], "theta": [2.0, 2.5, 3.0, 3.5, 4.0]})
 
 
 def step2_settings(name):
@@ -224,6 +226,81 @@ def resolution():
     return out
 
 
+# --- D2: 1-min re-tune (prereg §6b D2) ------------------------------------------------------
+
+def rise_1min(d, w):
+    """T[k] - T[k-w] within a segment, on the unsmoothed back-sheet mean (= rise_10m for w = 10)."""
+    tm = d["frame"][BACK_SENSORS].mean(axis=1).to_numpy(dtype=float)
+    seg, out = d["seg"], np.full(len(tm), np.nan)
+    out[w:] = np.where(seg[w:] == seg[:-w], tm[w:] - tm[:-w], np.nan)
+    return out
+
+
+def retune(d, kind):
+    """8 trials on the tune days, ranked like b.search. Returns (best trial with its scores, all trials)."""
+    trials = []
+    for prm in b.trial_settings(kind):
+        if kind == THR:
+            p, thr = rise_1min(d, prm["window"]), prm["theta"] - 1e-9
+            st = point(*evaluate(d, alarms_of(d, p, thr), d["days"]["tune"]))
+            met = st["FA_per_day"] <= jt.BUDGET + 1e-12
+        else:
+            p, _ = b.gbt_fit(d, prm) if kind == b.NASIM else b.dl_fit(d, kind, prm, 0)
+            thr, st, met = tune_threshold(d, p)
+        trials.append({"settings": prm, "thr": thr, "tune": st, "met": met, "_p": p})
+        print("D2", kind, prm, "tune recall %.3f FA/day %.3f" % (st["recall"], st["FA_per_day"]), flush=True)
+    best = max(trials, key=lambda t: b.key(t["tune"], t["met"]))
+    return best, [{k: v for k, v in t.items() if k != "_p"} for t in trials]
+
+
+def retune_1min():
+    global MINOR_NEGATIVE
+    MINOR_NEGATIVE = True                       # D1 labelling throughout D2
+    t0 = time.time()
+    st = step2_settings("sandia")
+    _, _, _, fit, tune, report = b.sandia()
+    df = sandia_ingest.read_sandia()
+    d = prepare_1min(sandia_ingest.detector_frame(df), df.attrs["site"], fit, tune, report)
+    names = {THR: "Rule fixed (10 min, 3.0)", b.NASIM: "NASIM 5-min settings"}
+    out, t = models_on(d, st, b.DL_SEEDS, with_threshold=True)
+    res = {names.get(k, k.replace(b.GRU, "GRU 5-min settings")): v for k, v in out.items()}
+    tabs = {names.get(k, k.replace(b.GRU, "GRU 5-min settings")): v for k, v in t.items()}
+    sel = {}
+    for kind in (THR, b.NASIM, b.GRU):
+        best, trials = retune(d, kind)
+        sel[kind] = {"best": {k: v for k, v in best.items() if k != "_p"}, "trials": trials}
+        if kind == THR:
+            w = best["settings"]["window"]
+            res["Rule re-tuned"], tabs["Rule re-tuned"] = run_model(d, rise_1min(d, w), best["thr"], THETAS - 1e-9)
+        elif kind == b.NASIM:
+            res["NASIM re-tuned"], tabs["NASIM re-tuned"] = run_model(d, best["_p"], best["thr"], P_GRID_DENSE)
+        else:
+            for s in b.DL_SEEDS:
+                p = best["_p"] if s == 0 else b.dl_fit(d, b.GRU, best["settings"], s)[0]
+                thr = best["thr"] if s == 0 else tune_threshold(d, p)[0]
+                res[f"GRU re-tuned s{s}"], tabs[f"GRU re-tuned s{s}"] = run_model(d, p, thr, P_GRID_DENSE)
+    dr = draws(tabs, report)
+    group = {k: [k] for k in ("Rule fixed (10 min, 3.0)", "Rule re-tuned", "NASIM 5-min settings", "NASIM re-tuned")}
+    for g in ("GRU 5-min settings", "GRU re-tuned"):
+        group[g] = [f"{g} s{s}" for s in b.DL_SEEDS]
+    gd = {g: mean_frame([dr[k] for k in ks]) for g, ks in group.items()}
+    pairs = [("NASIM re-tuned", "Rule re-tuned"), ("NASIM re-tuned", "Rule fixed (10 min, 3.0)"),
+             ("NASIM 5-min settings", "Rule fixed (10 min, 3.0)"), ("NASIM re-tuned", "NASIM 5-min settings"),
+             ("GRU re-tuned", "Rule re-tuned"), ("GRU re-tuned", "NASIM re-tuned")]
+    effects = {f"{a} - {c}": ci(gd[a] - gd[c]) for a, c in pairs}
+    lo, hi = effects["NASIM re-tuned - Rule re-tuned"]["recall"][1:]
+    verdict = ("(a) the rule beats NASIM at 1 min" if hi < 0 else
+               "(c) NASIM beats the rule at 1 min" if lo > 0 else "(b) no detectable difference after re-tuning")
+    out = {"prereg": "D2 a3a42ac", "settings_from_step2": st, "selected": sel, "runs": res,
+           "groups": {g: {**ci(f), "matched_recall_secondary": float(np.mean([res[k]["matched_recall"] for k in ks]))}
+                      for g, (f, ks) in {g: (gd[g], group[g]) for g in group}.items()},
+           "effects": effects, "verdict": verdict, "minutes": round((time.time() - t0) / 60, 1)}
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "retune_D2.json").write_text(json.dumps(out, indent=1, default=str))
+    print(verdict, effects["NASIM re-tuned - Rule re-tuned"]["recall"], flush=True)
+    return out
+
+
 # --- 3b ------------------------------------------------------------------------------------
 
 def curve():
@@ -298,12 +375,12 @@ def figure(df):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["resolution", "curve"])
+    ap.add_argument("what", choices=["resolution", "curve", "retune"])
     ap.add_argument("--minor-negative", action="store_true", help="deviation D1 (prereg §8), 1-min arm only")
     a = ap.parse_args(argv)
     global MINOR_NEGATIVE
     MINOR_NEGATIVE = a.minor_negative
-    {"resolution": resolution, "curve": curve}[a.what]()
+    {"resolution": resolution, "curve": curve, "retune": retune_1min}[a.what]()
 
 
 if __name__ == "__main__":
