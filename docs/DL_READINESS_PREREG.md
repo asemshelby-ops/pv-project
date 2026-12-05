@@ -262,6 +262,18 @@ branch `neon-audit-dl`), before any new number: point estimate of paired differe
    observed difference added; the committed Step 2 files are not overwritten, and the bootstrap
    means in the new files must equal the committed ones.
 
+**Erratum E1 — 2026-12-05, after the independent audit (MED-4, LOW-4). Wording only: no code,
+no number and no rule changes; the text above is left as written.**
+1. §3, CUSUM row: the baseline is **not** a residual of `Tm` vs the Faiman model. It is the
+   increment CUSUM on `Tm`, S = max(0, S + (T[k] − T[k−1]) − κ), alarm at S ≥ h
+   (`jeddah_transfer.cusum_alarms` → `sandia_transfer.cusum_inc_alarms_1min`); it reads no `Ta`,
+   `G` or Faiman U. The Faiman residual enters NASIM-GBT and the DL models only through the
+   features `cusum_d` and `cusum_S`. This is what every CUSUM number in this branch measured.
+2. §6a.4, scorers: besides the grace windows, the two scorers also differ at the event start.
+   The 5-min scorer counts an alarm for an event only after its start, start < t ≤ end
+   (`analysis/jeddah_transfer.py:204`); the 1-min scorer includes the start itself,
+   start ≤ t ≤ peak + 2 min (`analysis/metrics.py:55`). Disclosed, not changed.
+
 ## 7. Reporting commitments
 
 - Every pre-registered number is reported, including failures, without re-splitting,
