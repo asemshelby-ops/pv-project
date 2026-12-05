@@ -16,7 +16,14 @@
 4. **[2026-12-05] Check a new loader against known counts before trusting it**
    Do instead: compare spike totals with `docs/JEDDAH_TRANSFER_REPORT.md` §2 (villa 1 = 2,704; Sandia 5-min = 918).
 
+5. **[2026-12-05] Report each comparison once (A − B), never also B − A**
+   Do instead: with an asymmetric decision rule, mirrored rows contradict each other; show one row per pair plus both FA/day values.
+6. **[2026-12-05] New scoring code must reproduce the earlier numbers exactly before it is trusted**
+   Do instead: give it the old folds via `--split` and diff every detector/seed against the saved JSON (deterministic seeds -> exact).
+
 ## Shell & Command Reliability
+4. **[2026-12-05] Python `write_text` on Windows writes CRLF**
+   Do instead: ignore git's "CRLF will be replaced" warning but check `git show --stat` that only changed lines went in.
 1. **[2026-12-05] Windows code page (cp1252) breaks on κ, §, en dash in console prints and heredoc scripts**
    Do instead: set `PYTHONIOENCODING=utf-8` for runs that print reports; edit files with § or Greek letters via the Edit tool, not a Python heredoc.
 2. **[2026-12-05] Long runs: smoke-test the full pipeline first**
