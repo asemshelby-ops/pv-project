@@ -2,6 +2,13 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-07 — UQU K.A.CARE 15-min climate audit, twin sensitivity & Day-1 reference
+- Moved raw K.A.CARE files out of tracked `firmware/Solar/` into git-ignored `data/external/uqu_kacare/`.
+- Built `analysis/uqu_kacare.py` + `tests/test_uqu_kacare.py`: verified AST end-of-interval timestamps (0.095 deg zenith MAE), masked 23-day zero block (Jan 2020), 24-day GHI closure fault (Sep 2020), and high-U95 spikes; documented 15x post-outage anemometer stall jump (2020–22 vs 2015–18).
+- Report `docs/UQU_KACARE_CLIMATE.md` + 3 figures (`docs/uqu_kacare/`): UQU 2015–18 clean ground data gives 199.1 spike-prone h/yr @ 20 deg south (vs PVGIS 108.0), +1.5..+3.0 C hotter Ta, 0.7..1.3 m/s calmer 3 m wind, real monthly RH (12.8–35.2%).
+- Twin `[SIM]` sensitivity (`config.py` unchanged): annual net energy 11.72 Wh (PVGIS) -> 32.49 Wh (UQU clean, placeholder pump); Dec RH=35.2% cuts Dec cooling by -0.32 C (-9.6% net) vs RH=20%, offset by calmer 3 m wind.
+- Generated Day-1 December reference curve (`2026-12-08`, solar noon 12:12 AST, clear-sky 20 deg POA peak 929 W/m2).
+
 ## 2026-12-06 — branches merged into local main (not pushed)
 - Backup tag `backup/main-pre-merge-2026-12-06` on the old main (51d18aa).
 - main fast-forwarded to dl-readiness, then merged neon-audit-dl, twin-makkah, bench-v1,
@@ -25,6 +32,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-07 | 07 UQU K.A.CARE climate audit & Day-1 check | clean parquet, report + 3 figs, twin `[SIM]` comparison, 13/13 targeted tests passed | handover/07-uqu-kacare-climate.md |
 | 2026-12-05 | STATUS.md §13: branch work since 22 Nov | docs only | none |
 | 2026-12-05 | Light setup: progress/decisions/known-issues docs + "Done when" rules in CLAUDE.md | 4 files, docs only | none (small step) |
 | 2026-12 | 06 Neon audit fixes | wording fixes, 705 passed / 1 skipped | handover/06-neon-fixes.md |
