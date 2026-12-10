@@ -31,12 +31,13 @@ on the Freenove GPIO extension board. Facts about the GPIOs are from the ESP-IDF
 | Reserved: Stage 2 SK6812 LED (via 74AHCT125) | **14** | O | Nothing fitted. Held LOW at boot by `pvOutputsOff()` (`pins::STAGE2_LED`). It is a JTAG pin (MTMS) and toggles during boot: whatever is connected later needs a 10 kΩ pull-down. Until 2026-11-21 it was the gate of measurement-load branch B (PWM load removed). |
 | Reserved: Stage 2 roller-blind motor PWM (DRV8871) | **33** | O | Nothing fitted. Held LOW at boot by `pvOutputsOff()` (`pins::STAGE2_MOTOR_PWM`). Floats during reset: the motor driver input needs its own pull-down. Until 2026-11-21 it was the gate of measurement-load branch A (PWM load removed; the lamp relay planned for it the same day was cancelled). |
 | test_marker button (to GND) | **27** | I, internal pull-up | Needs an internal pull-up (34–39 have none); not strapping. Press = LOW. |
+| Tank float switch | **39** (VN) | I (polled) | Input-only, **no internal pull-up or pull-down**: requires an external pull-up (≈ 10 kΩ to 3.3 V). Default polarity (`FLOAT_LOW_LEVEL = 1`, `[ASSUMPTION]`): closes to GND when tank is OK and opens when low so a broken/unplugged wire pulls HIGH = `TANK_LOW` (fail-safe). Polled with `FLOAT_DEBOUNCE_MS` debounce only with `HAS_FLOAT 1`; keep `HAS_FLOAT 0` when nothing is wired so a floating pin does not trigger false alarms. |
 
 Spare pins (kept free on purpose):
 
 | GPIO | Note |
 |---|---|
-| 36 (VP), 39 (VN) | ADC1, input-only: anemometer (pulse or analog, if approved) or a second analog channel. Need external pull-ups for a reed/pulse output. GPIO35 went to the flow sensor (2026-11-21). Stage 2 plan: GPIO39 = float switch (polled). |
+| 36 (VP) | ADC1, input-only: anemometer (pulse or analog, if approved) or a second analog channel. Needs an external pull-up for a reed/pulse output. GPIO35 went to the flow sensor (2026-11-21); GPIO39 went to the tank float switch (`HAS_FLOAT`). |
 | 0, 2, 5, 12, 15 | Strapping — avoided. GPIO12 HIGH at reset selects 1.8 V flash and stops the board from booting. |
 
 ## I2C bus

@@ -78,6 +78,7 @@
 #include <Preferences.h>
 #include <pv_status.h>
 #include <pv_ctrl_logic.h>
+#include <pv_float_logic.h>
 #include <pv_store_logic.h>
 
 extern "C" {  // export/c is C, compiled here through nasim_core.c / nasim_model.c
@@ -210,6 +211,8 @@ const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; 
 // when the saved mode is one this build may not run (pv_ctrl_logic.c, ctrl_boot_mode).
 int ctrl_mode = CTRL_OFF;
 ctrl_t ctrl;                      // arms, randomization, the running event (pv_ctrl_logic.c)
+float_guard_t float_guard;        // tank low-level float switch debouncer (pv_float_logic.c)
+bool tankLow() { return HAS_FLOAT && float_guard.tank_low != 0; }
 
 // The saved part of the controller goes to NVS whenever the logic changed it: at every event
 // start (the arm is used up BEFORE the pump runs) and end, and when the arms change.
@@ -708,6 +711,7 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
   in.pump_fault = ENABLE_PUMP ? pumpFault() : 1;
   in.flow_ok = HAS_FLOW && flow.ok();
   in.flow_pulses = flowCount();
+  in.tank_low = tankLow();
   ctrl_event_t e;
   const int r = ctrl_alarm(&ctrl, ctrl_mode, &in, &e);
   saveCtrl();  // the arm is used up in NVS before the pump is asked to run
@@ -725,6 +729,8 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
              e.controlled ? "controlled" : "natural", ctrl_skip_text(e.skip), (double)score,
              (double)e.g, (double)e.bat_v);
     pvlog_event(&plog, "ctrl_skip", text);
+    if (e.skip == CTRL_SKIP_TANK_LOW)
+      pvlog_event(&plog, "TANK_LOW", "alarm skipped: tank low (GPIO39)");
     ctrlEventsLine(e);
   }
 }
@@ -738,6 +744,7 @@ void ctrlLoop() {
   t.pump_fault = pump.P.state == PUMP_TRIP;
   t.flow_pulses = flowCount();
   t.pump_w = pump.powerW;  // the last reading of the pump INA226, NaN until one
+  t.tank_low = tankLow();
   ctrl_event_t e;
   if (ctrl_service(&ctrl, &t, &e)) {
     pump.off();
@@ -823,6 +830,8 @@ void pumpCommand(const char *c) {
                     ctrl_mode_text(ctrl_mode));
     } else if (pump.P.state == PUMP_TRIP) {
       Serial.println("# pump: tripped. Find the cause, then PUMP RESET");
+    } else if (d > 0.0f && tankLow()) {
+      Serial.println("# pump: refused, tank low (TANK_LOW)");
     } else if (d > 0.0f && d < PUMP_D_MIN) {
       Serial.printf("# pump: refused, below the lowest running duty (%.0f %%)\n", 100.0 * PUMP_D_MIN);
     } else {
@@ -974,15 +983,51 @@ void ctrlCommand(const char *c) {
   Serial.printf("# ctrl mode: %s\n", text);
 }
 
-// One typed line. ROMS, LOAD and CTRL in every build; PUMP only with ENABLE_PUMP 1.
+// Poll the tank float switch (HAS_FLOAT 1). A debounced OK -> LOW transition logs TANK_LOW
+// and stops a manual pump run (AUTO events are stopped by ctrlLoop() with end = tank_low).
+void floatLoop() {
+  if (!HAS_FLOAT) return;
+  const int tr = float_update(&float_guard, digitalRead(pins::FLOAT_SWITCH), millis());
+  if (tr > 0) {
+    pvlog_event(&plog, "TANK_LOW", "float switch low on GPIO39 (debounced)");
+    if (ENABLE_PUMP && !ctrl.active && pump.P.d > 0.0f) {
+      pump.off();
+      pumpLog("pump stopped: TANK_LOW");
+    }
+  } else if (tr < 0) {
+    pvlog_event(&plog, "tank_ok", "float switch recovered on GPIO39 (debounced)");
+  }
+}
+
+// WATER: print today's integrated litres, cap status, and tank float-switch state.
+void waterCommand() {
+  uint32_t unix_s = 0;
+  const int have_time = pvlog_time_at(&plog, millis(), &unix_s);
+  const float l_day = ctrl_litres_day(&ctrl, unix_s, have_time);
+  const uint32_t spray_ms = (have_time && (unix_s / 86400u) != ctrl.s.day) ? 0u : ctrl.s.spray_ms_day;
+  const char *tank_str = HAS_FLOAT ? (float_guard.tank_low ? "LOW" : "OK") : "disabled (HAS_FLOAT 0)";
+  if (ctrl_litre_cap_active(&ctrl)) {
+    Serial.printf("# water: today %.3f / %.2f L (spray %.1f / %lu s); tank: %s\n",
+                  (double)l_day, (double)ctrl.cfg.max_l_day, spray_ms / 1000.0,
+                  (unsigned long)ctrl.cfg.max_spray_s_day, tank_str);
+  } else {
+    Serial.printf("# water: today %.3f L (litre cap OFF: %s; spray %.1f / %lu s); tank: %s\n",
+                  (double)l_day,
+                  ENABLE_WATER_GUARD ? "FLOW_PULSES_PER_L=0" : "ENABLE_WATER_GUARD=0",
+                  spray_ms / 1000.0, (unsigned long)ctrl.cfg.max_spray_s_day, tank_str);
+  }
+}
+
+// One typed line. ROMS, LOAD, CTRL, ARMS and WATER in every build; PUMP only with ENABLE_PUMP 1.
 void command(const char *c) {
   if (!strcmp(c, "ROMS")) romsCommand();
   else if (!strncmp(c, "LOAD", 4)) loadCommand(c + 4);
   else if (!strncmp(c, "CTRL", 4)) ctrlCommand(c + 4);
   else if (!strncmp(c, "ARMS", 4)) armsCommand(c + 4);
+  else if (!strcmp(c, "WATER")) waterCommand();
   else if (ENABLE_PUMP && !strncmp(c, "PUMP", 4)) pumpCommand(c + 4);
   else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan) | LOAD C | "
-                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL | ARMS <p1> <p2> .. | ARMS%s\n",
+                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL | ARMS <p1> <p2> .. | ARMS | WATER%s\n",
                      ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
@@ -1072,9 +1117,17 @@ void setup() {
     pvlog_event(&plog, "load_mode", text);
     // The controller's design (arms, seed, block, position): the saved one, or a new design
     // with the default arms and a new seed. An event the reset cut short is reported once.
-    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u, PUMP_D_MIN, HAS_FLOW, CTRL_LOCKOUT_MIN * 60u,
-                             CTRL_G_MIN, CTRL_BAT_MIN_V, CTRL_MAX_EVENTS_DAY,
-                             CTRL_MAX_SPRAY_S_DAY, CTRL_FLOW_CHECK_S * 1000u,
+    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u,
+                             PUMP_D_MIN,
+                             HAS_FLOW,
+                             CTRL_LOCKOUT_MIN * 60u,
+                             CTRL_G_MIN,
+                             CTRL_BAT_MIN_V,
+                             CTRL_MAX_EVENTS_DAY,
+                             CTRL_MAX_SPRAY_S_DAY,
+                             ENABLE_WATER_GUARD ? CTRL_MAX_L_DAY : 0.0f,
+                             FLOW_PULSES_PER_L,
+                             CTRL_FLOW_CHECK_S * 1000u,
                              CTRL_MARK_VALID_MIN * 60000u};
     ctrl_init(&ctrl, &ccfg);
     ctrl_saved_t blob;
@@ -1153,6 +1206,33 @@ void setup() {
                   flow.detail()[0] ? ", " : "", flow.detail(),
                   FLOW_PULSES_PER_L > 0 ? "calibrated" : "NOT calibrated: raw pulses only");
   }
+  if (ENABLE_WATER_GUARD) {
+    char wtext[128];
+    if (ctrl_litre_cap_active(&ctrl)) {
+      snprintf(wtext, sizeof(wtext), "litre cap %.2f L/day active (FLOW_PULSES_PER_L %.1f); "
+               "spray-s cap %lu s/day", (double)CTRL_MAX_L_DAY, (double)FLOW_PULSES_PER_L,
+               (unsigned long)CTRL_MAX_SPRAY_S_DAY);
+    } else {
+      snprintf(wtext, sizeof(wtext), "FLOW_PULSES_PER_L is 0 (uncalibrated): litre cap %.2f L "
+               "DISABLED; falling back to spray-seconds cap (%lu s/day)",
+               (double)CTRL_MAX_L_DAY, (unsigned long)CTRL_MAX_SPRAY_S_DAY);
+    }
+    pvlog_event(&plog, "water_guard", wtext);
+    Serial.printf("# water guard: %s\n", wtext);
+  }
+  if (HAS_FLOAT) {
+    pinMode(pins::FLOAT_SWITCH, INPUT);
+    float_init(&float_guard, FLOAT_DEBOUNCE_MS, FLOAT_LOW_LEVEL,
+               digitalRead(pins::FLOAT_SWITCH), millis());
+    Serial.printf("# float switch on GPIO%d (external pull-up required): %s (debounce %lu ms)\n",
+                  pins::FLOAT_SWITCH, float_guard.tank_low ? "LOW" : "OK",
+                  (unsigned long)FLOAT_DEBOUNCE_MS);
+    if (float_guard.tank_low)
+      pvlog_event(&plog, "TANK_LOW", "float switch low at boot (GPIO39)");
+  } else {
+    float_init(&float_guard, FLOAT_DEBOUNCE_MS, FLOAT_LOW_LEVEL, !FLOAT_LOW_LEVEL, millis());
+    Serial.println("# float switch: disabled (HAS_FLOAT 0)");
+  }
   Serial.printf("# ctrl mode: %s (CTRL OFF | CTRL MANUAL | CTRL AUTO; PROPOSAL, default OFF)\n",
                 ctrl_mode_text(ctrl_mode));
   Serial.println("# type ROMS for the T_ROM block to paste (bus scan, temperatures)");
@@ -1169,6 +1249,7 @@ void loop() {
   static uint32_t n = 0;
   if (mark_ms) logMarker();
   readCommands();
+  if (HAS_FLOAT) floatLoop();
   if (ENABLE_PUMP) {
     at(AT_PUMP);
     pumpLoop();                             // soft start and protection, every pass

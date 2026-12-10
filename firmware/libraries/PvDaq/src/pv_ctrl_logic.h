@@ -80,7 +80,7 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test);
 int ctrl_manual_pump_allowed(int mode);
 
 #define CTRL_MAX_ARMS 8
-#define CTRL_SAVED_MAGIC 0x43544C34u   /* "CTL4": layout of ctrl_saved_t; another value = reset */
+#define CTRL_SAVED_MAGIC 0x43544C35u   /* "CTL5": layout of ctrl_saved_t (litres_day added); another value = reset */
 
 /* One event: filled at the start, completed at the end. */
 typedef struct {
@@ -109,9 +109,10 @@ typedef struct {
   uint32_t next_event_id;      /* 1, 2, ... */
   uint32_t open_event;         /* event started and not yet ended (0 = none) */
   uint32_t lock_until_s;       /* UTC: no new event before this (lockout) */
-  uint32_t day;                /* UTC day number (unix_s / 86400) of the two counters */
+  uint32_t day;                /* UTC day number (unix_s / 86400) of the daily counters */
   uint32_t events_day;         /* events started that day (every arm) */
   uint32_t spray_ms_day;       /* spray time that day: planned at the start, corrected at the end */
+  float litres_day;            /* litres sprayed that UTC day (0 while uncalibrated) */
   uint8_t n_arms;
   uint8_t arm_pct[CTRL_MAX_ARMS];   /* duty of each arm, percent; 0 = no spray */
   uint8_t pad[3];
@@ -127,6 +128,8 @@ typedef struct {
   float bat_min_v;             /* V */
   uint32_t max_events_day;
   uint32_t max_spray_s_day;
+  float max_l_day;             /* daily litre cap (L); <= 0 disables litre cap */
+  float pulses_per_l;          /* FLOW_PULSES_PER_L; <= 0 = uncalibrated (litre cap inactive) */
   uint32_t flow_check_ms;      /* spraying this long without one flow pulse = no flow */
   uint32_t mark_valid_ms;      /* a marker press tags an alarm this long after it */
 } ctrl_cfg_t;
@@ -142,6 +145,7 @@ typedef struct {
   int32_t pump_fault;          /* the pump is tripped, or its PWM could not start */
   int32_t flow_ok;             /* the flow sensor answers */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
+  int32_t tank_low;            /* 1 = float switch says tank is low (HAS_FLOAT 1) */
 } ctrl_in_t;
 
 /* What the controller is told on every loop pass. */
@@ -151,17 +155,20 @@ typedef struct {
   int32_t pump_fault;          /* the pump is tripped */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
   float pump_w;                /* the pump's last power reading, W; NaN = none yet */
+  int32_t tank_low;            /* 1 = float switch says tank is low (HAS_FLOAT 1) */
 } ctrl_tick_t;
 
 /* Why an event ended. */
 enum { CTRL_END_NONE = 0, CTRL_END_DONE = 1, CTRL_END_MODE = 2, CTRL_END_OPERATOR = 3,
-       CTRL_END_REBOOT = 4, CTRL_END_PUMP_FAULT = 5, CTRL_END_NO_FLOW = 6, CTRL_END_N = 7 };
+       CTRL_END_REBOOT = 4, CTRL_END_PUMP_FAULT = 5, CTRL_END_NO_FLOW = 6,
+       CTRL_END_TANK_LOW = 7, CTRL_END_N = 8 };
 /* What ctrl_alarm() did with an alarm. */
 enum { CTRL_IGNORED = 0, CTRL_STARTED = 1, CTRL_SKIPPED = 2 };
 /* Why an alarm was skipped (CTRL_SKIPPED). */
 enum { CTRL_SKIP_NONE = 0, CTRL_SKIP_BUSY = 1, CTRL_SKIP_NO_TIME = 2, CTRL_SKIP_LOCKOUT = 3,
        CTRL_SKIP_CAP_EVENTS = 4, CTRL_SKIP_CAP_SPRAY = 5, CTRL_SKIP_G_LOW = 6,
-       CTRL_SKIP_BAT_LOW = 7, CTRL_SKIP_PUMP_FAULT = 8, CTRL_SKIP_FLOW = 9, CTRL_SKIP_N = 10 };
+       CTRL_SKIP_BAT_LOW = 7, CTRL_SKIP_PUMP_FAULT = 8, CTRL_SKIP_FLOW = 9,
+       CTRL_SKIP_CAP_LITRES = 10, CTRL_SKIP_TANK_LOW = 11, CTRL_SKIP_N = 12 };
 
 
 typedef struct {
@@ -211,6 +218,12 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done);
 void ctrl_mark(ctrl_t *C, uint32_t now_ms);
 /* PUMP RESET: a person looked at the pump; the no-flow latch is cleared too. */
 void ctrl_clear_fault(ctrl_t *C);
+/* Water guard helpers: UTC day rollover check, today's litres (0 on a new UTC day),
+ * litre-cap active flag (1 iff pulses_per_l > 0 and max_l_day > 0), and tank refill reset. */
+void ctrl_sync_day(ctrl_t *C, uint32_t unix_s);
+float ctrl_litres_day(const ctrl_t *C, uint32_t unix_s, int have_time);
+int ctrl_litre_cap_active(const ctrl_t *C);
+void ctrl_reset_litres_day(ctrl_t *C);
 /* Ends the running event now with `why` (CTRL_END_*): 1 and the record, 0 if none ran. */
 int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done);
 /* Codes, as written in the events file: done, mode_change, operator_stop, reboot,

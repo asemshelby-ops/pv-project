@@ -76,9 +76,10 @@ LOGGER_V5_COLUMNS = ["event_id", "arm"]
 CTRL_EVENTS_COLUMNS = ["event_id", "date", "time", "uptime_ms", "origin", "arm", "duty_pct",
                        "block", "pos", "seed", "score", "G", "bat_V", "load_mode", "sprayed_s",
                        "flow_pulses", "litres", "pump_Wh", "end", "skip"]
-CTRL_END_CODES = ("done", "mode_change", "operator_stop", "reboot", "pump_fault", "no_flow")
+CTRL_END_CODES = ("done", "mode_change", "operator_stop", "reboot", "pump_fault", "no_flow",
+                  "tank_low")
 CTRL_SKIP_CODES = ("busy", "no_time", "lockout", "cap_events", "cap_spray", "g_low", "bat_low",
-                   "pump_fault", "flow")
+                   "pump_fault", "flow", "cap_litres", "tank_low")
 
 # CSV v6: appended after arm. T_encl: DS3231 enclosure/die temperature (degC, 0.25 degC
 # resolution) logged to monitor electronics thermal safety inside the Makkah enclosure;

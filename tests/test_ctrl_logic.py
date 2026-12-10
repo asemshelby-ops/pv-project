@@ -465,11 +465,11 @@ def test_rows_carry_event_id_and_arm_only_during_an_event():
 def test_the_events_file_header_is_the_schema():
     from data.schema import CTRL_END_CODES, CTRL_EVENTS_COLUMNS, CTRL_SKIP_CODES
     assert clib.events_header().split(",") == CTRL_EVENTS_COLUMNS
-    assert tuple(clib.END[k] for k in range(1, 7)) == CTRL_END_CODES
-    assert tuple(clib.SKIP[k] for k in range(1, 10)) == CTRL_SKIP_CODES
+    assert tuple(clib.END[k] for k in range(1, 8)) == CTRL_END_CODES
+    assert tuple(clib.SKIP[k] for k in range(1, 12)) == CTRL_SKIP_CODES
     so = clib.lib()
-    assert [so.ctrl_end_text(k).decode() for k in range(1, 7)] == list(CTRL_END_CODES)
-    assert [so.ctrl_skip_text(k).decode() for k in range(1, 10)] == list(CTRL_SKIP_CODES)
+    assert [so.ctrl_end_text(k).decode() for k in range(1, 8)] == list(CTRL_END_CODES)
+    assert [so.ctrl_skip_text(k).decode() for k in range(1, 12)] == list(CTRL_SKIP_CODES)
 
 
 def test_a_finished_event_line_has_every_figure(lib):

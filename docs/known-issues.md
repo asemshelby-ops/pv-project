@@ -13,6 +13,11 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 - paper/main.tex: 6 places still describe the PWM load / measured γ (\todo).
 - The robust logger (CSV v2) has not been run on the board yet — **to confirm** whether
   that is still true.
+- Water guard placeholders (`firmware-free-upgrades` Part 1, `pv_config.h`): `CTRL_MAX_L_DAY = 4.0 L`
+  `[ASSUMPTION]` (for a 5 L tank; set from tank volume and first spray week; inactive until
+  `FLOW_PULSES_PER_L` is measured in the bucket test); `FLOAT_DEBOUNCE_MS = 2000 ms` and
+  `FLOAT_LOW_LEVEL = 1` `[ASSUMPTION]` (verify switch polarity, external ~10 kΩ pull-up on GPIO 39,
+  and slosh debounce on the bench before setting `HAS_FLOAT = 1`).
 
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.

@@ -103,7 +103,7 @@ int ctrl_load(ctrl_t *C, const void *blob, uint32_t n) {
   if (n != sizeof(s)) return 0;
   memcpy(&s, blob, sizeof(s));
   if (s.magic != CTRL_SAVED_MAGIC || s.n_arms < 2 || s.n_arms > CTRL_MAX_ARMS ||
-      s.pos >= s.n_arms || s.next_event_id == 0)
+      s.pos >= s.n_arms || s.next_event_id == 0 || !(s.litres_day >= 0.0f) || isinf(s.litres_day))
     return 0;
   for (int k = 0; k < s.n_arms; k++) {
     if (s.arm_pct[k] > 100) return 0;
@@ -153,24 +153,46 @@ static void record(ctrl_event_t *ev, const ctrl_in_t *in, uint32_t controlled) {
 
 static uint32_t spray_s_planned(const ctrl_t *C) { return (C->cfg.spray_ms + 999u) / 1000u; }
 
+void ctrl_sync_day(ctrl_t *C, uint32_t unix_s) {
+  const uint32_t day = unix_s / 86400u;
+  if (day != C->s.day) {  /* a new UTC day: the caps start again */
+    C->s.day = day;
+    C->s.events_day = C->s.spray_ms_day = 0;
+    C->s.litres_day = 0.0f;
+    C->dirty = 1;
+  }
+}
+
+float ctrl_litres_day(const ctrl_t *C, uint32_t unix_s, int have_time) {
+  if (have_time && (unix_s / 86400u) != C->s.day) return 0.0f;
+  return C->s.litres_day;
+}
+
+int ctrl_litre_cap_active(const ctrl_t *C) {
+  return (C->cfg.pulses_per_l > 0.0f && C->cfg.max_l_day > 0.0f) ? 1 : 0;
+}
+
+void ctrl_reset_litres_day(ctrl_t *C) {
+  C->s.litres_day = 0.0f;
+  C->dirty = 1;
+}
+
 /* The first gate that fails, CTRL_SKIP_NONE if all hold. None of them looks at the arm. */
 static uint32_t gate(ctrl_t *C, const ctrl_in_t *in) {
   if (C->active) return CTRL_SKIP_BUSY;
   if (!in->have_time) return CTRL_SKIP_NO_TIME;
-  const uint32_t day = in->unix_s / 86400u;
-  if (day != C->s.day) {  /* a new UTC day: the caps start again */
-    C->s.day = day;
-    C->s.events_day = C->s.spray_ms_day = 0;
-    C->dirty = 1;
-  }
+  ctrl_sync_day(C, in->unix_s);
   if (in->unix_s < C->s.lock_until_s) return CTRL_SKIP_LOCKOUT;
   if (C->s.events_day >= C->cfg.max_events_day) return CTRL_SKIP_CAP_EVENTS;
   if ((uint64_t)C->s.spray_ms_day + C->cfg.spray_ms > (uint64_t)C->cfg.max_spray_s_day * 1000u)
     return CTRL_SKIP_CAP_SPRAY;
+  if (ctrl_litre_cap_active(C) && !(C->s.litres_day < C->cfg.max_l_day))
+    return CTRL_SKIP_CAP_LITRES;
   if (!(in->g >= C->cfg.g_min)) return CTRL_SKIP_G_LOW;          /* NaN fails too */
   if (!(in->bat_v >= C->cfg.bat_min_v)) return CTRL_SKIP_BAT_LOW;
   if (in->pump_fault) return CTRL_SKIP_PUMP_FAULT;
   if (C->cfg.has_flow && (!in->flow_ok || C->flow_fault)) return CTRL_SKIP_FLOW;
+  if (in->tank_low) return CTRL_SKIP_TANK_LOW;
   return CTRL_SKIP_NONE;
 }
 
@@ -224,6 +246,8 @@ static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
   memset(&C->s.open, 0, sizeof(C->s.open));
   if (C->ev.pct > 0 && C->s.spray_ms_day >= C->cfg.spray_ms)  /* planned -> what ran */
     C->s.spray_ms_day = C->s.spray_ms_day - C->cfg.spray_ms + C->ev.sprayed_ms;
+  if (C->cfg.pulses_per_l > 0.0f && C->ev.flow_pulses > 0u)
+    C->s.litres_day += (float)((double)C->ev.flow_pulses / (double)C->cfg.pulses_per_l);
   C->dirty = 1;
   *done = C->ev;
 }
@@ -242,6 +266,10 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
   C->last_ms = t->now_ms;
   if (C->ev.pct > 0 && t->pump_fault) {
     finish(C, CTRL_END_PUMP_FAULT, done);
+    return 1;
+  }
+  if (C->ev.pct > 0 && t->tank_low) {
+    finish(C, CTRL_END_TANK_LOW, done);
     return 1;
   }
   if (C->ev.pct > 0 && C->cfg.has_flow &&
@@ -273,14 +301,14 @@ int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
 
 const char *ctrl_end_text(uint32_t why) {
   static const char *const T[CTRL_END_N] = {"", "done", "mode_change", "operator_stop",
-                                            "reboot", "pump_fault", "no_flow"};
+                                            "reboot", "pump_fault", "no_flow", "tank_low"};
   return why < CTRL_END_N ? T[why] : "?";
 }
 
 const char *ctrl_skip_text(uint32_t why) {
   static const char *const T[CTRL_SKIP_N] = {"", "busy", "no_time", "lockout", "cap_events",
                                              "cap_spray", "g_low", "bat_low", "pump_fault",
-                                             "flow"};
+                                             "flow", "cap_litres", "tank_low"};
   return why < CTRL_SKIP_N ? T[why] : "?";
 }
 

@@ -32,6 +32,13 @@
 #define HAS_FLOW 0         // 1 = the YF-S401 flow sensor is wired to GPIO35 (pv_flow.h).
 #endif                     // Keep 0 while nothing is connected: the pin has no pull-up or
                            // pull-down and would count noise.
+#ifndef ENABLE_WATER_GUARD
+#define ENABLE_WATER_GUARD 1  // 1 = daily litre cap (CTRL_MAX_L_DAY) active once FLOW_PULSES_PER_L > 0
+#endif
+#ifndef HAS_FLOAT
+#define HAS_FLOAT 0        // 1 = tank low-level float switch wired to GPIO39 (external pull-up!)
+#endif                     // Keep 0 while nothing is connected: GPIO39 is input-only with no
+                           // internal pull-up and would float.
 // PV load (decision MAIN 2026-11-22): daily mode ONLY - PWM charge controller + 12 V battery +
 // lamp, with no GPIO and no firmware (LOAD C). The fixed ~3 ohm resistor test mode is dropped
 // (below ~950 W/m2 it held the module on the flat-current part of its I-V curve, so measured
@@ -58,6 +65,8 @@ constexpr int STAGE2_MOTOR_PWM = 33;  // RESERVED, nothing fitted: Stage 2 rolle
 constexpr int STAGE2_LED = 14;       // RESERVED, nothing fitted: Stage 2 SK6812 via 74AHCT125.
                                      // JTAG MTMS: toggles during boot. Held LOW by pvOutputsOff().
 constexpr int MARKER_BUTTON = 27;  // to GND, internal pull-up
+constexpr int FLOAT_SWITCH = 39;   // tank low-level float switch (VN): input-only, NO internal pull;
+                                   // needs an external pull-up (e.g. 10 kOhm to 3.3 V) (PINMAP.md)
 }  // namespace pins
 
 // ---- I2C ------------------------------------------------------------------------
@@ -141,10 +150,21 @@ constexpr float CTRL_BAT_MIN_V = 12.2f;        // [ASSUMPTION] resting voltage o
                                                // roughly half charge; not from our battery's sheet
 constexpr uint32_t CTRL_MAX_EVENTS_DAY = 12;   // [ASSUMPTION] events per UTC day, every arm
 constexpr uint32_t CTRL_MAX_SPRAY_S_DAY = 900; // [ASSUMPTION] spray seconds per UTC day
+constexpr float CTRL_MAX_L_DAY = 4.0f;         // [ASSUMPTION] L per UTC day (4.0 L of a 5 L tank);
+                                               // set from tank size and first spray week; inactive
+                                               // while FLOW_PULSES_PER_L == 0 (falls back to spray s)
 constexpr uint32_t CTRL_FLOW_CHECK_S = 15;     // [ASSUMPTION] spraying this long with no flow
                                                // pulse = no flow (above PUMP_PRIME_MS 10 s)
 constexpr uint32_t CTRL_MARK_VALID_MIN = 30;   // [ASSUMPTION] a marker press tags an alarm
                                                // this long after it (shade test ~20 min)
+
+// ---- Tank float switch (pv_float_logic.h; used only with HAS_FLOAT 1) ---------------------------
+constexpr uint32_t FLOAT_DEBOUNCE_MS = 2000;   // [ASSUMPTION] ms; switch must stay in new state this
+                                               // long to ignore water slosh; verify on the bench
+constexpr int FLOAT_LOW_LEVEL = 1;             // [ASSUMPTION] 1 = HIGH is tank low (switch closes to
+                                               // GND when full, so an open/broken wire pulls HIGH via
+                                               // the external pull-up and fails safe to TANK_LOW);
+                                               // confirm switch polarity on the bench
 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures

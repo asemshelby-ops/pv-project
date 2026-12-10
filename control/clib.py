@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "firmware/libraries/PvDaq/src"
-C_FILES = ["pv_ctrl_logic.c", "pv_pump_logic.c"]
+C_FILES = ["pv_ctrl_logic.c", "pv_pump_logic.c", "pv_float_logic.c"]
 
 u8, u32, i32, f32 = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_int32, ctypes.c_float
 _LIB = None
@@ -39,25 +39,31 @@ class Event(ctypes.Structure):          # mirrors ctrl_event_t
 class Saved(ctypes.Structure):          # mirrors ctrl_saved_t (pv_ctrl_logic.h), same order
     _fields_ = [("magic", u32), ("seed", u32), ("block", u32), ("pos", u32),
                 ("next_event_id", u32), ("open_event", u32), ("lock_until_s", u32),
-                ("day", u32), ("events_day", u32), ("spray_ms_day", u32), ("n_arms", u8),
-                ("arm_pct", u8 * MAX_ARMS), ("pad", u8 * 3), ("open", Event)]
+                ("day", u32), ("events_day", u32), ("spray_ms_day", u32), ("litres_day", f32),
+                ("n_arms", u8), ("arm_pct", u8 * MAX_ARMS), ("pad", u8 * 3), ("open", Event)]
 
 
 class Cfg(ctypes.Structure):            # mirrors ctrl_cfg_t
     _fields_ = [("spray_ms", u32), ("d_min", f32), ("has_flow", u32), ("lockout_s", u32),
                 ("g_min", f32), ("bat_min_v", f32), ("max_events_day", u32),
-                ("max_spray_s_day", u32), ("flow_check_ms", u32), ("mark_valid_ms", u32)]
+                ("max_spray_s_day", u32), ("max_l_day", f32), ("pulses_per_l", f32),
+                ("flow_check_ms", u32), ("mark_valid_ms", u32)]
 
 
 class In(ctypes.Structure):             # mirrors ctrl_in_t
     _fields_ = [("now_ms", u32), ("unix_s", u32), ("have_time", i32), ("score", f32),
                 ("g", f32), ("bat_v", f32), ("pump_fault", i32), ("flow_ok", i32),
-                ("flow_pulses", u32)]
+                ("flow_pulses", u32), ("tank_low", i32)]
 
 
 class Tick(ctypes.Structure):           # mirrors ctrl_tick_t
     _fields_ = [("now_ms", u32), ("pump_on", i32), ("pump_fault", i32), ("flow_pulses", u32),
-                ("pump_w", f32)]
+                ("pump_w", f32), ("tank_low", i32)]
+
+
+class FloatGuard(ctypes.Structure):     # mirrors float_guard_t (pv_float_logic.h)
+    _fields_ = [("debounce_ms", u32), ("low_level", i32), ("tank_low", i32), ("raw_low", i32),
+                ("pending", u32), ("since_ms", u32)]
 
 
 class Ctrl(ctypes.Structure):           # mirrors ctrl_t
@@ -70,16 +76,16 @@ class Ctrl(ctypes.Structure):           # mirrors ctrl_t
 OFF, MANUAL, AUTO = 0, 1, 2
 IGNORED, STARTED, SKIPPED = 0, 1, 2
 END = {0: "", 1: "done", 2: "mode_change", 3: "operator_stop", 4: "reboot", 5: "pump_fault",
-       6: "no_flow"}
+       6: "no_flow", 7: "tank_low"}
 SKIP = {0: "", 1: "busy", 2: "no_time", 3: "lockout", 4: "cap_events", 5: "cap_spray",
-        6: "g_low", 7: "bat_low", 8: "pump_fault", 9: "flow"}
+        6: "g_low", 7: "bat_low", 8: "pump_fault", 9: "flow", 10: "cap_litres", 11: "tank_low"}
 
 # The defaults of pv_config.h (the control-loop block). Every one is an [ASSUMPTION]; d_min
 # here is 0.30, NOT the firmware's assumed 0.50: with 0.50 the 30 % arm refuses AUTO, so the
 # simulation stands for the case "the bucket test found that 30 % runs the pump".
 DEFAULTS = dict(spray_s=60.0, d_min=0.30, has_flow=1, lockout_min=15.0, g_min=400.0,
-                bat_min_v=12.2, max_events_day=12, max_spray_s_day=900, flow_check_s=15.0,
-                mark_valid_min=30.0)
+                bat_min_v=12.2, max_events_day=12, max_spray_s_day=900, max_l_day=4.0,
+                pulses_per_l=0.0, flow_check_s=15.0, mark_valid_min=30.0)
 
 
 def find_gcc():
@@ -115,7 +121,16 @@ def lib():
     so.ctrl_service.argtypes = [P, ctypes.POINTER(Tick), E]
     so.ctrl_mark.argtypes = [P, u32]
     so.ctrl_clear_fault.argtypes = [P]
+    so.ctrl_sync_day.argtypes = [P, u32]
+    so.ctrl_litres_day.argtypes, so.ctrl_litres_day.restype = [P, u32, ctypes.c_int], f32
+    so.ctrl_litre_cap_active.argtypes, so.ctrl_litre_cap_active.restype = [P], ctypes.c_int
+    so.ctrl_reset_litres_day.argtypes = [P]
     so.ctrl_abort.argtypes = [P, u32, u32, E]
+    F = ctypes.POINTER(FloatGuard)
+    so.float_init.argtypes = [F, u32, ctypes.c_int, ctypes.c_int, u32]
+    so.float_update.argtypes, so.float_update.restype = [F, ctypes.c_int, u32], ctypes.c_int
+    so.float_sizeof.restype = u32
+    assert so.float_sizeof() == ctypes.sizeof(FloatGuard)
     for f in (so.ctrl_arms_error_text, so.ctrl_auto_refusal, so.ctrl_end_text, so.ctrl_skip_text):
         f.restype = ctypes.c_char_p
     so.ctrl_end_text.argtypes = so.ctrl_skip_text.argtypes = [u32]
@@ -151,6 +166,7 @@ class Controller:
                        has_flow=k["has_flow"], lockout_s=int(round(k["lockout_min"] * 60)),
                        g_min=k["g_min"], bat_min_v=k["bat_min_v"],
                        max_events_day=k["max_events_day"], max_spray_s_day=k["max_spray_s_day"],
+                       max_l_day=k["max_l_day"], pulses_per_l=k["pulses_per_l"],
                        flow_check_ms=int(round(k["flow_check_s"] * 1000)),
                        mark_valid_ms=int(round(k["mark_valid_min"] * 60000)))
         self.C = Ctrl()
@@ -181,29 +197,39 @@ class Controller:
         return c
 
     def alarm(self, now_ms, score=0.9, mode=AUTO, unix_s=None, g=800.0, bat_v=12.8,
-              pump_fault=False, flow_ok=True, flow_pulses=0):
+              pump_fault=False, flow_ok=True, flow_pulses=0, tank_low=False):
         """unix_s None: a UTC time made from now_ms (day 2026-11-25 06:00 UTC + now_ms)."""
         if unix_s is None:
             unix_s = 1795586400 + now_ms // 1000
         x = In(now_ms=now_ms % 2 ** 32, unix_s=max(unix_s, 0), have_time=int(unix_s > 0),
                score=score, g=g, bat_v=bat_v, pump_fault=int(pump_fault), flow_ok=int(flow_ok),
-               flow_pulses=flow_pulses)
+               flow_pulses=flow_pulses, tank_low=int(tank_low))
         ev = Event()
         r = self.so.ctrl_alarm(ctypes.byref(self.C), mode, ctypes.byref(x), ctypes.byref(ev))
         self.save()
         return r, ev
 
-    def service(self, now_ms, pump_on, pump_fault=False, flow_pulses=None, pump_w=6.0):
+    def service(self, now_ms, pump_on, pump_fault=False, flow_pulses=None, pump_w=6.0,
+                tank_low=False):
         """flow_pulses None: water flows (a count that rises with the spray time).
         pump_w: the pump INA226's last power reading (made-up default)."""
         if flow_pulses is None:
             flow_pulses = now_ms // 100
         t = Tick(now_ms=now_ms % 2 ** 32, pump_on=int(pump_on), pump_fault=int(pump_fault),
-                 flow_pulses=flow_pulses % 2 ** 32, pump_w=pump_w)
+                 flow_pulses=flow_pulses % 2 ** 32, pump_w=pump_w, tank_low=int(tank_low))
         ev = Event()
         r = self.so.ctrl_service(ctypes.byref(self.C), ctypes.byref(t), ctypes.byref(ev))
         self.save()
         return ev if r else None
+
+    def litres_day(self, unix_s=None):
+        if unix_s is None:
+            return float(self.so.ctrl_litres_day(ctypes.byref(self.C), 0, 0))
+        return float(self.so.ctrl_litres_day(ctypes.byref(self.C), unix_s, 1))
+
+    def reset_litres_day(self):
+        self.so.ctrl_reset_litres_day(ctypes.byref(self.C))
+        self.save()
 
     def mark(self, now_ms):
         self.so.ctrl_mark(ctypes.byref(self.C), now_ms % 2 ** 32)
