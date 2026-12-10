@@ -26,6 +26,8 @@ BUILDS = [(s, s.name, "") for s in SKETCHES] + [
     (FW / "logger", "logger_pump", " -DENABLE_PUMP=1 -DHAS_FLOW=1"),
     (FW / "logger", "logger_pump_float",
      " -DENABLE_PUMP=1 -DHAS_FLOW=1 -DHAS_FLOAT=1 -DENABLE_WASHOUT=1 -DENABLE_BLOCKS=1"),
+    (FW / "logger", "logger_wifi",
+     " -DENABLE_PUMP=1 -DHAS_FLOW=1 -DHAS_FLOAT=1 -DHAS_WIFI=1"),
     (FW / "logger", "logger_bucket", " -DBUCKET_TEST=1")]
 
 

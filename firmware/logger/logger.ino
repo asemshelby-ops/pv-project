@@ -84,6 +84,14 @@
 #include <pv_sched_logic.h>
 #include <pv_selftest_logic.h>
 #include <pv_store_logic.h>
+#include <pv_wifi.h>
+#if HAS_WIFI
+#if __has_include("pv_secrets.h")
+#include "pv_secrets.h"
+#else
+#include "pv_secrets.example.h"
+#endif
+#endif
 
 extern "C" {  // export/c is C, compiled here through nasim_core.c / nasim_model.c
 #include "nasim.h"
@@ -199,6 +207,12 @@ int mark_code = MARKER_NONE;      // decoded press code (1..4; Part 4)
 marker_dec_t marker_dec;          // GPIO27 multi-press / long-press decoder (pv_marker_logic.c)
 probe_check_t probe_check;        // 10-min DS18B20 panel probe cross-check (pv_probe_logic.c)
 sched_table_t sched;              // /schedule.csv spray blocks (pv_sched_logic.c, ENABLE_BLOCKS 1)
+uint32_t last_alarm_unix_s = 0;   // UTC of last detector alarm (status page)
+int32_t last_alarm_bits = 0;      // alarm bitmask of last detector alarm
+uint32_t wifi_sunset_day = 0;     // UTC day of last Telegram sunset summary
+uint32_t wifi_stats_day = 0;      // UTC day of skips/energy daily counters
+uint32_t wifi_skips_day = 0;
+float wifi_energy_j_day = 0.0f;
 
 // Millisecond UTC for marker rows. The DS3231 counts whole seconds, so the logger notes
 // millis() at the moment the RTC second changes: UTC second anchor_s began at anchor_ms.
@@ -626,6 +640,41 @@ void sample(uint32_t n) {
   row.arm = ctrl.active ? ctrl.ev.arm : -1;
   row.p = p;
   row.alarm = alarm;
+  if (alarm && row.have_time) {
+    last_alarm_unix_s = row.unix_s;
+    last_alarm_bits = alarm;
+  }
+  if (HAS_WIFI) {
+    if (row.have_time && (row.unix_s / 86400u) != wifi_stats_day) {
+      wifi_stats_day = row.unix_s / 86400u;
+      wifi_skips_day = 0;
+      wifi_energy_j_day = 0.0f;
+    }
+    wifi_status_t wst = {};
+    wst.t_mod_c = rowPanelMeanT(row);
+    wst.irradiance_wm2 = row.g;
+    wst.bat_v = row.bat_v;
+    wst.last_alarm_unix_s = last_alarm_unix_s;
+    wst.last_alarm_bits = last_alarm_bits;
+    wst.tank_low = HAS_FLOAT ? (float_guard.tank_low ? 1 : 0) : -1;
+    wst.ctrl_mode = ctrl_mode;
+    const bool same_day = !row.have_time || (row.unix_s / 86400u) == ctrl.s.day;
+    wst.events_day = same_day ? ctrl.s.events_day : 0u;
+    wst.spray_s_day = same_day ? (ctrl.s.spray_ms_day / 1000u) : 0u;
+    wst.litres_day = ctrl_litres_day(&ctrl, row.unix_s, row.have_time);
+    wst.probe_flag = row.probe_flag;
+    wst.uptime_s = row.uptime_ms / 1000u;
+    pvWifiSetStatus(wst, ENABLE_PUMP && pump.P.d > 0.0f ? 1 : 0);
+    if (wifi_sunset_due(&wifi_sunset_day, row.have_time, row.unix_s, WIFI_SUNSET_UTC_MIN)) {
+      char dstr[16], smsg[TG_MSG_MAX];
+      snprintf(dstr, sizeof(dstr), "%04u-%02u-%02u", t.year(), t.month(), t.day());
+      if (tg_fmt_summary(dstr, wst.events_day, wst.spray_s_day, wst.litres_day,
+                         wifi_energy_j_day, wifi_skips_day, float_guard.tank_low, HAS_FLOAT,
+                         smsg, sizeof(smsg)) > 0) {
+        pvWifiEnqueueTelegram(smsg);
+      }
+    }
+  }
 #if HAS_ANEMOMETER
 #error "HAS_ANEMOMETER 1: no anemometer driver exists yet (pv_log_logic.c writes wind = NaN)"
 #endif
@@ -769,6 +818,22 @@ void ctrlEndEvent(const ctrl_event_t &e) {
            ctrl_end_text(e.end), (unsigned)e.pct, e.sprayed_ms / 1000.0);
   pvlog_event(&plog, "ctrl_event", text);
   pumpLog(text);
+  if (HAS_WIFI) {
+    if (!isnan(e.pump_j) && e.pump_j > 0.0f) wifi_energy_j_day += e.pump_j;
+    char utc[24] = "", msg[TG_MSG_MAX];
+    if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+    if (tg_fmt_event(&e, utc, FLOW_PULSES_PER_L, msg, sizeof(msg)) > 0)
+      pvWifiEnqueueTelegram(msg);
+  }
+}
+
+void wifiFaultAlert(const char *kind, const char *detail) {
+  if (!HAS_WIFI) return;
+  char utc[24] = "", msg[TG_MSG_MAX];
+  uint32_t unix_s = 0;
+  if (pvlog_time_at(&plog, millis(), &unix_s)) pvlog_utc_text(unix_s, utc, sizeof(utc));
+  if (tg_fmt_fault(kind, detail, utc, msg, sizeof(msg)) > 0)
+    pvWifiEnqueueTelegram(msg);
 }
 
 bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault != 0; }
@@ -819,6 +884,12 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
     if (e.skip == CTRL_SKIP_TANK_LOW)
       pvlog_event(&plog, "TANK_LOW", "alarm skipped: tank low (GPIO39)");
     ctrlEventsLine(e);
+    if (HAS_WIFI) {
+      wifi_skips_day++;
+      char utc[24] = "", msg[TG_MSG_MAX];
+      if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+      if (tg_fmt_skip(&e, utc, msg, sizeof(msg)) > 0) pvWifiEnqueueTelegram(msg);
+    }
   }
 }
 
@@ -855,6 +926,12 @@ void ctrlScheduled(const pvlog_row_t &row, const sched_entry_t &se) {
     if (e.skip == CTRL_SKIP_TANK_LOW)
       pvlog_event(&plog, "TANK_LOW", "scheduled block skipped: tank low (GPIO39)");
     ctrlEventsLine(e);
+    if (HAS_WIFI) {
+      wifi_skips_day++;
+      char utc[24] = "", msg[TG_MSG_MAX];
+      if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+      if (tg_fmt_skip(&e, utc, msg, sizeof(msg)) > 0) pvWifiEnqueueTelegram(msg);
+    }
   }
 }
 
@@ -937,6 +1014,7 @@ void selftestLoop() {
              (unsigned long)out.pulses);
     pvlog_event(&plog, "PUMP_FAULT", ftext);
     pumpLog(ftext);
+    wifiFaultAlert("PUMP_FAULT", ftext);
   }
 }
 
@@ -1048,6 +1126,7 @@ void pumpLoop() {
     snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET",
              pump_trip_text(P.trip_reason), P.i_last);
     pumpLog(text);
+    wifiFaultAlert("PUMP_FAULT", text);
   } else if (P.state != PUMP_RUN || state != PUMP_RAMP) {  // ramp -> run is not worth a line
     snprintf(text, sizeof(text), "%s -> %s (request %.0f %%)", pump_state_text(state),
              pump_state_text(P.state), 100.0 * P.d_req);
@@ -1173,6 +1252,7 @@ void ctrlCommand(const char *c) {
   snprintf(text, sizeof(text), "%s -> %s (command)%s", ctrl_mode_text(ctrl_mode),
            ctrl_mode_text(want), saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
   ctrl_mode = want;
+  pvWifiSetCtrlMode(ctrl_mode, ENABLE_PUMP && pump.P.d > 0.0f ? 1 : 0);
   pvlog_event(&plog, "ctrl_mode", text);
   Serial.printf("# ctrl mode: %s\n", text);
 }
@@ -1184,6 +1264,7 @@ void floatLoop() {
   const int tr = float_update(&float_guard, digitalRead(pins::FLOAT_SWITCH), millis());
   if (tr > 0) {
     pvlog_event(&plog, "TANK_LOW", "float switch low on GPIO39 (debounced)");
+    wifiFaultAlert("TANK_LOW", "float switch low on GPIO39 (debounced)");
     if (ENABLE_PUMP && !ctrl.active && pump.P.d > 0.0f) {
       pump.off();
       pumpLog("pump stopped: TANK_LOW");
@@ -1467,12 +1548,23 @@ void setup() {
     Serial.printf("# float switch on GPIO%d (external pull-up required): %s (debounce %lu ms)\n",
                   pins::FLOAT_SWITCH, float_guard.tank_low ? "LOW" : "OK",
                   (unsigned long)FLOAT_DEBOUNCE_MS);
-    if (float_guard.tank_low)
+    if (float_guard.tank_low) {
       pvlog_event(&plog, "TANK_LOW", "float switch low at boot (GPIO39)");
+      wifiFaultAlert("TANK_LOW", "float switch low at boot (GPIO39)");
+    }
   } else {
     float_init(&float_guard, FLOAT_DEBOUNCE_MS, FLOAT_LOW_LEVEL, !FLOAT_LOW_LEVEL, millis());
     Serial.println("# float switch: disabled (HAS_FLOAT 0)");
   }
+#if HAS_WIFI
+  {
+    const PvWifiCreds creds = {PV_WIFI_SSID, PV_WIFI_PASS, PV_TG_BOT_TOKEN, PV_TG_CHAT_ID,
+                               PV_OTA_HOSTNAME, PV_OTA_PASSWORD};
+    pvWifiBegin(creds);
+    Serial.printf("# wifi: background task started (core 0); OTA in CTRL OFF only; SSID %s\n",
+                  PV_WIFI_SSID[0] ? "set" : "EMPTY (copy pv_secrets.example.h -> pv_secrets.h)");
+  }
+#endif
   Serial.printf("# ctrl mode: %s (CTRL OFF | CTRL MANUAL | CTRL AUTO; PROPOSAL, default OFF)\n",
                 ctrl_mode_text(ctrl_mode));
   Serial.println("# type ROMS for the T_ROM block to paste (bus scan, temperatures)");
@@ -1490,6 +1582,7 @@ void loop() {
   pollMarker();
   if (mark_ms) logMarker();
   readCommands();
+  pvWifiConfirmOtaIfReady(millis());
   if (HAS_FLOAT) floatLoop();
   if (ENABLE_PUMP) {
     at(AT_PUMP);

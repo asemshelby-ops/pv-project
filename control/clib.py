@@ -10,7 +10,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "firmware/libraries/PvDaq/src"
 C_FILES = ["pv_ctrl_logic.c", "pv_pump_logic.c", "pv_float_logic.c", "pv_selftest_logic.c",
-           "pv_marker_logic.c", "pv_probe_logic.c", "pv_washout_logic.c", "pv_sched_logic.c"]
+           "pv_marker_logic.c", "pv_probe_logic.c", "pv_washout_logic.c", "pv_sched_logic.c",
+           "pv_wifi_logic.c"]
 
 u8, u32, i32, f32 = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_int32, ctypes.c_float
 _LIB = None
@@ -136,6 +137,23 @@ class SchedTable(ctypes.Structure):     # mirrors sched_table_t
                 ("entries", SchedEntry * SCHED_MAX_ENTRIES)]
 
 
+TG_QUEUE_CAP = 12
+TG_MSG_MAX = 256
+
+
+class TgQueue(ctypes.Structure):        # mirrors tg_queue_t (pv_wifi_logic.h)
+    _fields_ = [("head", u32), ("count", u32), ("dropped", u32),
+                ("msgs", (ctypes.c_char * TG_MSG_MAX) * TG_QUEUE_CAP)]
+
+
+class WifiStatus(ctypes.Structure):     # mirrors wifi_status_t
+    _fields_ = [("t_mod_c", f32), ("irradiance_wm2", f32), ("bat_v", f32),
+                ("last_alarm_unix_s", u32), ("last_alarm_bits", i32), ("tank_low", i32),
+                ("ctrl_mode", i32), ("events_day", u32), ("spray_s_day", u32),
+                ("litres_day", f32), ("probe_flag", u32), ("uptime_s", u32),
+                ("ota_enabled", i32)]
+
+
 class Ctrl(ctypes.Structure):           # mirrors ctrl_t
     _fields_ = [("cfg", Cfg), ("s", Saved), ("dirty", u32), ("interrupted", u32), ("cut", Event),
                 ("active", u32), ("active_spray_ms", u32), ("duty", f32), ("last_ms", u32),
@@ -247,6 +265,23 @@ def lib():
     so.sched_sizeof.restype = so.sched_entry_sizeof.restype = u32
     assert so.sched_sizeof() == ctypes.sizeof(SchedTable)
     assert so.sched_entry_sizeof() == ctypes.sizeof(SchedEntry)
+    TQ, WS = ctypes.POINTER(TgQueue), ctypes.POINTER(WifiStatus)
+    so.wifi_ota_allowed.argtypes = [ctypes.c_int, ctypes.c_int]
+    so.tg_queue_init.argtypes = [TQ]
+    so.tg_queue_push.argtypes = [TQ, ctypes.c_char_p]
+    so.tg_queue_pop.argtypes = [TQ, ctypes.c_char_p, ctypes.c_int]
+    so.tg_fmt_event.argtypes = [E, ctypes.c_char_p, f32, ctypes.c_char_p, ctypes.c_int]
+    so.tg_fmt_skip.argtypes = [E, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    so.tg_fmt_fault.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,
+                                ctypes.c_char_p, ctypes.c_int]
+    so.tg_fmt_summary.argtypes = [ctypes.c_char_p, u32, u32, f32, f32, u32,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    so.wifi_sunset_due.argtypes = [ctypes.POINTER(u32), ctypes.c_int, u32, u32]
+    so.wifi_json_escape.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    so.wifi_render_status_html.argtypes = [WS, ctypes.c_char_p, ctypes.c_int]
+    so.tg_queue_sizeof.restype = so.wifi_status_sizeof.restype = u32
+    assert so.tg_queue_sizeof() == ctypes.sizeof(TgQueue)
+    assert so.wifi_status_sizeof() == ctypes.sizeof(WifiStatus)
     for f in (so.ctrl_arms_error_text, so.ctrl_auto_refusal, so.ctrl_end_text, so.ctrl_skip_text):
         f.restype = ctypes.c_char_p
     so.ctrl_end_text.argtypes = so.ctrl_skip_text.argtypes = [u32]

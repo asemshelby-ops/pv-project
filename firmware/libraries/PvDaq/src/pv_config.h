@@ -54,6 +54,9 @@
 #define HAS_FLOAT 0        // 1 = tank low-level float switch wired to GPIO39 (external pull-up!)
 #endif                     // Keep 0 while nothing is connected: GPIO39 is input-only with no
                            // internal pull-up and would float.
+#ifndef HAS_WIFI
+#define HAS_WIFI 0         // 1 = non-blocking Wi-Fi task, OTA (CTRL OFF only), Telegram alerts &
+#endif                     // read-only status page (Part 8). Secrets in pv_secrets.h (gitignored).
 // PV load (decision MAIN 2026-11-22): daily mode ONLY - PWM charge controller + 12 V battery +
 // lamp, with no GPIO and no firmware (LOAD C). The fixed ~3 ohm resistor test mode is dropped
 // (below ~950 W/m2 it held the module on the flat-current part of its I-V curve, so measured
@@ -232,6 +235,17 @@ constexpr uint32_t WASHOUT_MAX_LOCKOUT_MIN = 30;   // [ASSUMPTION] min hard ceil
 constexpr uint32_t SCHED_GRACE_S = 60;             // [ASSUMPTION] s window after start_utc to launch block
 constexpr uint32_t SCHED_MAX_BLOCK_MIN = 15;       // [ASSUMPTION] max minutes accepted per /schedule.csv line
                                                    // (safety guard against CSV typos; <= CTRL_MAX_SPRAY_S_DAY)
+
+// ---- Wi-Fi, OTA & Telegram (pv_wifi_logic.h / pv_wifi.h; behind HAS_WIFI 0) --------------------
+// Runs on its own FreeRTOS task (core 0) with bounded timeouts; never blocks logging or pump safety.
+constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 10000;  // [ASSUMPTION] ms per Wi-Fi connect attempt
+constexpr uint32_t WIFI_RETRY_BACKOFF_MS = 30000;    // [ASSUMPTION] ms wait before reconnecting if down
+constexpr uint32_t WIFI_HTTP_TIMEOUT_MS = 5000;      // [ASSUMPTION] ms Telegram HTTPS request timeout
+constexpr uint32_t WIFI_SUNSET_UTC_MIN = 15 * 60;    // [ASSUMPTION] 15:00 UTC = 18:00 Makkah daily summary
+constexpr uint16_t WIFI_HTTP_PORT = 80;              // read-only status web page port
+constexpr uint16_t WIFI_OTA_PORT = 3232;             // ArduinoOTA port (active ONLY in CTRL OFF)
+constexpr uint32_t WIFI_OTA_CONFIRM_MS = 60000;      // [ASSUMPTION] ms healthy loop uptime before marking
+                                                     // a newly flashed OTA image valid (rollback guard)
 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures

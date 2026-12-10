@@ -10,6 +10,8 @@ scada-live.cfg
 
 # Telegram bot token and chat ID (scada/notify.py): local only, never commit
 scada/telegram.local.json
+# ESP32 Wi-Fi, OTA & Telegram secrets (Part 8): local only, never commit (copy from pv_secrets.example.h)
+firmware/logger/pv_secrets.h
 
 # Local files on the laptop (2026-11-21)
 # archives in the repo root (paper-overleaf-v3.zip is tracked and stays tracked)
