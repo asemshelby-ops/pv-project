@@ -23,6 +23,12 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   `SELFTEST_I_LOW_A = 0.20 A`, `SELFTEST_I_HIGH_A = 1.20 A`, `SELFTEST_FLOW_MIN_LMIN = 0.30 L/min`,
   `SELFTEST_MIN_PULSES = 5` — all `[ASSUMPTION]` until the bucket test measures 100 % wet, dry, and
   blocked-outlet currents and flow.
+- Marker, probe, washout, and scheduler placeholders (`firmware-free-upgrades` Parts 4–7, `pv_config.h`):
+  `MARKER_DEBOUNCE_MS = 40`, `MARKER_MIN_PRESS_MS = 50`, `MARKER_WINDOW_MS = 2000`, `MARKER_LONG_MS = 2000`;
+  `PROBE_CHECK_S = 600`, `PROBE_FAULT_MIN = 30`, `PROBE_DEV_MAX_C = 3.0 C`, `PROBE_MEDIAN_MOVE_C = 0.0625 C`
+  (tune after first logging week); `WASHOUT_U_EFF = 38.68 W/(m2 K)`, `WASHOUT_DT_C = 1.0 C`,
+  `WASHOUT_MIN_LOCKOUT_MIN = 5`, `WASHOUT_MAX_LOCKOUT_MIN = 30` (fit after first logging week; `ENABLE_WASHOUT = 0`);
+  `SCHED_GRACE_S = 60`, `SCHED_MAX_BLOCK_MIN = 15` (`ENABLE_BLOCKS = 0`, awaits supervisor approval).
 
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.

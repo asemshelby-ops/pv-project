@@ -38,6 +38,18 @@
 #ifndef ENABLE_PUMP_SELFTEST
 #define ENABLE_PUMP_SELFTEST 1  // 1 = daily 2 s pump self-test in CTRL AUTO (pv_selftest_logic.h)
 #endif
+#ifndef ENABLE_MARKER_CODES
+#define ENABLE_MARKER_CODES 1   // 1 = multi-press / long-press codes on GPIO27 (pv_marker_logic.h)
+#endif
+#ifndef ENABLE_PROBE_CHECK
+#define ENABLE_PROBE_CHECK 1    // 1 = 10-min DS18B20 panel probe cross-check (pv_probe_logic.h)
+#endif
+#ifndef ENABLE_WASHOUT
+#define ENABLE_WASHOUT 0        // 1 = return-to-trend lockout instead of fixed 15 min (Part 6);
+#endif                          // keep 0 until first logging week fits the thermal model & thresholds
+#ifndef ENABLE_BLOCKS
+#define ENABLE_BLOCKS 0         // 1 = /schedule.csv spray-block scheduler (Part 7);
+#endif                          // keep 0 until supervisor approves the scheduled-block protocol
 #ifndef HAS_FLOAT
 #define HAS_FLOAT 0        // 1 = tank low-level float switch wired to GPIO39 (external pull-up!)
 #endif                     // Keep 0 while nothing is connected: GPIO39 is input-only with no
@@ -188,6 +200,38 @@ constexpr float SELFTEST_FLOW_MIN_LMIN = 0.30f;    // [ASSUMPTION] L/min min flo
                                                    // (YF-S401 lower range 0.3 L/min); set from bucket test
 constexpr uint32_t SELFTEST_MIN_PULSES = 5;        // [ASSUMPTION] min raw pulses in 2 s when uncalibrated
                                                    // (FLOW_PULSES_PER_L == 0); set from bucket test
+
+// ---- Marker press codes (pv_marker_logic.h; used with ENABLE_MARKER_CODES 1) -------------------
+constexpr uint32_t MARKER_DEBOUNCE_MS = 40;        // [ASSUMPTION] ms contact bounce filter on GPIO27;
+                                                   // verify tactile button on the bench
+constexpr uint32_t MARKER_MIN_PRESS_MS = 50;       // [ASSUMPTION] ms; shorter taps ignored as glitches
+constexpr uint32_t MARKER_WINDOW_MS = 2000;        // [ASSUMPTION] ms multi-press decode window (1/2/3 short)
+constexpr uint32_t MARKER_LONG_MS = 2000;          // [ASSUMPTION] ms hold >= this = long press (shade off)
+
+// ---- DS18B20 probe cross-check (pv_probe_logic.h; used with ENABLE_PROBE_CHECK 1) --------------
+constexpr uint32_t PROBE_CHECK_S = 600;            // [ASSUMPTION] 10 min interval between panel checks
+constexpr uint32_t PROBE_FAULT_MIN = 30;           // [ASSUMPTION] 30 min persistence (3 checks) to flag;
+                                                   // set after the first logging week
+constexpr float PROBE_DEV_MAX_C = 3.0f;            // [ASSUMPTION] degC max offset from T1..T5 median;
+                                                   // set from water-bath calibration + first logging week
+constexpr float PROBE_LSB_C = 0.0625f;             // DS18B20 12-bit LSB (Maxim datasheet, 1/16 degC)
+constexpr float PROBE_MEDIAN_MOVE_C = 0.0625f;     // [ASSUMPTION] min median shift over 30 min before
+                                                   // flagging an unchanged probe as stuck; check first week
+
+// ---- Return-to-trend lockout (pv_washout_logic.h; behind ENABLE_WASHOUT 0) ---------------------
+// Uses the steady-state Faiman thermal model already in twin/thermal.py and CLAUDE.md:
+//   T_exp = T_a + G / U_eff,   with U_eff = u0 + u1 * v_ref (no anemometer yet).
+constexpr float WASHOUT_U_EFF = 38.68f;            // [ASSUMPTION] W/(m2 K) = 25.0 + 6.84 * 2.0 m/s
+                                                   // (pvlib Faiman defaults in CLAUDE.md); fit after week 1
+constexpr float WASHOUT_DT_C = 1.0f;               // [ASSUMPTION] degC; unlocked once T_mod >= T_exp - DT;
+                                                   // set after the first logging week
+constexpr uint32_t WASHOUT_MIN_LOCKOUT_MIN = 5;    // [ASSUMPTION] min hard floor before next spray
+constexpr uint32_t WASHOUT_MAX_LOCKOUT_MIN = 30;   // [ASSUMPTION] min hard ceiling if T never recovers
+
+// ---- Spray-block scheduler (pv_sched_logic.h; behind ENABLE_BLOCKS 0) --------------------------
+constexpr uint32_t SCHED_GRACE_S = 60;             // [ASSUMPTION] s window after start_utc to launch block
+constexpr uint32_t SCHED_MAX_BLOCK_MIN = 15;       // [ASSUMPTION] max minutes accepted per /schedule.csv line
+                                                   // (safety guard against CSV typos; <= CTRL_MAX_SPRAY_S_DAY)
 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures

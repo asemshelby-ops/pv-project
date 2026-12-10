@@ -80,7 +80,10 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test);
 int ctrl_manual_pump_allowed(int mode);
 
 #define CTRL_MAX_ARMS 8
-#define CTRL_SAVED_MAGIC 0x43544C36u   /* "CTL6": layout of ctrl_saved_t (pump_j, mean_pump_i added); another value = reset */
+#define CTRL_SAVED_MAGIC 0x43544C37u   /* "CTL7": layout of ctrl_saved_t (last_spray_end_s added); another value = reset */
+
+/* Origin of a control event (stored in ctrl_event_t.controlled). */
+enum { CTRL_ORIGIN_NATURAL = 0, CTRL_ORIGIN_CONTROLLED = 1, CTRL_ORIGIN_SCHEDULED = 2 };
 
 /* One event: filled at the start, completed at the end. */
 typedef struct {
@@ -110,7 +113,8 @@ typedef struct {
   uint32_t block, pos;         /* the next arm: ctrl_block_order(seed, block)[pos] */
   uint32_t next_event_id;      /* 1, 2, ... */
   uint32_t open_event;         /* event started and not yet ended (0 = none) */
-  uint32_t lock_until_s;       /* UTC: no new event before this (lockout) */
+  uint32_t lock_until_s;       /* UTC: no new event before this (fixed lockout) */
+  uint32_t last_spray_end_s;   /* UTC: planned end of last event's spray (for washout lockout) */
   uint32_t day;                /* UTC day number (unix_s / 86400) of the daily counters */
   uint32_t events_day;         /* events started that day (every arm) */
   uint32_t spray_ms_day;       /* spray time that day: planned at the start, corrected at the end */
@@ -134,6 +138,11 @@ typedef struct {
   float pulses_per_l;          /* FLOW_PULSES_PER_L; <= 0 = uncalibrated (litre cap inactive) */
   uint32_t flow_check_ms;      /* spraying this long without one flow pulse = no flow */
   uint32_t mark_valid_ms;      /* a marker press tags an alarm this long after it */
+  uint32_t enable_washout;     /* 1 = return-to-trend lockout (Part 6); 0 = fixed lockout_s */
+  uint32_t washout_min_s;      /* hard floor before next spray (s) */
+  uint32_t washout_max_s;      /* hard ceiling if module never recovers (s) */
+  float washout_dt_c;          /* degC tolerance to expected T_exp */
+  float washout_u_eff;         /* Faiman U_eff, W/(m2 K) */
 } ctrl_cfg_t;
 
 /* What the controller is told at an alarm (one 10 s row). */
@@ -144,6 +153,8 @@ typedef struct {
   float score;                 /* NASIM probability */
   float g;                     /* irradiance, W/m2 */
   float bat_v;                 /* battery voltage, V; NaN = no reading */
+  float t_mod;                 /* mean(T1..T5), degC; NaN = missing (used when enable_washout) */
+  float ta;                    /* ambient T, degC; NaN = missing (used when enable_washout) */
   int32_t pump_fault;          /* the pump is tripped, or its PWM could not start */
   int32_t flow_ok;             /* the flow sensor answers */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
@@ -182,6 +193,7 @@ typedef struct {
   uint32_t interrupted;        /* event id cut short by a reboot (from ctrl_load), 0 = none */
   ctrl_event_t cut;            /* that event as it started, end = CTRL_END_REBOOT */
   uint32_t active;             /* an event is running */
+  uint32_t active_spray_ms;    /* planned duration of the running event */
   float duty;                  /* the duty the pump is asked for now, 0..1 */
   uint32_t last_ms;            /* last ctrl_service() */
   uint32_t flow_fault;         /* a no-flow stop happened; cleared by ctrl_clear_fault */
@@ -218,6 +230,10 @@ int ctrl_next_arm(const ctrl_t *C);
 /* A NASIM alarm in AUTO: CTRL_STARTED (the next arm, *ev filled, C->duty set),
  * CTRL_SKIPPED (*ev->skip says why, no arm used) or CTRL_IGNORED (not AUTO). */
 int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev);
+/* A scheduled spray block (/schedule.csv, ENABLE_BLOCKS 1) in AUTO: passes the exact same
+ * gates and protections, logs with origin = "scheduled", and does not advance block/pos. */
+int ctrl_scheduled(ctrl_t *C, int mode, const ctrl_in_t *in, uint8_t duty_pct,
+                   uint32_t duration_ms, ctrl_event_t *ev);
 /* Every loop pass. Returns 1 when the running event ended (done = the finished record:
  * time up, pump fault, no flow); C->duty is then 0. */
 int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done);

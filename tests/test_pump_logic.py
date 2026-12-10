@@ -236,18 +236,20 @@ def test_every_setting_of_the_logic_comes_from_a_named_constant_in_pv_config():
 
 
 def test_the_pump_stays_off_by_default_and_starts_only_by_command_or_in_ctrl_auto():
-    """Three places may ask for a duty, and only these: the typed PUMP command (CTRL MANUAL
-    only), the controller at an event start (CTRL AUTO only; tests/test_ctrl_logic.py), and
-    the daily pump self-test (CTRL AUTO only, behind selftest_maybe_start).
-    The default mode is OFF and the normal build has no pump at all."""
+    """Four places may ask for a duty, and only these: the typed PUMP command (CTRL MANUAL
+    only), the controller at a NASIM event start (CTRL AUTO only), the scheduled spray block
+    (CTRL AUTO only, behind ENABLE_BLOCKS), and the daily pump self-test (CTRL AUTO only,
+    behind selftest_maybe_start). Default mode is OFF and normal build has no pump at all."""
     config = (SRC / "pv_config.h").read_text()
     assert "#ifndef ENABLE_PUMP\n#define ENABLE_PUMP 0" in config
     ino = (SRC.parents[2] / "logger/logger.ino").read_text(encoding="utf-8")
-    assert ino.count("pump.request(") == 3
+    assert ino.count("pump.request(") == 4
     typed = ino.split("void pumpCommand(const char *c) {")[1].split("\n}\n")[0]
     assert "pump.request(d);" in typed and "ctrl_manual_pump_allowed(ctrl_mode)" in typed
     auto = ino.split("void ctrlAlarm(const pvlog_row_t &row, float score) {")[1].split("\n}\n")[0]
     assert "if (r == CTRL_STARTED) {" in auto and "pump.request(ctrl.duty)" in auto
+    sched = ino.split("void ctrlScheduled(const pvlog_row_t &row, const sched_entry_t &se) {")[1].split("\n}\n")[0]
+    assert "ctrl_scheduled(" in sched and "ENABLE_BLOCKS" in sched and "pump.request(ctrl.duty)" in sched
     sample = ino.split("void sample(uint32_t n) {")[1].split("\n}\n")[0]
     assert "selftest_maybe_start(" in sample and "pump.request(1.0f);" in sample
     assert "int ctrl_mode = CTRL_OFF;" in ino

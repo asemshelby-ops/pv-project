@@ -66,6 +66,8 @@ def _courses(rows, t0, gain_s=GAIN_S):
     """Rows from t0 - PRE_S to t0 + gain_s, indexed by seconds from t0 (10 s steps)."""
     lo, hi = t0 - pd.Timedelta(seconds=PRE_S), t0 + pd.Timedelta(seconds=gain_s)
     w = rows[(rows["t_utc"] >= lo) & (rows["t_utc"] <= hi)]
+    if "probe_flag" in w.columns:
+        w = w[w["probe_flag"].fillna(0) == 0]
     if w.empty:
         return None
     s = ((w["t_utc"] - t0).dt.total_seconds() / 10).round().astype(int) * 10

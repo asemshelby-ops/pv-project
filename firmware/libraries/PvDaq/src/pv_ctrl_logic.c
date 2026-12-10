@@ -1,5 +1,6 @@
 /* See pv_ctrl_logic.h. Plain C99: no Arduino, no heap, no waiting. */
 #include "pv_ctrl_logic.h"
+#include "pv_washout_logic.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -151,7 +152,7 @@ static void record(ctrl_event_t *ev, const ctrl_in_t *in, uint32_t controlled) {
   ev->controlled = controlled;
 }
 
-static uint32_t spray_s_planned(const ctrl_t *C) { return (C->cfg.spray_ms + 999u) / 1000u; }
+static uint32_t spray_s_of(uint32_t spray_ms) { return (spray_ms + 999u) / 1000u; }
 
 void ctrl_sync_day(ctrl_t *C, uint32_t unix_s) {
   const uint32_t day = unix_s / 86400u;
@@ -178,13 +179,20 @@ void ctrl_reset_litres_day(ctrl_t *C) {
 }
 
 /* The first gate that fails, CTRL_SKIP_NONE if all hold. None of them looks at the arm. */
-static uint32_t gate(ctrl_t *C, const ctrl_in_t *in) {
+static uint32_t gate(ctrl_t *C, const ctrl_in_t *in, uint32_t planned_spray_ms) {
   if (C->active) return CTRL_SKIP_BUSY;
   if (!in->have_time) return CTRL_SKIP_NO_TIME;
   ctrl_sync_day(C, in->unix_s);
-  if (in->unix_s < C->s.lock_until_s) return CTRL_SKIP_LOCKOUT;
+  if (C->cfg.enable_washout) {
+    const washout_cfg_t wcfg = {C->cfg.washout_min_s, C->cfg.washout_max_s, C->cfg.lockout_s,
+                                C->cfg.washout_dt_c, C->cfg.washout_u_eff};
+    if (washout_is_locked(&wcfg, in->unix_s, C->s.last_spray_end_s, in->t_mod, in->ta, in->g))
+      return CTRL_SKIP_LOCKOUT;
+  } else {
+    if (in->unix_s < C->s.lock_until_s) return CTRL_SKIP_LOCKOUT;
+  }
   if (C->s.events_day >= C->cfg.max_events_day) return CTRL_SKIP_CAP_EVENTS;
-  if ((uint64_t)C->s.spray_ms_day + C->cfg.spray_ms > (uint64_t)C->cfg.max_spray_s_day * 1000u)
+  if ((uint64_t)C->s.spray_ms_day + planned_spray_ms > (uint64_t)C->cfg.max_spray_s_day * 1000u)
     return CTRL_SKIP_CAP_SPRAY;
   if (ctrl_litre_cap_active(C) && !(C->s.litres_day < C->cfg.max_l_day))
     return CTRL_SKIP_CAP_LITRES;
@@ -196,12 +204,35 @@ static uint32_t gate(ctrl_t *C, const ctrl_in_t *in) {
   return CTRL_SKIP_NONE;
 }
 
+static void start_running(ctrl_t *C, const ctrl_in_t *in, uint32_t duration_ms, ctrl_event_t *ev) {
+  ctrl_event_t *e = &C->ev;
+  C->s.open_event = e->id;
+  C->s.open = *e;
+  const uint32_t end_s = in->unix_s + spray_s_of(duration_ms);
+  C->s.last_spray_end_s = end_s;
+  C->s.lock_until_s = end_s + C->cfg.lockout_s;
+  C->s.events_day++;
+  if (e->pct > 0) C->s.spray_ms_day += duration_ms;
+  C->dirty = 1;
+  C->active = 1;
+  C->active_spray_ms = duration_ms;
+  C->last_ms = in->now_ms;
+  C->flow_start = in->flow_pulses;
+  C->energy_j = 0.0;
+  C->curr_as = 0.0;
+  C->energy_n = 0;
+  C->curr_ms = 0;
+  C->curr_n = 0;
+  C->duty = (float)e->pct / 100.0f;
+  *ev = *e;
+}
+
 int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
   if (mode != CTRL_AUTO || ctrl_auto_refusal(C)) return CTRL_IGNORED;
   /* the marker tag belongs to this alarm, started or skipped, if it is recent enough */
   const uint32_t controlled = C->mark_pending && in->now_ms - C->mark_ms <= C->cfg.mark_valid_ms;
   C->mark_pending = 0;
-  const uint32_t why = gate(C, in);
+  const uint32_t why = gate(C, in, C->cfg.spray_ms);
   if (why != CTRL_SKIP_NONE) {
     record(ev, in, controlled);
     ev->skip = why;
@@ -221,22 +252,36 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
     C->s.pos = 0;
     C->s.block++;
   }
-  C->s.open_event = e->id;
-  C->s.open = *e;
-  C->s.lock_until_s = in->unix_s + spray_s_planned(C) + C->cfg.lockout_s;
-  C->s.events_day++;
-  if (e->pct > 0) C->s.spray_ms_day += C->cfg.spray_ms;
-  C->dirty = 1;
-  C->active = 1;
-  C->last_ms = in->now_ms;
-  C->flow_start = in->flow_pulses;
-  C->energy_j = 0.0;
-  C->curr_as = 0.0;
-  C->energy_n = 0;
-  C->curr_ms = 0;
-  C->curr_n = 0;
-  C->duty = (float)e->pct / 100.0f;
-  *ev = *e;
+  start_running(C, in, C->cfg.spray_ms, ev);
+  return CTRL_STARTED;
+}
+
+int ctrl_scheduled(ctrl_t *C, int mode, const ctrl_in_t *in, uint8_t duty_pct,
+                   uint32_t duration_ms, ctrl_event_t *ev) {
+  if (mode != CTRL_AUTO || ctrl_auto_refusal(C)) return CTRL_IGNORED;
+  if (duration_ms == 0u || duty_pct > 100u) return CTRL_IGNORED;
+  if (duty_pct > 0u && (float)duty_pct < C->cfg.d_min * 100.0f - 1e-3f) return CTRL_IGNORED;
+  const uint32_t why = gate(C, in, duration_ms);
+  if (why != CTRL_SKIP_NONE) {
+    record(ev, in, CTRL_ORIGIN_SCHEDULED);
+    ev->skip = why;
+    return CTRL_SKIPPED;
+  }
+  ctrl_event_t *e = &C->ev;
+  record(e, in, CTRL_ORIGIN_SCHEDULED);
+  e->arm = -1;
+  for (int k = 0; k < C->s.n_arms; k++) {
+    if (C->s.arm_pct[k] == duty_pct) {
+      e->arm = k;
+      break;
+    }
+  }
+  e->pct = duty_pct;
+  e->block = C->s.block;
+  e->pos = C->s.pos;
+  e->seed = C->s.seed;
+  e->id = C->s.next_event_id++;
+  start_running(C, in, duration_ms, ev);
   return CTRL_STARTED;
 }
 
@@ -251,8 +296,8 @@ static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
   C->duty = 0.0f;
   C->s.open_event = 0;
   memset(&C->s.open, 0, sizeof(C->s.open));
-  if (C->ev.pct > 0 && C->s.spray_ms_day >= C->cfg.spray_ms)  /* planned -> what ran */
-    C->s.spray_ms_day = C->s.spray_ms_day - C->cfg.spray_ms + C->ev.sprayed_ms;
+  if (C->ev.pct > 0 && C->s.spray_ms_day >= C->active_spray_ms)  /* planned -> what ran */
+    C->s.spray_ms_day = C->s.spray_ms_day - C->active_spray_ms + C->ev.sprayed_ms;
   if (C->cfg.pulses_per_l > 0.0f && C->ev.flow_pulses > 0u)
     C->s.litres_day += (float)((double)C->ev.flow_pulses / (double)C->cfg.pulses_per_l);
   C->dirty = 1;
@@ -302,7 +347,7 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
     finish(C, CTRL_END_NO_FLOW, done);
     return 1;
   }
-  if (t->now_ms - C->ev.start_ms < C->cfg.spray_ms) return 0;
+  if (t->now_ms - C->ev.start_ms < C->active_spray_ms) return 0;
   finish(C, CTRL_END_DONE, done);
   return 1;
 }
@@ -384,8 +429,10 @@ int ctrl_event_line(const ctrl_event_t *e, const char *utc, const char *load_mod
   add(&L, ",");
   add(&L, utc && utc[0] ? utc : ",");
   add_u(&L, 1, e->start_ms);
-  add(&L, e->controlled ? ",controlled" : ",natural");
-  add_u(&L, ev, (uint32_t)e->arm);
+  add(&L, e->controlled == CTRL_ORIGIN_SCHEDULED ? ",scheduled"
+          : e->controlled == CTRL_ORIGIN_CONTROLLED ? ",controlled"
+          : ",natural");
+  add_u(&L, ev && e->arm >= 0, (uint32_t)e->arm);
   add_u(&L, ev, e->pct);
   add_u(&L, ev, e->block);
   add_u(&L, ev, e->pos);

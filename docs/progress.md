@@ -2,6 +2,13 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-10 — Firmware free upgrades, Batch B (Parts 4 + 5 + 6 + 7) (`firmware-free-upgrades`)
+- Part 4 (marker press codes, `ENABLE_MARKER_CODES = 1`): pure-C GPIO 27 decoder (`pv_marker_logic.c/.h`) within 2 s window: 1 short = `panel_cleaned`, 2 short = `tank_refilled` (resets Part 1 daily litre counter in NVS), 3 short = `shade_cloth_on` (tags next AUTO alarm as controlled), 1 long (>= 2 s) = `shade_cloth_off`; appended `code,meaning` to `/markers.csv` (old 3-col files still load in `analysis/ingest.py` & `scada/ingest.py`).
+- Part 5 (probe cross-check, `ENABLE_PROBE_CHECK = 1`): pure-C 10-min T1..T5 median comparator (`pv_probe_logic.c/.h`); flags deviation `> PROBE_DEV_MAX_C` (3.0 C `[ASSUMPTION]`) or stuck `< 0.0625 C` while median moved for 30 min; appended `probe_flag` column (CSV v6 -> v7) + `probe_fault`/`probe_ok` events; `analysis/ingest.py` (`detector_frame`, `drop_probe_flagged`) and `control/analyze.py` drop flagged rows while v0..v6 files load unchanged.
+- Part 6 (return-to-trend lockout, `ENABLE_WASHOUT = 0`): pure-C steady-state Faiman lockout (`pv_washout_logic.c/.h`, `T_exp = Ta + G / U_eff` matching `twin/thermal.py` & `CLAUDE.md`) with hard min (5 min) and max (30 min) guards and missing-sensor fallback to fixed 15 min lockout (`ctrl_saved_t` magic `CTL6` -> `CTL7`).
+- Part 7 (spray-block scheduler, `ENABLE_BLOCKS = 0`): pure-C `/schedule.csv` parser/matcher (`pv_sched_logic.c/.h`) + `ctrl_scheduled()` (passes all gates & protections, logs `origin = scheduled`, leaves natural randomization balance untouched) + PC generator `python -m control.schedule` using `control.design` seeded randomization.
+- Verification: 12/12 new tests in `tests/test_batch_b.py`; full PC suite **817 passed / 1 skipped / 0 failed** (`NO_PROXY=127.0.0.1,localhost`); all **15/15 ESP32 builds OK, 0 own warnings** (incl. `WASHOUT=1` + `BLOCKS=1`).
+
 ## 2026-12-10 — Firmware free upgrades, Batch A (Parts 2 + 3): daily pump self-test & per-spray J/I (`firmware-free-upgrades`)
 - Part 2 (daily pump self-test, `ENABLE_PUMP_SELFTEST = 1`): added pure-C schedule + classifier (`pv_selftest_logic.c/.h`) running 2 s at 100 % through the normal pump driver (soft start + trips active) once/UTC day at 06:00 UTC (09:00 Makkah, `[ASSUMPTION]`) only in `CTRL AUTO` with tank OK and battery OK. Classifies median settled current + flow into `PASS` / `CLOG` / `DRY_OR_OPEN` / `JAM`; any failure logs `PUMP_FAULT` to `/events.csv` + `/pump_log.csv` and latches AUTO blocked in NVS (`st_fault`, `st_day`) until `PUMP RESET`.
 - Part 3 (energy & water per spray): integrated INA226 `bus_V * current_A` (J) and time-weighted `mean_pump_I` (A) over each control event in `pv_ctrl_logic.c` (NVS magic bumped `CTL5` -> `CTL6`); appended `pump_J` and `mean_pump_I` to `/ctrl_events.csv` (`CTRL_EVENTS_CSV_VERSION = 2`) with backward-compatible loading of 20-col v1 files in `control/analyze.py`.
@@ -54,6 +61,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-10 | Firmware upgrades Batch B: Parts 4 + 5 + 6 + 7 (`firmware-free-upgrades`) | marker codes, probe cross-check (CSV v7), washout lockout, block scheduler; 817/817 PC tests pass, 15/15 ESP32 builds OK | pending (end of upgrades) |
 | 2026-12-10 | Firmware upgrades Batch A: Parts 2 + 3 (`firmware-free-upgrades`) | daily pump self-test + per-spray `pump_J`/`mean_pump_I`; 805/805 PC tests pass, 15/15 ESP32 builds OK | pending (end of upgrades) |
 | 2026-12-10 | Firmware upgrades Part 1: water guard (`firmware-free-upgrades`) | litre cap + NVS + GPIO 39 float switch + `WATER` cmd; 15/15 ESP32 builds OK, 14/14 new unit tests pass | pending (end of upgrades) |
 | 2026-12-10 | 08 audit cleanup & firmware mutation tests | added NREL fetch + exploratory scripts (verified), tightened NREL claims, promoted 31 C mutation tests | handover/08-nrel-sys4-1min-dl.md |
