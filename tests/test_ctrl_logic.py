@@ -93,7 +93,7 @@ def test_every_row_carries_the_mode_in_its_column():
     spec.loader.exec_module(ls)
     sim = ls.Sim()
     header = sim.header().split(",")
-    assert header[-4:] == LOGGER_V4_COLUMNS + ["event_id", "arm", "T_encl"]
+    assert header[-5:] == LOGGER_V4_COLUMNS + ["event_id", "arm", "T_encl", "probe_flag"]
     assert sim.cycle()["ctrl_mode"] == "off"                          # the default
     assert "row.ctrl_mode = ctrl_mode_text(ctrl_mode);" in _body("void sample(uint32_t n) {")
 
@@ -450,10 +450,10 @@ def _sim():
 
 def test_rows_carry_event_id_and_arm_only_during_an_event():
     from data.schema import LOGGER_CSV_VERSION, LOGGER_V5_COLUMNS
-    assert LOGGER_CSV_VERSION == 6 and LOGGER_V5_COLUMNS == ["event_id", "arm"]
+    assert LOGGER_CSV_VERSION == 7 and LOGGER_V5_COLUMNS == ["event_id", "arm"]
     ls = _sim()
     sim = ls.Sim()
-    assert sim.header().split(",")[-3:-1] == LOGGER_V5_COLUMNS
+    assert sim.header().split(",")[-4:-2] == LOGGER_V5_COLUMNS
     row = sim.cycle()
     assert row["event_id"] == "" and row["arm"] == ""                 # outside an event
     sample = _body("void sample(uint32_t n) {")
@@ -465,11 +465,11 @@ def test_rows_carry_event_id_and_arm_only_during_an_event():
 def test_the_events_file_header_is_the_schema():
     from data.schema import CTRL_END_CODES, CTRL_EVENTS_COLUMNS, CTRL_SKIP_CODES
     assert clib.events_header().split(",") == CTRL_EVENTS_COLUMNS
-    assert tuple(clib.END[k] for k in range(1, 7)) == CTRL_END_CODES
-    assert tuple(clib.SKIP[k] for k in range(1, 10)) == CTRL_SKIP_CODES
+    assert tuple(clib.END[k] for k in range(1, 8)) == CTRL_END_CODES
+    assert tuple(clib.SKIP[k] for k in range(1, 12)) == CTRL_SKIP_CODES
     so = clib.lib()
-    assert [so.ctrl_end_text(k).decode() for k in range(1, 7)] == list(CTRL_END_CODES)
-    assert [so.ctrl_skip_text(k).decode() for k in range(1, 10)] == list(CTRL_SKIP_CODES)
+    assert [so.ctrl_end_text(k).decode() for k in range(1, 8)] == list(CTRL_END_CODES)
+    assert [so.ctrl_skip_text(k).decode() for k in range(1, 12)] == list(CTRL_SKIP_CODES)
 
 
 def test_a_finished_event_line_has_every_figure(lib):

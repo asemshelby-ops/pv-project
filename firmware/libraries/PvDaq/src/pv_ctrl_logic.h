@@ -80,7 +80,10 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test);
 int ctrl_manual_pump_allowed(int mode);
 
 #define CTRL_MAX_ARMS 8
-#define CTRL_SAVED_MAGIC 0x43544C34u   /* "CTL4": layout of ctrl_saved_t; another value = reset */
+#define CTRL_SAVED_MAGIC 0x43544C37u   /* "CTL7": layout of ctrl_saved_t (last_spray_end_s added); another value = reset */
+
+/* Origin of a control event (stored in ctrl_event_t.controlled). */
+enum { CTRL_ORIGIN_NATURAL = 0, CTRL_ORIGIN_CONTROLLED = 1, CTRL_ORIGIN_SCHEDULED = 2 };
 
 /* One event: filled at the start, completed at the end. */
 typedef struct {
@@ -97,6 +100,8 @@ typedef struct {
   uint32_t sprayed_ms;         /* time the pump ran (duty > 0) during the event */
   uint32_t flow_pulses;        /* flow pulses counted during the event */
   float pump_wh;               /* pump energy during the event, Wh (its INA226; NaN = none) */
+  float pump_j;                /* pump energy during the event, J (bus V x I; NaN = none) */
+  float mean_pump_i;           /* time-weighted mean pump current during the event, A (NaN = none) */
   uint32_t end;                /* CTRL_END_* */
   uint32_t skip;               /* CTRL_SKIP_* (a skipped alarm) */
 } ctrl_event_t;
@@ -108,10 +113,12 @@ typedef struct {
   uint32_t block, pos;         /* the next arm: ctrl_block_order(seed, block)[pos] */
   uint32_t next_event_id;      /* 1, 2, ... */
   uint32_t open_event;         /* event started and not yet ended (0 = none) */
-  uint32_t lock_until_s;       /* UTC: no new event before this (lockout) */
-  uint32_t day;                /* UTC day number (unix_s / 86400) of the two counters */
+  uint32_t lock_until_s;       /* UTC: no new event before this (fixed lockout) */
+  uint32_t last_spray_end_s;   /* UTC: planned end of last event's spray (for washout lockout) */
+  uint32_t day;                /* UTC day number (unix_s / 86400) of the daily counters */
   uint32_t events_day;         /* events started that day (every arm) */
   uint32_t spray_ms_day;       /* spray time that day: planned at the start, corrected at the end */
+  float litres_day;            /* litres sprayed that UTC day (0 while uncalibrated) */
   uint8_t n_arms;
   uint8_t arm_pct[CTRL_MAX_ARMS];   /* duty of each arm, percent; 0 = no spray */
   uint8_t pad[3];
@@ -127,8 +134,15 @@ typedef struct {
   float bat_min_v;             /* V */
   uint32_t max_events_day;
   uint32_t max_spray_s_day;
+  float max_l_day;             /* daily litre cap (L); <= 0 disables litre cap */
+  float pulses_per_l;          /* FLOW_PULSES_PER_L; <= 0 = uncalibrated (litre cap inactive) */
   uint32_t flow_check_ms;      /* spraying this long without one flow pulse = no flow */
   uint32_t mark_valid_ms;      /* a marker press tags an alarm this long after it */
+  uint32_t enable_washout;     /* 1 = return-to-trend lockout (Part 6); 0 = fixed lockout_s */
+  uint32_t washout_min_s;      /* hard floor before next spray (s) */
+  uint32_t washout_max_s;      /* hard ceiling if module never recovers (s) */
+  float washout_dt_c;          /* degC tolerance to expected T_exp */
+  float washout_u_eff;         /* Faiman U_eff, W/(m2 K) */
 } ctrl_cfg_t;
 
 /* What the controller is told at an alarm (one 10 s row). */
@@ -139,9 +153,12 @@ typedef struct {
   float score;                 /* NASIM probability */
   float g;                     /* irradiance, W/m2 */
   float bat_v;                 /* battery voltage, V; NaN = no reading */
+  float t_mod;                 /* mean(T1..T5), degC; NaN = missing (used when enable_washout) */
+  float ta;                    /* ambient T, degC; NaN = missing (used when enable_washout) */
   int32_t pump_fault;          /* the pump is tripped, or its PWM could not start */
   int32_t flow_ok;             /* the flow sensor answers */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
+  int32_t tank_low;            /* 1 = float switch says tank is low (HAS_FLOAT 1) */
 } ctrl_in_t;
 
 /* What the controller is told on every loop pass. */
@@ -150,18 +167,23 @@ typedef struct {
   int32_t pump_on;             /* the pump's duty is above 0 now */
   int32_t pump_fault;          /* the pump is tripped */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
-  float pump_w;                /* the pump's last power reading, W; NaN = none yet */
+  float pump_w;                /* fallback W if pump_v or pump_i is NaN */
+  float pump_v;                /* INA226 bus voltage, V; NaN = none yet */
+  float pump_i;                /* INA226 current, A; NaN = none yet */
+  int32_t tank_low;            /* 1 = float switch says tank is low (HAS_FLOAT 1) */
 } ctrl_tick_t;
 
 /* Why an event ended. */
 enum { CTRL_END_NONE = 0, CTRL_END_DONE = 1, CTRL_END_MODE = 2, CTRL_END_OPERATOR = 3,
-       CTRL_END_REBOOT = 4, CTRL_END_PUMP_FAULT = 5, CTRL_END_NO_FLOW = 6, CTRL_END_N = 7 };
+       CTRL_END_REBOOT = 4, CTRL_END_PUMP_FAULT = 5, CTRL_END_NO_FLOW = 6,
+       CTRL_END_TANK_LOW = 7, CTRL_END_N = 8 };
 /* What ctrl_alarm() did with an alarm. */
 enum { CTRL_IGNORED = 0, CTRL_STARTED = 1, CTRL_SKIPPED = 2 };
 /* Why an alarm was skipped (CTRL_SKIPPED). */
 enum { CTRL_SKIP_NONE = 0, CTRL_SKIP_BUSY = 1, CTRL_SKIP_NO_TIME = 2, CTRL_SKIP_LOCKOUT = 3,
        CTRL_SKIP_CAP_EVENTS = 4, CTRL_SKIP_CAP_SPRAY = 5, CTRL_SKIP_G_LOW = 6,
-       CTRL_SKIP_BAT_LOW = 7, CTRL_SKIP_PUMP_FAULT = 8, CTRL_SKIP_FLOW = 9, CTRL_SKIP_N = 10 };
+       CTRL_SKIP_BAT_LOW = 7, CTRL_SKIP_PUMP_FAULT = 8, CTRL_SKIP_FLOW = 9,
+       CTRL_SKIP_CAP_LITRES = 10, CTRL_SKIP_TANK_LOW = 11, CTRL_SKIP_N = 12 };
 
 
 typedef struct {
@@ -171,14 +193,18 @@ typedef struct {
   uint32_t interrupted;        /* event id cut short by a reboot (from ctrl_load), 0 = none */
   ctrl_event_t cut;            /* that event as it started, end = CTRL_END_REBOOT */
   uint32_t active;             /* an event is running */
+  uint32_t active_spray_ms;    /* planned duration of the running event */
   float duty;                  /* the duty the pump is asked for now, 0..1 */
   uint32_t last_ms;            /* last ctrl_service() */
   uint32_t flow_fault;         /* a no-flow stop happened; cleared by ctrl_clear_fault */
   uint32_t flow_start;         /* flow pulses (running count) at the event start */
   uint32_t mark_pending;       /* a marker press waits for the next alarm */
   uint32_t mark_ms;
-  double energy_j;             /* pump energy of the running event, J */
-  uint32_t energy_n;           /* power readings that went into it */
+  double energy_j;             /* pump energy of the running event, J (integral of V*I dt) */
+  double curr_as;              /* pump charge of the running event, A*s (integral of I dt) */
+  uint32_t energy_n;           /* power readings that went into energy_j */
+  uint32_t curr_ms;            /* milliseconds with valid current readings (pump_on) */
+  uint32_t curr_n;             /* current readings that went into curr_as */
   ctrl_event_t ev;             /* the running event */
 } ctrl_t;
 
@@ -204,6 +230,10 @@ int ctrl_next_arm(const ctrl_t *C);
 /* A NASIM alarm in AUTO: CTRL_STARTED (the next arm, *ev filled, C->duty set),
  * CTRL_SKIPPED (*ev->skip says why, no arm used) or CTRL_IGNORED (not AUTO). */
 int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev);
+/* A scheduled spray block (/schedule.csv, ENABLE_BLOCKS 1) in AUTO: passes the exact same
+ * gates and protections, logs with origin = "scheduled", and does not advance block/pos. */
+int ctrl_scheduled(ctrl_t *C, int mode, const ctrl_in_t *in, uint8_t duty_pct,
+                   uint32_t duration_ms, ctrl_event_t *ev);
 /* Every loop pass. Returns 1 when the running event ended (done = the finished record:
  * time up, pump fault, no flow); C->duty is then 0. */
 int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done);
@@ -211,6 +241,12 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done);
 void ctrl_mark(ctrl_t *C, uint32_t now_ms);
 /* PUMP RESET: a person looked at the pump; the no-flow latch is cleared too. */
 void ctrl_clear_fault(ctrl_t *C);
+/* Water guard helpers: UTC day rollover check, today's litres (0 on a new UTC day),
+ * litre-cap active flag (1 iff pulses_per_l > 0 and max_l_day > 0), and tank refill reset. */
+void ctrl_sync_day(ctrl_t *C, uint32_t unix_s);
+float ctrl_litres_day(const ctrl_t *C, uint32_t unix_s, int have_time);
+int ctrl_litre_cap_active(const ctrl_t *C);
+void ctrl_reset_litres_day(ctrl_t *C);
 /* Ends the running event now with `why` (CTRL_END_*): 1 and the record, 0 if none ran. */
 int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done);
 /* Codes, as written in the events file: done, mode_change, operator_stop, reboot,

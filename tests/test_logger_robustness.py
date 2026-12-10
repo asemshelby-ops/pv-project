@@ -68,7 +68,7 @@ def test_exact_text_of_a_row():
     assert out.value.decode() == (
         "2026-11-25,07:02:03,45.0625,46.1250,47.5000,48.0000,49.9999,30.13,20.00,800,"
         "18.1236,5.0000,90.6172,NaN,0.123457,5,NaN,none,0,123456,32,"
-        "30.2500,31.5000,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,2,0,12.846,auto,17,3,41.25")
+        "30.2500,31.5000,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,2,0,12.846,auto,17,3,41.25,0")
     assert n == len(out.value)
     r.d, r.load_mode, r.sweep_id = 0.4612, b"hold", ls.T0_UNIX       # with the load fitted
     so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 400)
@@ -84,7 +84,7 @@ def test_a_row_with_nothing_measured_keeps_every_comma():
     out = ctypes.create_string_buffer(400)
     so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 400)
     assert out.value.decode() == (",,,,,,,,,,,,,NaN,,0,NaN,none,0,5000,31,"
-                                  ",,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,off,,,")   # no mode: off; no event; no T_encl
+                                  ",,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,off,,,,0")   # no mode: off; no event; no T_encl; probe_flag=0
     assert out.value.count(b",") == COMMAS
     assert so.pvlog_format_row(L, ctypes.byref(r), 0, 0, out, 40) == 0   # too small: refused
 

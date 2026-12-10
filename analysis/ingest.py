@@ -60,7 +60,7 @@ import pandas as pd
 import config
 from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
-                         LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS,
+                         LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS, LOGGER_V7_COLUMNS,
                          LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
@@ -116,7 +116,8 @@ def read_logger(src, calib=None):
     raw = raw.drop_duplicates().reset_index(drop=True)
     repeated = n_raw - len(raw)
     for c in (LOGGER_EXTRA_COLUMNS + LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS
-              + LOGGER_V4_COLUMNS + LOGGER_V5_COLUMNS + LOGGER_V6_COLUMNS):     # older blocks
+              + LOGGER_V4_COLUMNS + LOGGER_V5_COLUMNS + LOGGER_V6_COLUMNS
+              + LOGGER_V7_COLUMNS):     # older blocks
         if c not in raw:
             raw[c] = np.nan
     t_utc, source = _row_times(raw)
@@ -134,7 +135,7 @@ def read_logger(src, calib=None):
                                          "ctrl_mode"]):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     for c in ("sweep_id", "uptime_ms", "status", "sens_fail", *FAIL_COUNTER_COLUMNS,
-              "ring_rows", "ring_dropped", "cycle_ms", "event_id", "arm"):
+              "ring_rows", "ring_dropped", "cycle_ms", "event_id", "arm", "probe_flag"):
         df[c] = df[c].astype("Int64")              # whole numbers, <NA> where not recorded
     df["csv_version"] = df["csv_version"].astype("int64")
     _mask_sensor_sentinels(df)
@@ -153,7 +154,8 @@ def read_logger(src, calib=None):
     df["t_local"] = local.dt.tz_localize(None)
 
     in_window = (df["time"] >= config.DAY_START) & (df["time"] < config.DAY_END)
-    use = in_window & df[REQUIRED].notna().all(axis=1) & (df["time_source"] == "rtc")
+    probe_ok = df["probe_flag"].fillna(0) == 0
+    use = in_window & df[REQUIRED].notna().all(axis=1) & (df["time_source"] == "rtc") & probe_ok
     u = df[use]
     # rows the detector did not get between two usable rows: unusable ones and absent ones
     skipped = (u["t_utc"].diff().dt.total_seconds() / config.DT_S).round() - 1
@@ -225,9 +227,18 @@ def _row_times(raw):
     return t, source
 
 
+def drop_probe_flagged(df):
+    """Drop rows flagged by the firmware's DS18B20 probe cross-check (probe_flag != 0).
+    Older CSV v0..v6 files (missing or <NA> probe_flag) keep every row unchanged."""
+    if "probe_flag" not in df.columns:
+        return df.reset_index(drop=True)
+    ok = df["probe_flag"].fillna(0) == 0
+    return df[ok].reset_index(drop=True)
+
+
 def detector_frame(df):
-    """Only the rows a detector may see, in order."""
-    return df[df["segment"] >= 0].reset_index(drop=True)
+    """Only the rows a detector may see, in order (excludes probe-flagged rows)."""
+    return drop_probe_flagged(df[df["segment"] >= 0])
 
 
 def day_quality(df):
@@ -258,7 +269,11 @@ def read_markers(path):
     m["t_local"] = local.dt.tz_localize(None)
     m["date_local"] = local.dt.strftime("%Y-%m-%d")
     m["marker"] = m.groupby("date_local").cumcount() + 1
-    return m[["t_utc", "t_local", "date_local", "marker"]], no_time
+    cols = ["t_utc", "t_local", "date_local", "marker"]
+    for extra in ("code", "meaning"):
+        if extra in m.columns:
+            cols.append(extra)
+    return m[cols], no_time
 
 
 def join_logsheets(markers, sheet_dir):

@@ -78,7 +78,20 @@
 #include <Preferences.h>
 #include <pv_status.h>
 #include <pv_ctrl_logic.h>
+#include <pv_float_logic.h>
+#include <pv_marker_logic.h>
+#include <pv_probe_logic.h>
+#include <pv_sched_logic.h>
+#include <pv_selftest_logic.h>
 #include <pv_store_logic.h>
+#include <pv_wifi.h>
+#if HAS_WIFI
+#if __has_include("pv_secrets.h")
+#include "pv_secrets.h"
+#else
+#include "pv_secrets.example.h"
+#endif
+#endif
 
 extern "C" {  // export/c is C, compiled here through nasim_core.c / nasim_model.c
 #include "nasim.h"
@@ -137,9 +150,9 @@ static const uint8_t T_ROM[PVLOG_N_T][8] = {
 // pin and its 10 kOhm gate pull-down switches the pump off.
 static const uint32_t LOOP_WDT_MS = 30000;
 static const uint32_t HEALTH_EVERY = 360;     // rows between two "health" events (1 h)
-// Button presses: one file, one format (BRINGUP.md step 9).
+// Button presses: one file, one format (BRINGUP.md step 9; Part 4 appends code,meaning).
 static const char MARKERS_PATH[] = "/markers.csv";
-static const char MARKERS_HEADER[] = "date,time,millis";
+static const char MARKERS_HEADER[] = "date,time,millis,code,meaning";
 
 // ---- devices -----------------------------------------------------------------------------
 PvDs3231 rtc;
@@ -189,7 +202,17 @@ PvFlow flow;                      // read only with HAS_FLOW 1
 const char *PUMP_HEADER =
     "date,time,uptime_ms,pump_duty,pump_V,pump_I,pump_P,pump_state,flow_pulses,flow_Lmin";
 
-volatile uint32_t mark_ms = 0;    // last button press (ISR), 0 = none pending
+volatile uint32_t mark_ms = 0;    // last button press (ISR / decoder), 0 = none pending
+int mark_code = MARKER_NONE;      // decoded press code (1..4; Part 4)
+marker_dec_t marker_dec;          // GPIO27 multi-press / long-press decoder (pv_marker_logic.c)
+probe_check_t probe_check;        // 10-min DS18B20 panel probe cross-check (pv_probe_logic.c)
+sched_table_t sched;              // /schedule.csv spray blocks (pv_sched_logic.c, ENABLE_BLOCKS 1)
+uint32_t last_alarm_unix_s = 0;   // UTC of last detector alarm (status page)
+int32_t last_alarm_bits = 0;      // alarm bitmask of last detector alarm
+uint32_t wifi_sunset_day = 0;     // UTC day of last Telegram sunset summary
+uint32_t wifi_stats_day = 0;      // UTC day of skips/energy daily counters
+uint32_t wifi_skips_day = 0;
+float wifi_energy_j_day = 0.0f;
 
 // Millisecond UTC for marker rows. The DS3231 counts whole seconds, so the logger notes
 // millis() at the moment the RTC second changes: UTC second anchor_s began at anchor_ms.
@@ -210,6 +233,15 @@ const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; 
 // when the saved mode is one this build may not run (pv_ctrl_logic.c, ctrl_boot_mode).
 int ctrl_mode = CTRL_OFF;
 ctrl_t ctrl;                      // arms, randomization, the running event (pv_ctrl_logic.c)
+float_guard_t float_guard;        // tank low-level float switch debouncer (pv_float_logic.c)
+selftest_t selftest;              // daily 2 s pump self-test (pv_selftest_logic.c)
+uint32_t selftest_last_seq = 0;   // tracks pump.readSeq for fresh INA226 samples
+bool tankLow() { return HAS_FLOAT && float_guard.tank_low != 0; }
+
+void saveSelfTest() {
+  nvs.putUChar("st_fault", selftest.fault ? 1 : 0);
+  nvs.putUInt("st_day", selftest.last_day);
+}
 
 // The saved part of the controller goes to NVS whenever the logic changed it: at every event
 // start (the arm is used up BEFORE the pump runs) and end, and when the arms change.
@@ -252,7 +284,19 @@ bool romIsZero(const uint8_t *r) {
 }
 
 // What must go on while the logger waits for something (a DS18B20 conversion, the RTC edge).
+void pollMarker() {
+  if (!ENABLE_MARKER_CODES) return;
+  uint32_t ts = 0;
+  const int code = marker_update(&marker_dec, digitalRead(pins::MARKER_BUTTON) == LOW ? 1 : 0,
+                                 millis(), &ts);
+  if (code != MARKER_NONE) {
+    mark_code = code;
+    mark_ms = ts ? ts : 1u;
+  }
+}
+
 void background() {
+  pollMarker();
   if (ENABLE_PUMP) {
     pump.service();
     pump_ran |= pump.P.d > 0.0f;
@@ -275,6 +319,7 @@ float batteryVolts() {
 }
 void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms);
 void ctrlAlarm(const pvlog_row_t &row, float score);
+void ctrlScheduled(const pvlog_row_t &row, const sched_entry_t &se);
 
 // ---- the driver table of pv_log_logic.c: each function is one bounded driver call -------------
 // Longest time each can take is listed in docs/paper/13-logger-robustness.md, section 2.
@@ -494,6 +539,29 @@ void sample(uint32_t n) {
   at(AT_BATTERY);
   row.bat_v = batteryVolts();
   row.t_encl = rtc.ok() ? rtc.temperatureC : NAN;
+  // Part 5: 10-min DS18B20 panel probe cross-check (never drops raw data in firmware).
+  {
+    const uint32_t now_s = row.have_time ? row.unix_s : (row.uptime_ms / 1000u);
+    const uint32_t changed = probe_update(&probe_check, now_s, row.t);
+    row.probe_flag = probe_check.flags;
+    if (changed) {
+      for (int k = 0; k < PROBE_N_PANEL; k++) {
+        char ptext[112];
+        if (changed & PROBE_DEV_BIT(k)) {
+          const bool set = (probe_check.flags & PROBE_DEV_BIT(k)) != 0u;
+          snprintf(ptext, sizeof(ptext), "T%d deviation %s (T=%.2f C; med=%.2f C)", k + 1,
+                   set ? "FAULT" : "cleared", (double)row.t[k], (double)probe_check.last_median);
+          pvlog_event(&plog, set ? "probe_fault" : "probe_ok", ptext);
+        }
+        if (changed & PROBE_STUCK_BIT(k)) {
+          const bool set = (probe_check.flags & PROBE_STUCK_BIT(k)) != 0u;
+          snprintf(ptext, sizeof(ptext), "T%d stuck %s (T=%.4f C; med=%.2f C)", k + 1,
+                   set ? "FAULT" : "cleared", (double)row.t[k], (double)probe_check.last_median);
+          pvlog_event(&plog, set ? "probe_fault" : "probe_ok", ptext);
+        }
+      }
+    }
+  }
   background();
   watchI2C(row.sens_fail);
 
@@ -552,10 +620,61 @@ void sample(uint32_t n) {
   row.load_mode = loadModeText(load_mode);
   row.ctrl_mode = ctrl_mode_text(ctrl_mode);
   if (alarm & NASIM_ALARM_NASIM) ctrlAlarm(row, (float)p);  // acts only in CTRL AUTO
+  if (ENABLE_BLOCKS && ENABLE_PUMP && ctrl_mode == CTRL_AUTO && row.have_time &&
+      !ctrl.active && !selftest.active) {
+    sched_entry_t se = {};
+    if (sched_due(&sched, row.unix_s, SCHED_GRACE_S, &se)) ctrlScheduled(row, se);
+  }
+  if (ENABLE_PUMP && ENABLE_PUMP_SELFTEST && !ctrl.active && !selftest.active) {
+    if (selftest_maybe_start(&selftest, ctrl_mode, ctrl.active ? 1 : 0, row.have_time,
+                             row.unix_s, tankLow() ? 1 : 0, row.bat_v, pumpFault() ? 1 : 0,
+                             (HAS_FLOW && flow.ok()) ? 1 : 0, flowCount(), millis())) {
+      selftest_last_seq = pump.readSeq;
+      saveSelfTest();
+      pvlog_event(&plog, "pump_selftest", "daily 2 s self-test started at 100 % duty");
+      pumpLog("daily self-test started (2 s at 100 %)");
+      pump.request(1.0f);  // through normal pump driver: soft start + trips active
+    }
+  }
   row.event_id = ctrl.active ? ctrl.ev.id : 0;  // the trigger row already carries its event
   row.arm = ctrl.active ? ctrl.ev.arm : -1;
   row.p = p;
   row.alarm = alarm;
+  if (alarm && row.have_time) {
+    last_alarm_unix_s = row.unix_s;
+    last_alarm_bits = alarm;
+  }
+  if (HAS_WIFI) {
+    if (row.have_time && (row.unix_s / 86400u) != wifi_stats_day) {
+      wifi_stats_day = row.unix_s / 86400u;
+      wifi_skips_day = 0;
+      wifi_energy_j_day = 0.0f;
+    }
+    wifi_status_t wst = {};
+    wst.t_mod_c = rowPanelMeanT(row);
+    wst.irradiance_wm2 = row.g;
+    wst.bat_v = row.bat_v;
+    wst.last_alarm_unix_s = last_alarm_unix_s;
+    wst.last_alarm_bits = last_alarm_bits;
+    wst.tank_low = HAS_FLOAT ? (float_guard.tank_low ? 1 : 0) : -1;
+    wst.ctrl_mode = ctrl_mode;
+    const bool same_day = !row.have_time || (row.unix_s / 86400u) == ctrl.s.day;
+    wst.events_day = same_day ? ctrl.s.events_day : 0u;
+    wst.spray_s_day = same_day ? (ctrl.s.spray_ms_day / 1000u) : 0u;
+    wst.litres_day = ctrl_litres_day(&ctrl, row.unix_s, row.have_time);
+    wst.probe_flag = row.probe_flag;
+    wst.uptime_s = row.uptime_ms / 1000u;
+    pvWifiSetStatus(wst, ENABLE_PUMP && pump.P.d > 0.0f ? 1 : 0);
+    if (wifi_sunset_due(&wifi_sunset_day, row.have_time, row.unix_s, WIFI_SUNSET_UTC_MIN)) {
+      char dstr[16], smsg[TG_MSG_MAX];
+      snprintf(dstr, sizeof(dstr), "%04u-%02u-%02u", t.year(), t.month(), t.day());
+      if (tg_fmt_summary(dstr, wst.events_day, wst.spray_s_day, wst.litres_day,
+                         wifi_energy_j_day, wifi_skips_day, float_guard.tank_low, HAS_FLOAT,
+                         smsg, sizeof(smsg)) > 0) {
+        pvWifiEnqueueTelegram(smsg);
+      }
+    }
+  }
 #if HAS_ANEMOMETER
 #error "HAS_ANEMOMETER 1: no anemometer driver exists yet (pv_log_logic.c writes wind = NaN)"
 #endif
@@ -619,19 +738,18 @@ bool utcOf(uint32_t ms, uint32_t &unix_s, unsigned &milli) {
   return true;
 }
 
-// One row in /markers.csv: UTC date, UTC time with milliseconds, and millis() of the event.
-// what: nullptr = a button press, or a short name that goes to Serial only (the file format
-// is the same for all).
-void writeMarker(uint32_t ms, const char *what) {
-  char line[64];
+// One row in /markers.csv: UTC date, UTC time with milliseconds, millis, code, meaning.
+void writeMarker(uint32_t ms, int code, const char *what) {
+  char line[96];
   uint32_t unix_s;
   unsigned milli;
+  const char *meaning = marker_code_text(code);
   if (utcOf(ms, unix_s, milli)) {
     const DateTime t(unix_s);
-    snprintf(line, sizeof(line), "%04u-%02u-%02u,%02u:%02u:%02u.%03u,%lu", t.year(), t.month(),
-             t.day(), t.hour(), t.minute(), t.second(), milli, (unsigned long)ms);
+    snprintf(line, sizeof(line), "%04u-%02u-%02u,%02u:%02u:%02u.%03u,%lu,%d,%s", t.year(), t.month(),
+             t.day(), t.hour(), t.minute(), t.second(), milli, (unsigned long)ms, code, meaning);
   } else {
-    snprintf(line, sizeof(line), ",,%lu", (unsigned long)ms);
+    snprintf(line, sizeof(line), ",,%lu,%d,%s", (unsigned long)ms, code, meaning);
   }
   if (what) Serial.printf("# marker (%s): %s\n", what, line);
   else Serial.printf("# marker: %s\n", line);
@@ -643,11 +761,21 @@ void writeMarker(uint32_t ms, const char *what) {
 
 void logMarker() {
   uint32_t ms = mark_ms;
+  int code = ENABLE_MARKER_CODES ? mark_code : MARKER_SHADE_ON;
   mark_ms = 0;
-  writeMarker(ms, nullptr);
-  if (ctrl_mode == CTRL_AUTO) {  // in AUTO the button also says: a controlled spike starts
-    ctrl_mark(&ctrl, ms);
-    pvlog_event(&plog, "ctrl_mark", "marker in AUTO: the next alarm is a controlled spike");
+  mark_code = MARKER_NONE;
+  writeMarker(ms, code, marker_code_text(code));
+  if (code == MARKER_TANK_REFILLED) {
+    ctrl_reset_litres_day(&ctrl);
+    saveCtrl();
+    pvlog_event(&plog, "tank_refilled", "marker 2-short: daily litre counter reset to 0.000 L");
+  } else if (code == MARKER_SHADE_ON) {
+    if (ctrl_mode == CTRL_AUTO) {  // in AUTO shade_cloth_on tags the next alarm as controlled
+      ctrl_mark(&ctrl, ms);
+      pvlog_event(&plog, "ctrl_mark", "marker shade_cloth_on in AUTO: the next alarm is a controlled spike");
+    }
+  } else if (code == MARKER_PANEL_CLEANED || code == MARKER_SHADE_OFF) {
+    pvlog_event(&plog, "marker_code", marker_code_text(code));
   }
 }
 
@@ -690,10 +818,35 @@ void ctrlEndEvent(const ctrl_event_t &e) {
            ctrl_end_text(e.end), (unsigned)e.pct, e.sprayed_ms / 1000.0);
   pvlog_event(&plog, "ctrl_event", text);
   pumpLog(text);
+  if (HAS_WIFI) {
+    if (!isnan(e.pump_j) && e.pump_j > 0.0f) wifi_energy_j_day += e.pump_j;
+    char utc[24] = "", msg[TG_MSG_MAX];
+    if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+    if (tg_fmt_event(&e, utc, FLOW_PULSES_PER_L, msg, sizeof(msg)) > 0)
+      pvWifiEnqueueTelegram(msg);
+  }
 }
 
-bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok(); }
+void wifiFaultAlert(const char *kind, const char *detail) {
+  if (!HAS_WIFI) return;
+  char utc[24] = "", msg[TG_MSG_MAX];
+  uint32_t unix_s = 0;
+  if (pvlog_time_at(&plog, millis(), &unix_s)) pvlog_utc_text(unix_s, utc, sizeof(utc));
+  if (tg_fmt_fault(kind, detail, utc, msg, sizeof(msg)) > 0)
+    pvWifiEnqueueTelegram(msg);
+}
+
+bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault != 0; }
 uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
+
+float rowPanelMeanT(const pvlog_row_t &row) {
+  float sum = 0.0f;
+  for (int k = 0; k < 5; k++) {
+    if (isnan(row.t[k])) return NAN;
+    sum += row.t[k];
+  }
+  return sum / 5.0f;
+}
 
 // A NASIM alarm at a row: in AUTO the next arm starts, or the alarm is logged as skipped with
 // the first gate that failed (pv_ctrl_logic.c). The gates use this row's readings.
@@ -705,9 +858,12 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
   in.score = score;
   in.g = row.g;
   in.bat_v = row.bat_v;
+  in.t_mod = rowPanelMeanT(row);
+  in.ta = row.ta;
   in.pump_fault = ENABLE_PUMP ? pumpFault() : 1;
   in.flow_ok = HAS_FLOW && flow.ok();
   in.flow_pulses = flowCount();
+  in.tank_low = tankLow();
   ctrl_event_t e;
   const int r = ctrl_alarm(&ctrl, ctrl_mode, &in, &e);
   saveCtrl();  // the arm is used up in NVS before the pump is asked to run
@@ -725,8 +881,83 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
              e.controlled ? "controlled" : "natural", ctrl_skip_text(e.skip), (double)score,
              (double)e.g, (double)e.bat_v);
     pvlog_event(&plog, "ctrl_skip", text);
+    if (e.skip == CTRL_SKIP_TANK_LOW)
+      pvlog_event(&plog, "TANK_LOW", "alarm skipped: tank low (GPIO39)");
     ctrlEventsLine(e);
+    if (HAS_WIFI) {
+      wifi_skips_day++;
+      char utc[24] = "", msg[TG_MSG_MAX];
+      if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+      if (tg_fmt_skip(&e, utc, msg, sizeof(msg)) > 0) pvWifiEnqueueTelegram(msg);
+    }
   }
+}
+
+// A scheduled spray block (/schedule.csv, ENABLE_BLOCKS 1): passes the exact same gates and
+// protections as a natural spike event, logged with origin = "scheduled".
+void ctrlScheduled(const pvlog_row_t &row, const sched_entry_t &se) {
+  ctrl_in_t in = {};
+  in.now_ms = millis();
+  in.have_time = row.have_time;
+  in.unix_s = row.unix_s;
+  in.score = NAN;
+  in.g = row.g;
+  in.bat_v = row.bat_v;
+  in.t_mod = rowPanelMeanT(row);
+  in.ta = row.ta;
+  in.pump_fault = ENABLE_PUMP ? pumpFault() : 1;
+  in.flow_ok = HAS_FLOW && flow.ok();
+  in.flow_pulses = flowCount();
+  in.tank_low = tankLow();
+  ctrl_event_t e;
+  const int r = ctrl_scheduled(&ctrl, ctrl_mode, &in, se.duty_pct, se.duration_s * 1000u, &e);
+  saveCtrl();
+  char text[128];
+  if (r == CTRL_STARTED) {
+    snprintf(text, sizeof(text), "id %lu start (scheduled): duty %u %% for %lu s",
+             (unsigned long)e.id, (unsigned)e.pct, (unsigned long)se.duration_s);
+    pvlog_event(&plog, "ctrl_event", text);
+    pumpLog(text);
+    if (ENABLE_BLOCKS && ENABLE_PUMP && ctrl.duty > 0.0f) pump.request(ctrl.duty);
+  } else if (r == CTRL_SKIPPED) {
+    snprintf(text, sizeof(text), "scheduled block skipped: %s; duty %u %%",
+             ctrl_skip_text(e.skip), (unsigned)se.duty_pct);
+    pvlog_event(&plog, "ctrl_skip", text);
+    if (e.skip == CTRL_SKIP_TANK_LOW)
+      pvlog_event(&plog, "TANK_LOW", "scheduled block skipped: tank low (GPIO39)");
+    ctrlEventsLine(e);
+    if (HAS_WIFI) {
+      wifi_skips_day++;
+      char utc[24] = "", msg[TG_MSG_MAX];
+      if (e.unix_s) pvlog_utc_text(e.unix_s, utc, sizeof(utc));
+      if (tg_fmt_skip(&e, utc, msg, sizeof(msg)) > 0) pvWifiEnqueueTelegram(msg);
+    }
+  }
+}
+
+// Read /schedule.csv from SD into `sched` (used only with ENABLE_BLOCKS 1).
+void loadSchedule() {
+  sched_init(&sched);
+  if (!ENABLE_BLOCKS) return;
+  if (!sd.ok()) {
+    Serial.println("# schedule: SD not mounted, 0 blocks loaded");
+    return;
+  }
+  File f = SD.open(SCHED_PATH, FILE_READ);
+  if (!f) {
+    Serial.println("# schedule: /schedule.csv not found, 0 blocks loaded");
+    return;
+  }
+  static char buf[2048];
+  const size_t n = f.readBytes(buf, sizeof(buf) - 1);
+  buf[n] = '\0';
+  f.close();
+  sched_parse_text(&sched, buf, SCHED_MAX_BLOCK_MIN);
+  char text[96];
+  snprintf(text, sizeof(text), "loaded %lu blocks from %s (%lu bad lines)",
+           (unsigned long)sched.count, SCHED_PATH, (unsigned long)sched.bad_lines);
+  pvlog_event(&plog, "schedule", text);
+  Serial.printf("# schedule: %s\n", text);
 }
 
 // Every loop pass (ENABLE_PUMP 1): the running event's clock, the pump-fault and no-flow
@@ -737,13 +968,54 @@ void ctrlLoop() {
   t.pump_on = pump.P.d > 0.0f;
   t.pump_fault = pump.P.state == PUMP_TRIP;
   t.flow_pulses = flowCount();
-  t.pump_w = pump.powerW;  // the last reading of the pump INA226, NaN until one
+  t.pump_w = pump.powerW;  // fallback W if V/I not yet read
+  t.pump_v = pump.busV;    // INA226 bus voltage for V*I J integration
+  t.pump_i = pump.currentA; // INA226 current for V*I J and mean_pump_I
+  t.tank_low = tankLow();
   ctrl_event_t e;
   if (ctrl_service(&ctrl, &t, &e)) {
     pump.off();
     ctrlEndEvent(e);
   }
   saveCtrl();
+}
+
+// Every loop pass (ENABLE_PUMP && ENABLE_PUMP_SELFTEST): sample fresh INA226 current readings
+// and classify once the 2 s run finishes (or trips). Fail latches PUMP_FAULT until PUMP RESET.
+void selftestLoop() {
+  if (!selftest.active) return;
+  const uint32_t now = millis();
+  if (pump.readSeq != selftest_last_seq) {
+    selftest_last_seq = pump.readSeq;
+    selftest_sample(&selftest, now, pump.currentA, !isnan(pump.currentA) ? 1 : 0);
+  }
+  selftest_out_t out = {};
+  const int r = selftest_service(&selftest, now, flowCount(), pump.P.state == PUMP_TRIP ? 1 : 0,
+                                 pump.P.trip_reason, tankLow() ? 1 : 0, &out);
+  if (r == 0) return;
+  pump.off();
+  if (r < 0) {
+    pvlog_event(&plog, "pump_selftest", "aborted: TANK_LOW");
+    pumpLog("selftest aborted: TANK_LOW");
+    return;
+  }
+  saveSelfTest();
+  char text[128];
+  snprintf(text, sizeof(text), "%s; med_I=%.3f A; flow=%.2f L/min; pulses=%lu; run=%lu ms",
+           selftest_result_text(out.result), (double)out.median_i_a, (double)out.flow_lmin,
+           (unsigned long)out.pulses, (unsigned long)out.run_ms);
+  pvlog_event(&plog, "pump_selftest", text);
+  pumpLog(text);
+  if (out.result != SELFTEST_PASS) {
+    char ftext[128];
+    snprintf(ftext, sizeof(ftext),
+             "selftest %s (med_I=%.3f A; flow=%.2f L/min; pulses=%lu): AUTO blocked until PUMP RESET",
+             selftest_result_text(out.result), (double)out.median_i_a, (double)out.flow_lmin,
+             (unsigned long)out.pulses);
+    pvlog_event(&plog, "PUMP_FAULT", ftext);
+    pumpLog(ftext);
+    wifiFaultAlert("PUMP_FAULT", ftext);
+  }
 }
 
 // Ends a running event early (mode change, operator) and stops the pump.
@@ -805,16 +1077,22 @@ void pumpCommand(const char *c) {
   while (*c == ' ') c++;
   char text[96];
   if (!*c) {
-    Serial.printf("# pump: %s, duty %.0f %%, %.2f V, %.3f A, trip: %s; INA226 %s\n",
+    Serial.printf("# pump: %s, duty %.0f %%, %.2f V, %.3f A, trip: %s; selftest: %s; INA226 %s\n",
                   pump_state_text(pump.P.state), 100.0 * pump.P.d, pump.busV, pump.currentA,
-                  pump_trip_text(pump.P.trip_reason), pump_ina.statusText());
+                  pump_trip_text(pump.P.trip_reason),
+                  selftest.fault ? "FAULT (PUMP RESET)" :
+                  selftest.last_result ? selftest_result_text(selftest.last_result) : "none",
+                  pump_ina.statusText());
   } else if (!strcmp(c, "OFF")) {
     ctrlAbort(CTRL_END_OPERATOR);  // an AUTO event ends here too (nothing if none runs)
+    selftest_abort(&selftest);
     pump.off();
     pumpLog("command PUMP OFF");
   } else if (!strcmp(c, "RESET")) {
     pump.clear();
     ctrl_clear_fault(&ctrl);  // the controller's no-flow latch too
+    selftest_clear_fault(&selftest);
+    saveSelfTest();
     pumpLog("command PUMP RESET");
   } else if (isdigit((unsigned char)*c)) {
     const float d = constrain(atol(c), 0L, 100L) / 100.0f;
@@ -823,6 +1101,8 @@ void pumpCommand(const char *c) {
                     ctrl_mode_text(ctrl_mode));
     } else if (pump.P.state == PUMP_TRIP) {
       Serial.println("# pump: tripped. Find the cause, then PUMP RESET");
+    } else if (d > 0.0f && tankLow()) {
+      Serial.println("# pump: refused, tank low (TANK_LOW)");
     } else if (d > 0.0f && d < PUMP_D_MIN) {
       Serial.printf("# pump: refused, below the lowest running duty (%.0f %%)\n", 100.0 * PUMP_D_MIN);
     } else {
@@ -846,6 +1126,7 @@ void pumpLoop() {
     snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET",
              pump_trip_text(P.trip_reason), P.i_last);
     pumpLog(text);
+    wifiFaultAlert("PUMP_FAULT", text);
   } else if (P.state != PUMP_RUN || state != PUMP_RAMP) {  // ramp -> run is not worth a line
     snprintf(text, sizeof(text), "%s -> %s (request %.0f %%)", pump_state_text(state),
              pump_state_text(P.state), 100.0 * P.d_req);
@@ -962,6 +1243,7 @@ void ctrlCommand(const char *c) {
   }
   if (ENABLE_PUMP && want != ctrl_mode) {
     ctrlAbort(CTRL_END_MODE);
+    selftest_abort(&selftest);
     pump.off();
     pumpLog("pump stopped: ctrl mode change");
   }
@@ -970,19 +1252,67 @@ void ctrlCommand(const char *c) {
   snprintf(text, sizeof(text), "%s -> %s (command)%s", ctrl_mode_text(ctrl_mode),
            ctrl_mode_text(want), saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
   ctrl_mode = want;
+  pvWifiSetCtrlMode(ctrl_mode, ENABLE_PUMP && pump.P.d > 0.0f ? 1 : 0);
   pvlog_event(&plog, "ctrl_mode", text);
   Serial.printf("# ctrl mode: %s\n", text);
 }
 
-// One typed line. ROMS, LOAD and CTRL in every build; PUMP only with ENABLE_PUMP 1.
+// Poll the tank float switch (HAS_FLOAT 1). A debounced OK -> LOW transition logs TANK_LOW
+// and stops a manual pump run (AUTO events are stopped by ctrlLoop() with end = tank_low).
+void floatLoop() {
+  if (!HAS_FLOAT) return;
+  const int tr = float_update(&float_guard, digitalRead(pins::FLOAT_SWITCH), millis());
+  if (tr > 0) {
+    pvlog_event(&plog, "TANK_LOW", "float switch low on GPIO39 (debounced)");
+    wifiFaultAlert("TANK_LOW", "float switch low on GPIO39 (debounced)");
+    if (ENABLE_PUMP && !ctrl.active && pump.P.d > 0.0f) {
+      pump.off();
+      pumpLog("pump stopped: TANK_LOW");
+    }
+  } else if (tr < 0) {
+    pvlog_event(&plog, "tank_ok", "float switch recovered on GPIO39 (debounced)");
+  }
+}
+
+// WATER: print today's integrated litres, cap status, and tank float-switch state.
+void waterCommand() {
+  uint32_t unix_s = 0;
+  const int have_time = pvlog_time_at(&plog, millis(), &unix_s);
+  const float l_day = ctrl_litres_day(&ctrl, unix_s, have_time);
+  const uint32_t spray_ms = (have_time && (unix_s / 86400u) != ctrl.s.day) ? 0u : ctrl.s.spray_ms_day;
+  const char *tank_str = HAS_FLOAT ? (float_guard.tank_low ? "LOW" : "OK") : "disabled (HAS_FLOAT 0)";
+  if (ctrl_litre_cap_active(&ctrl)) {
+    Serial.printf("# water: today %.3f / %.2f L (spray %.1f / %lu s); tank: %s\n",
+                  (double)l_day, (double)ctrl.cfg.max_l_day, spray_ms / 1000.0,
+                  (unsigned long)ctrl.cfg.max_spray_s_day, tank_str);
+  } else {
+    Serial.printf("# water: today %.3f L (litre cap OFF: %s; spray %.1f / %lu s); tank: %s\n",
+                  (double)l_day,
+                  ENABLE_WATER_GUARD ? "FLOW_PULSES_PER_L=0" : "ENABLE_WATER_GUARD=0",
+                  spray_ms / 1000.0, (unsigned long)ctrl.cfg.max_spray_s_day, tank_str);
+  }
+}
+
+// SCHED: print schedule status (and reload /schedule.csv when ENABLE_BLOCKS 1).
+void schedCommand() {
+  if (!ENABLE_BLOCKS) {
+    Serial.println("# schedule: disabled (ENABLE_BLOCKS 0)");
+    return;
+  }
+  loadSchedule();
+}
+
+// One typed line. ROMS, LOAD, CTRL, ARMS, WATER and SCHED in every build; PUMP only with ENABLE_PUMP 1.
 void command(const char *c) {
   if (!strcmp(c, "ROMS")) romsCommand();
   else if (!strncmp(c, "LOAD", 4)) loadCommand(c + 4);
   else if (!strncmp(c, "CTRL", 4)) ctrlCommand(c + 4);
   else if (!strncmp(c, "ARMS", 4)) armsCommand(c + 4);
+  else if (!strcmp(c, "WATER")) waterCommand();
+  else if (!strcmp(c, "SCHED")) schedCommand();
   else if (ENABLE_PUMP && !strncmp(c, "PUMP", 4)) pumpCommand(c + 4);
   else Serial.printf("# commands: ROMS (the T_ROM block to paste, from a bus scan) | LOAD C | "
-                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL | ARMS <p1> <p2> .. | ARMS%s\n",
+                     "LOAD R | LOAD | CTRL OFF | CTRL MANUAL | CTRL AUTO | CTRL | ARMS <p1> <p2> .. | ARMS | WATER | SCHED%s\n",
                      ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
@@ -1052,7 +1382,20 @@ void setup() {
   if (esp_task_wdt_reconfigure(&wdt) != ESP_OK) esp_task_wdt_init(&wdt);
   enableLoopWDT();
   pinMode(pins::MARKER_BUTTON, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(pins::MARKER_BUTTON), onMarker, FALLING);
+  {
+    const marker_cfg_t mcfg = {MARKER_DEBOUNCE_MS, MARKER_MIN_PRESS_MS, MARKER_WINDOW_MS,
+                               MARKER_LONG_MS};
+    marker_init(&marker_dec, &mcfg, digitalRead(pins::MARKER_BUTTON) == LOW ? 1 : 0, millis());
+  }
+  if (!ENABLE_MARKER_CODES)
+    attachInterrupt(digitalPinToInterrupt(pins::MARKER_BUTTON), onMarker, FALLING);
+  {
+    const uint32_t fault_checks = (PROBE_CHECK_S > 0u) ? (PROBE_FAULT_MIN * 60u / PROBE_CHECK_S) : 3u;
+    const probe_cfg_t pcfg = {ENABLE_PROBE_CHECK, PROBE_CHECK_S, fault_checks, PROBE_DEV_MAX_C,
+                              PROBE_LSB_C, PROBE_MEDIAN_MOVE_C};
+    probe_init(&probe_check, &pcfg);
+  }
+  sched_init(&sched);
   Wire.begin(pins::I2C_SDA, pins::I2C_SCL, I2C_CLOCK_HZ);
   Wire.setTimeOut(I2C_TIMEOUT_MS);  // no I2C transaction may take longer than this
   pvlog_cfg_t cfg = {};
@@ -1072,10 +1415,23 @@ void setup() {
     pvlog_event(&plog, "load_mode", text);
     // The controller's design (arms, seed, block, position): the saved one, or a new design
     // with the default arms and a new seed. An event the reset cut short is reported once.
-    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u, PUMP_D_MIN, HAS_FLOW, CTRL_LOCKOUT_MIN * 60u,
-                             CTRL_G_MIN, CTRL_BAT_MIN_V, CTRL_MAX_EVENTS_DAY,
-                             CTRL_MAX_SPRAY_S_DAY, CTRL_FLOW_CHECK_S * 1000u,
-                             CTRL_MARK_VALID_MIN * 60000u};
+    const ctrl_cfg_t ccfg = {CTRL_SPRAY_S * 1000u,
+                             PUMP_D_MIN,
+                             HAS_FLOW,
+                             CTRL_LOCKOUT_MIN * 60u,
+                             CTRL_G_MIN,
+                             CTRL_BAT_MIN_V,
+                             CTRL_MAX_EVENTS_DAY,
+                             CTRL_MAX_SPRAY_S_DAY,
+                             ENABLE_WATER_GUARD ? CTRL_MAX_L_DAY : 0.0f,
+                             FLOW_PULSES_PER_L,
+                             CTRL_FLOW_CHECK_S * 1000u,
+                             CTRL_MARK_VALID_MIN * 60000u,
+                             ENABLE_WASHOUT,
+                             WASHOUT_MIN_LOCKOUT_MIN * 60u,
+                             WASHOUT_MAX_LOCKOUT_MIN * 60u,
+                             WASHOUT_DT_C,
+                             WASHOUT_U_EFF};
     ctrl_init(&ctrl, &ccfg);
     ctrl_saved_t blob;
     const bool loaded = nvs_ok && nvs.getBytes("ctrl_state", &blob, sizeof(blob)) == sizeof(blob) &&
@@ -1088,6 +1444,23 @@ void setup() {
       snprintf(itext, sizeof(itext), "id %lu end: reboot (cut short by the reset)",
                (unsigned long)ctrl.interrupted);
       pvlog_event(&plog, "ctrl_event", itext);
+    }
+    const selftest_cfg_t stcfg = {ENABLE_PUMP_SELFTEST,
+                                  SELFTEST_UTC_MIN,
+                                  SELFTEST_WINDOW_MIN,
+                                  SELFTEST_RUN_MS,
+                                  SELFTEST_SETTLE_MS,
+                                  SELFTEST_I_LOW_A,
+                                  SELFTEST_I_HIGH_A,
+                                  SELFTEST_FLOW_MIN_LMIN,
+                                  SELFTEST_MIN_PULSES,
+                                  FLOW_PULSES_PER_L,
+                                  CTRL_BAT_MIN_V};
+    selftest_init(&selftest, &stcfg);
+    if (nvs_ok) {
+      selftest_restore(&selftest, nvs.getUChar("st_fault", 0), nvs.getUInt("st_day", 0));
+      if (selftest.fault)
+        pvlog_event(&plog, "PUMP_FAULT", "self-test fault restored from NVS: AUTO blocked until PUMP RESET");
     }
     // The control mode saved before the reset: kept if this build may run it (and, for AUTO,
     // if the arms allow it), else OFF.
@@ -1132,6 +1505,7 @@ void setup() {
   pvstore_init(&store, pvlog_file_head(), PVLOG_EVENTS_HEADER, MARKERS_HEADER);
   pvstore_set_header(&store, PVK_CTRL, ctrl_events_header());
   pvstore_begin(&store, &SIO);
+  if (ENABLE_BLOCKS) loadSchedule();
   if (ctrl.interrupted) ctrlEventsLine(ctrl.cut);  // the event the reset cut short (end = reboot)
   feedLoopWDT();
   reportRomScan();
@@ -1153,6 +1527,44 @@ void setup() {
                   flow.detail()[0] ? ", " : "", flow.detail(),
                   FLOW_PULSES_PER_L > 0 ? "calibrated" : "NOT calibrated: raw pulses only");
   }
+  if (ENABLE_WATER_GUARD) {
+    char wtext[128];
+    if (ctrl_litre_cap_active(&ctrl)) {
+      snprintf(wtext, sizeof(wtext), "litre cap %.2f L/day active (FLOW_PULSES_PER_L %.1f); "
+               "spray-s cap %lu s/day", (double)CTRL_MAX_L_DAY, (double)FLOW_PULSES_PER_L,
+               (unsigned long)CTRL_MAX_SPRAY_S_DAY);
+    } else {
+      snprintf(wtext, sizeof(wtext), "FLOW_PULSES_PER_L is 0 (uncalibrated): litre cap %.2f L "
+               "DISABLED; falling back to spray-seconds cap (%lu s/day)",
+               (double)CTRL_MAX_L_DAY, (unsigned long)CTRL_MAX_SPRAY_S_DAY);
+    }
+    pvlog_event(&plog, "water_guard", wtext);
+    Serial.printf("# water guard: %s\n", wtext);
+  }
+  if (HAS_FLOAT) {
+    pinMode(pins::FLOAT_SWITCH, INPUT);
+    float_init(&float_guard, FLOAT_DEBOUNCE_MS, FLOAT_LOW_LEVEL,
+               digitalRead(pins::FLOAT_SWITCH), millis());
+    Serial.printf("# float switch on GPIO%d (external pull-up required): %s (debounce %lu ms)\n",
+                  pins::FLOAT_SWITCH, float_guard.tank_low ? "LOW" : "OK",
+                  (unsigned long)FLOAT_DEBOUNCE_MS);
+    if (float_guard.tank_low) {
+      pvlog_event(&plog, "TANK_LOW", "float switch low at boot (GPIO39)");
+      wifiFaultAlert("TANK_LOW", "float switch low at boot (GPIO39)");
+    }
+  } else {
+    float_init(&float_guard, FLOAT_DEBOUNCE_MS, FLOAT_LOW_LEVEL, !FLOAT_LOW_LEVEL, millis());
+    Serial.println("# float switch: disabled (HAS_FLOAT 0)");
+  }
+#if HAS_WIFI
+  {
+    const PvWifiCreds creds = {PV_WIFI_SSID, PV_WIFI_PASS, PV_TG_BOT_TOKEN, PV_TG_CHAT_ID,
+                               PV_OTA_HOSTNAME, PV_OTA_PASSWORD};
+    pvWifiBegin(creds);
+    Serial.printf("# wifi: background task started (core 0); OTA in CTRL OFF only; SSID %s\n",
+                  PV_WIFI_SSID[0] ? "set" : "EMPTY (copy pv_secrets.example.h -> pv_secrets.h)");
+  }
+#endif
   Serial.printf("# ctrl mode: %s (CTRL OFF | CTRL MANUAL | CTRL AUTO; PROPOSAL, default OFF)\n",
                 ctrl_mode_text(ctrl_mode));
   Serial.println("# type ROMS for the T_ROM block to paste (bus scan, temperatures)");
@@ -1167,8 +1579,11 @@ void setup() {
 void loop() {
   static uint32_t next = millis();
   static uint32_t n = 0;
+  pollMarker();
   if (mark_ms) logMarker();
   readCommands();
+  pvWifiConfirmOtaIfReady(millis());
+  if (HAS_FLOAT) floatLoop();
   if (ENABLE_PUMP) {
     at(AT_PUMP);
     pumpLoop();                             // soft start and protection, every pass
@@ -1177,6 +1592,7 @@ void loop() {
   if (ENABLE_PUMP) {
     at(AT_PUMP);
     ctrlLoop();                             // the running AUTO event's clock
+    if (ENABLE_PUMP_SELFTEST) selftestLoop();
     at(AT_IDLE);
   }
   if ((int32_t)(millis() - next) < 0) return;

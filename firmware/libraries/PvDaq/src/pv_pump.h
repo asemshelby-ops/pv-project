@@ -34,6 +34,7 @@ class PvPump {
   pump_t P;             // state: P.state, P.d, P.trip_reason, P.i_last (pv_pump_logic.h)
   // Last good reading taken while the pump ran (NaN: none since it last started).
   float busV = NAN, currentA = NAN, powerW = NAN;
+  uint32_t readSeq = 0;  // increments on every fresh good INA226 reading
 
  private:
   void write();

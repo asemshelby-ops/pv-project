@@ -28,12 +28,12 @@ def sample_days():
 
 
 def test_firmware_csv_v6_formats_t_encl_and_leaves_nan_empty():
-    assert LOGGER_CSV_VERSION == 6 and LOGGER_V6_COLUMNS == ["T_encl"]
+    assert LOGGER_CSV_VERSION >= 6 and LOGGER_V6_COLUMNS == ["T_encl"]
     ls = _logger_sim()
     sim = ls.Sim()
     header = sim.header().split(",")
-    assert len(header) == LOGGER_N_COLUMNS == 46
-    assert header[-1] == "T_encl"
+    assert len(header) == LOGGER_N_COLUMNS == 47
+    assert header[-2:] == ["T_encl", "probe_flag"]
 
     row_empty = sim.cycle()
     assert row_empty["T_encl"] == ""
@@ -42,10 +42,10 @@ def test_firmware_csv_v6_formats_t_encl_and_leaves_nan_empty():
     assert row_val["T_encl"] == "44.25"
 
     lines = sim.files["/20261125.csv"]
-    assert lines[0] == "# nasim-logger-csv v6"
-    assert lines[1].endswith(",event_id,arm,T_encl")
-    assert lines[2].endswith(",,") and lines[2].count(",") == LOGGER_N_COLUMNS - 1
-    assert lines[3].endswith(",,44.25") and lines[3].count(",") == LOGGER_N_COLUMNS - 1
+    assert lines[0] == f"# nasim-logger-csv v{LOGGER_CSV_VERSION}"
+    assert lines[1].endswith(",event_id,arm,T_encl,probe_flag")
+    assert lines[2].endswith(",,,0") and lines[2].count(",") == LOGGER_N_COLUMNS - 1
+    assert lines[3].endswith(",,44.25,0") and lines[3].count(",") == LOGGER_N_COLUMNS - 1
 
 
 def test_firmware_logger_and_ds3231_wire_t_encl_safely():
@@ -107,7 +107,8 @@ def test_ingest_reads_csv_v6_t_encl_and_handles_blanks_and_mixed_v5_v6(sample_da
 
 
 def test_scada_accepts_csv_v6_rows(tmp_path):
-    assert len(scada_model.FORMAT_V6) == 46 and scada_model.FORMAT_LATEST == scada_model.FORMAT_V6
+    assert len(scada_model.FORMAT_V6) == 46 and len(scada_model.FORMAT_V7) == 47
+    assert scada_model.FORMAT_LATEST == scada_model.FORMAT_V7
     ls = _logger_sim()
     sim = ls.Sim()
     sim.cycle(t_encl=42.5)

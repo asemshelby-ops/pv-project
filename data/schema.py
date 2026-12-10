@@ -33,7 +33,7 @@ STATUS_BITS = {
 # are older: 16 columns (version 0) or 21 (version 1). analysis/ingest.py puts the version
 # of each row in the column `csv_version`.
 LOGGER_VERSION_PREFIX = "# nasim-logger-csv v"
-LOGGER_CSV_VERSION = 6
+LOGGER_CSV_VERSION = 7
 
 # Sensor numbers: bit n of `sens_fail` = that sensor failed at the row, and the order of
 # the fail-counter columns. Must equal the PV_SENSOR_* definitions in pv_status.h.
@@ -73,22 +73,40 @@ CTRL_MODES = ("off", "manual", "auto")
 # outside an event. The arm's duty and everything else per event: /ctrl_events.csv
 # (CTRL_EVENTS_COLUMNS; one line per event, per skipped alarm, per event cut by a reboot).
 LOGGER_V5_COLUMNS = ["event_id", "arm"]
+CTRL_EVENTS_CSV_VERSION = 2  # v2 appends pump_J, mean_pump_I at the end (Part 3)
 CTRL_EVENTS_COLUMNS = ["event_id", "date", "time", "uptime_ms", "origin", "arm", "duty_pct",
                        "block", "pos", "seed", "score", "G", "bat_V", "load_mode", "sprayed_s",
-                       "flow_pulses", "litres", "pump_Wh", "end", "skip"]
-CTRL_END_CODES = ("done", "mode_change", "operator_stop", "reboot", "pump_fault", "no_flow")
+                       "flow_pulses", "litres", "pump_Wh", "end", "skip", "pump_J", "mean_pump_I"]
+CTRL_END_CODES = ("done", "mode_change", "operator_stop", "reboot", "pump_fault", "no_flow",
+                  "tank_low")
 CTRL_SKIP_CODES = ("busy", "no_time", "lockout", "cap_events", "cap_spray", "g_low", "bat_low",
-                   "pump_fault", "flow")
+                   "pump_fault", "flow", "cap_litres", "tank_low")
+SELFTEST_RESULTS = ("PASS", "CLOG", "DRY_OR_OPEN", "JAM")
+CTRL_ORIGINS = ("natural", "controlled", "scheduled")
+MARKER_CODES = {
+    1: "panel_cleaned",
+    2: "tank_refilled",
+    3: "shade_cloth_on",
+    4: "shade_cloth_off",
+}
 
 # CSV v6: appended after arm. T_encl: DS3231 enclosure/die temperature (degC, 0.25 degC
 # resolution) logged to monitor electronics thermal safety inside the Makkah enclosure;
 # empty when the RTC read failed.
 LOGGER_V6_COLUMNS = ["T_encl"]
 
+# CSV v7 (Part 5): appended after T_encl. probe_flag: DS18B20 cross-check fault bitmask
+# (0 = all probes healthy; bits 0..4 = T1..T5 deviation, bits 5..9 = T1..T5 stuck).
+LOGGER_V7_COLUMNS = ["probe_flag"]
+PROBE_FLAG_BITS = {
+    **{f"T{k + 1}_DEV": k for k in range(5)},
+    **{f"T{k + 1}_STUCK": k + 5 for k in range(5)},
+}
+
 # Every column appended after `status` since CSV v2, in file order, and the width of a row
 # of the current version (the 21 columns of version 1 + these).
 LOGGER_APPENDED_COLUMNS = (LOGGER_V2_COLUMNS + LOGGER_V3_COLUMNS + LOGGER_V4_COLUMNS
-                           + LOGGER_V5_COLUMNS + LOGGER_V6_COLUMNS)
+                           + LOGGER_V5_COLUMNS + LOGGER_V6_COLUMNS + LOGGER_V7_COLUMNS)
 LOGGER_N_COLUMNS = 21 + len(LOGGER_APPENDED_COLUMNS)
 
 # Bits of the `alarm` column: one bit per on-board detector, name -> bit number. A row
@@ -135,6 +153,15 @@ def decode_sensors(value):
 def has_sensor_fail(series, name):
     """Boolean Series: did sensor `name` fail at the row? No value (older file): False."""
     return (series.fillna(0).astype("int64") & (1 << SENSOR_BITS[name])) != 0
+
+
+def decode_probe_flags(value):
+    """Names of probe_flag bits set (e.g. ['T2_DEV', 'T4_STUCK']). Missing/0 -> []."""
+    if value is None or pd.isna(value):
+        return []
+    value = int(value)
+    names = {bit: name for name, bit in PROBE_FLAG_BITS.items()}
+    return [names.get(b, f"BIT{b}") for b in range(value.bit_length()) if value >> b & 1]
 
 EVENT_COLUMNS = ["start", "end", "class", "effect_C", "note"]
 EVENT_CLASSES = ["spike", "minor_lull", "irradiance_rise", "mixed",

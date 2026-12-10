@@ -12,3 +12,8 @@ float flow_l_per_min(uint32_t pulses, uint32_t dt_ms, float pulses_per_l) {
   if (!(pulses_per_l > 0.0f) || dt_ms == 0) return NAN;
   return (float)pulses / pulses_per_l * 60000.0f / (float)dt_ms;
 }
+
+float flow_litres(uint32_t pulses, float pulses_per_l) {
+  if (!(pulses_per_l > 0.0f)) return NAN;
+  return (float)((double)pulses / (double)pulses_per_l);
+}

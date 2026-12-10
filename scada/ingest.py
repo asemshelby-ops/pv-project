@@ -160,14 +160,16 @@ def _marker_time_ms(date, clock):
 
 
 def _store_marker(conn, line, source, note=None):
-    """One /markers.csv line (date,time,millis). Returns True if it was a marker."""
+    """One /markers.csv line (date,time,millis[,code,meaning]). Returns True if it was a marker."""
     f = [x.strip() for x in line.split(",")]
     try:
-        if len(f) != 3:
+        if len(f) < 3:
             return False
         t_ms, millis = _marker_time_ms(f[0], f[1]), int(f[2])
     except ValueError:
         return False
+    if note is None and len(f) >= 5 and f[4]:
+        note = f[4]
     conn.execute("INSERT OR IGNORE INTO markers (t_utc_ms, millis, note, source) "
                  "VALUES (?, ?, ?, ?)", (t_ms, millis, note, source))
     return True

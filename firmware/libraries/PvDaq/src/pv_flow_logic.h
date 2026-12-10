@@ -14,6 +14,9 @@ uint32_t flow_pulses_since(int count_now, int count_last, int limit);
 // 0 (not calibrated yet) or dt_ms = 0 gives NaN: the pulses are then the only figure.
 float flow_l_per_min(uint32_t pulses, uint32_t dt_ms, float pulses_per_l);
 
+// Litres integrated from `pulses`. pulses_per_l <= 0 (uncalibrated) gives NaN.
+float flow_litres(uint32_t pulses, float pulses_per_l);
+
 #ifdef __cplusplus
 }
 #endif

@@ -28,6 +28,8 @@ def lib(tmp_path_factory):
     so.flow_pulses_since.restype = ctypes.c_uint32
     so.flow_l_per_min.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_float]
     so.flow_l_per_min.restype = ctypes.c_float
+    so.flow_litres.argtypes = [ctypes.c_uint32, ctypes.c_float]
+    so.flow_litres.restype = ctypes.c_float
     return so
 
 
@@ -50,3 +52,10 @@ def test_litres_per_minute_from_pulses(lib):
 def test_no_flow_figure_without_a_calibration_or_a_time_span(lib):
     assert math.isnan(lib.flow_l_per_min(150, 10_000, 0.0))     # pulses per litre not measured
     assert math.isnan(lib.flow_l_per_min(150, 0, 450.0))
+
+
+def test_integrated_litres_from_pulses(lib):
+    assert lib.flow_litres(5000, 5000.0) == pytest.approx(1.0)
+    assert lib.flow_litres(0, 5000.0) == 0.0
+    assert math.isnan(lib.flow_litres(1000, 0.0))
+    assert math.isnan(lib.flow_litres(1000, -10.0))

@@ -27,7 +27,8 @@ static const char HEADER[] =
     "bat_V,"
     "ctrl_mode,"
     "event_id,arm,"
-    "T_encl";
+    "T_encl,"
+    "probe_flag";
 
 const char *pvlog_header(void) { return HEADER; }
 
@@ -519,6 +520,8 @@ int pvlog_format_row(const pvlog_t *L, const pvlog_row_t *r, uint32_t ring_rows,
   else put(&t, ",");
   /* appended in CSV v6: DS3231 enclosure/die temperature (0.25 degC steps; NaN = empty) */
   put_num(&t, r->t_encl, 2);
+  /* appended in CSV v7: DS18B20 cross-check flag bitmask (0 = healthy) */
+  put_uint(&t, r->probe_flag);
   return t.overflow ? 0 : t.n;
 }
 

@@ -32,6 +32,31 @@
 #define HAS_FLOW 0         // 1 = the YF-S401 flow sensor is wired to GPIO35 (pv_flow.h).
 #endif                     // Keep 0 while nothing is connected: the pin has no pull-up or
                            // pull-down and would count noise.
+#ifndef ENABLE_WATER_GUARD
+#define ENABLE_WATER_GUARD 1  // 1 = daily litre cap (CTRL_MAX_L_DAY) active once FLOW_PULSES_PER_L > 0
+#endif
+#ifndef ENABLE_PUMP_SELFTEST
+#define ENABLE_PUMP_SELFTEST 1  // 1 = daily 2 s pump self-test in CTRL AUTO (pv_selftest_logic.h)
+#endif
+#ifndef ENABLE_MARKER_CODES
+#define ENABLE_MARKER_CODES 1   // 1 = multi-press / long-press codes on GPIO27 (pv_marker_logic.h)
+#endif
+#ifndef ENABLE_PROBE_CHECK
+#define ENABLE_PROBE_CHECK 1    // 1 = 10-min DS18B20 panel probe cross-check (pv_probe_logic.h)
+#endif
+#ifndef ENABLE_WASHOUT
+#define ENABLE_WASHOUT 0        // 1 = return-to-trend lockout instead of fixed 15 min (Part 6);
+#endif                          // keep 0 until first logging week fits the thermal model & thresholds
+#ifndef ENABLE_BLOCKS
+#define ENABLE_BLOCKS 0         // 1 = /schedule.csv spray-block scheduler (Part 7);
+#endif                          // keep 0 until supervisor approves the scheduled-block protocol
+#ifndef HAS_FLOAT
+#define HAS_FLOAT 0        // 1 = tank low-level float switch wired to GPIO39 (external pull-up!)
+#endif                     // Keep 0 while nothing is connected: GPIO39 is input-only with no
+                           // internal pull-up and would float.
+#ifndef HAS_WIFI
+#define HAS_WIFI 0         // 1 = non-blocking Wi-Fi task, OTA (CTRL OFF only), Telegram alerts &
+#endif                     // read-only status page (Part 8). Secrets in pv_secrets.h (gitignored).
 // PV load (decision MAIN 2026-11-22): daily mode ONLY - PWM charge controller + 12 V battery +
 // lamp, with no GPIO and no firmware (LOAD C). The fixed ~3 ohm resistor test mode is dropped
 // (below ~950 W/m2 it held the module on the flat-current part of its I-V curve, so measured
@@ -58,6 +83,8 @@ constexpr int STAGE2_MOTOR_PWM = 33;  // RESERVED, nothing fitted: Stage 2 rolle
 constexpr int STAGE2_LED = 14;       // RESERVED, nothing fitted: Stage 2 SK6812 via 74AHCT125.
                                      // JTAG MTMS: toggles during boot. Held LOW by pvOutputsOff().
 constexpr int MARKER_BUTTON = 27;  // to GND, internal pull-up
+constexpr int FLOAT_SWITCH = 39;   // tank low-level float switch (VN): input-only, NO internal pull;
+                                   // needs an external pull-up (e.g. 10 kOhm to 3.3 V) (PINMAP.md)
 }  // namespace pins
 
 // ---- I2C ------------------------------------------------------------------------
@@ -141,10 +168,84 @@ constexpr float CTRL_BAT_MIN_V = 12.2f;        // [ASSUMPTION] resting voltage o
                                                // roughly half charge; not from our battery's sheet
 constexpr uint32_t CTRL_MAX_EVENTS_DAY = 12;   // [ASSUMPTION] events per UTC day, every arm
 constexpr uint32_t CTRL_MAX_SPRAY_S_DAY = 900; // [ASSUMPTION] spray seconds per UTC day
+constexpr float CTRL_MAX_L_DAY = 4.0f;         // [ASSUMPTION] L per UTC day (4.0 L of a 5 L tank);
+                                               // set from tank size and first spray week; inactive
+                                               // while FLOW_PULSES_PER_L == 0 (falls back to spray s)
 constexpr uint32_t CTRL_FLOW_CHECK_S = 15;     // [ASSUMPTION] spraying this long with no flow
                                                // pulse = no flow (above PUMP_PRIME_MS 10 s)
 constexpr uint32_t CTRL_MARK_VALID_MIN = 30;   // [ASSUMPTION] a marker press tags an alarm
                                                // this long after it (shade test ~20 min)
+
+// ---- Tank float switch (pv_float_logic.h; used only with HAS_FLOAT 1) ---------------------------
+constexpr uint32_t FLOAT_DEBOUNCE_MS = 2000;   // [ASSUMPTION] ms; switch must stay in new state this
+                                               // long to ignore water slosh; verify on the bench
+constexpr int FLOAT_LOW_LEVEL = 1;             // [ASSUMPTION] 1 = HIGH is tank low (switch closes to
+                                               // GND when full, so an open/broken wire pulls HIGH via
+                                               // the external pull-up and fails safe to TANK_LOW);
+                                               // confirm switch polarity on the bench
+
+// ---- Daily pump self-test (pv_selftest_logic.h; used only with ENABLE_PUMP_SELFTEST 1) ---------
+// All limits are placeholders until the bucket test measures 100 % duty wet/dry/blocked currents
+// and flow (BRINGUP 14). Runs once per UTC day in CTRL AUTO only, through the normal pump driver.
+constexpr uint32_t SELFTEST_UTC_MIN = 6 * 60;      // [ASSUMPTION] 06:00 UTC = 09:00 Makkah local;
+                                                   // set from morning cleaning/field schedule
+constexpr uint32_t SELFTEST_WINDOW_MIN = 30;       // [ASSUMPTION] minutes after SELFTEST_UTC_MIN in
+                                                   // which the daily self-test may start (reboot margin)
+constexpr uint32_t SELFTEST_RUN_MS = 2000;         // [ASSUMPTION] 2 s run at 100 % duty (includes 1 s
+                                                   // soft start); verify flow stabilization in bucket test
+constexpr uint32_t SELFTEST_SETTLE_MS = 1000;      // [ASSUMPTION] ignore first 1 s (soft-start ramp) when
+                                                   // recording current; set from bucket test ramp trace
+constexpr float SELFTEST_I_LOW_A = 0.20f;          // [ASSUMPTION] median I below this = DRY_OR_OPEN;
+                                                   // set from bucket test (dry vs 100 % wet current)
+constexpr float SELFTEST_I_HIGH_A = 1.20f;         // [ASSUMPTION] median I above this = JAM (below the
+                                                   // 1.5 A hard trip); set from bucket test blocked-outlet I
+constexpr float SELFTEST_FLOW_MIN_LMIN = 0.30f;    // [ASSUMPTION] L/min min flow at 100 % when calibrated
+                                                   // (YF-S401 lower range 0.3 L/min); set from bucket test
+constexpr uint32_t SELFTEST_MIN_PULSES = 5;        // [ASSUMPTION] min raw pulses in 2 s when uncalibrated
+                                                   // (FLOW_PULSES_PER_L == 0); set from bucket test
+
+// ---- Marker press codes (pv_marker_logic.h; used with ENABLE_MARKER_CODES 1) -------------------
+constexpr uint32_t MARKER_DEBOUNCE_MS = 40;        // [ASSUMPTION] ms contact bounce filter on GPIO27;
+                                                   // verify tactile button on the bench
+constexpr uint32_t MARKER_MIN_PRESS_MS = 50;       // [ASSUMPTION] ms; shorter taps ignored as glitches
+constexpr uint32_t MARKER_WINDOW_MS = 2000;        // [ASSUMPTION] ms multi-press decode window (1/2/3 short)
+constexpr uint32_t MARKER_LONG_MS = 2000;          // [ASSUMPTION] ms hold >= this = long press (shade off)
+
+// ---- DS18B20 probe cross-check (pv_probe_logic.h; used with ENABLE_PROBE_CHECK 1) --------------
+constexpr uint32_t PROBE_CHECK_S = 600;            // [ASSUMPTION] 10 min interval between panel checks
+constexpr uint32_t PROBE_FAULT_MIN = 30;           // [ASSUMPTION] 30 min persistence (3 checks) to flag;
+                                                   // set after the first logging week
+constexpr float PROBE_DEV_MAX_C = 3.0f;            // [ASSUMPTION] degC max offset from T1..T5 median;
+                                                   // set from water-bath calibration + first logging week
+constexpr float PROBE_LSB_C = 0.0625f;             // DS18B20 12-bit LSB (Maxim datasheet, 1/16 degC)
+constexpr float PROBE_MEDIAN_MOVE_C = 0.0625f;     // [ASSUMPTION] min median shift over 30 min before
+                                                   // flagging an unchanged probe as stuck; check first week
+
+// ---- Return-to-trend lockout (pv_washout_logic.h; behind ENABLE_WASHOUT 0) ---------------------
+// Uses the steady-state Faiman thermal model already in twin/thermal.py and CLAUDE.md:
+//   T_exp = T_a + G / U_eff,   with U_eff = u0 + u1 * v_ref (no anemometer yet).
+constexpr float WASHOUT_U_EFF = 38.68f;            // [ASSUMPTION] W/(m2 K) = 25.0 + 6.84 * 2.0 m/s
+                                                   // (pvlib Faiman defaults in CLAUDE.md); fit after week 1
+constexpr float WASHOUT_DT_C = 1.0f;               // [ASSUMPTION] degC; unlocked once T_mod >= T_exp - DT;
+                                                   // set after the first logging week
+constexpr uint32_t WASHOUT_MIN_LOCKOUT_MIN = 5;    // [ASSUMPTION] min hard floor before next spray
+constexpr uint32_t WASHOUT_MAX_LOCKOUT_MIN = 30;   // [ASSUMPTION] min hard ceiling if T never recovers
+
+// ---- Spray-block scheduler (pv_sched_logic.h; behind ENABLE_BLOCKS 0) --------------------------
+constexpr uint32_t SCHED_GRACE_S = 60;             // [ASSUMPTION] s window after start_utc to launch block
+constexpr uint32_t SCHED_MAX_BLOCK_MIN = 15;       // [ASSUMPTION] max minutes accepted per /schedule.csv line
+                                                   // (safety guard against CSV typos; <= CTRL_MAX_SPRAY_S_DAY)
+
+// ---- Wi-Fi, OTA & Telegram (pv_wifi_logic.h / pv_wifi.h; behind HAS_WIFI 0) --------------------
+// Runs on its own FreeRTOS task (core 0) with bounded timeouts; never blocks logging or pump safety.
+constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 10000;  // [ASSUMPTION] ms per Wi-Fi connect attempt
+constexpr uint32_t WIFI_RETRY_BACKOFF_MS = 30000;    // [ASSUMPTION] ms wait before reconnecting if down
+constexpr uint32_t WIFI_HTTP_TIMEOUT_MS = 5000;      // [ASSUMPTION] ms Telegram HTTPS request timeout
+constexpr uint32_t WIFI_SUNSET_UTC_MIN = 15 * 60;    // [ASSUMPTION] 15:00 UTC = 18:00 Makkah daily summary
+constexpr uint16_t WIFI_HTTP_PORT = 80;              // read-only status web page port
+constexpr uint16_t WIFI_OTA_PORT = 3232;             // ArduinoOTA port (active ONLY in CTRL OFF)
+constexpr uint32_t WIFI_OTA_CONFIRM_MS = 60000;      // [ASSUMPTION] ms healthy loop uptime before marking
+                                                     // a newly flashed OTA image valid (rollback guard)
 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures

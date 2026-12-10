@@ -1,5 +1,6 @@
 /* See pv_ctrl_logic.h. Plain C99: no Arduino, no heap, no waiting. */
 #include "pv_ctrl_logic.h"
+#include "pv_washout_logic.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -103,7 +104,7 @@ int ctrl_load(ctrl_t *C, const void *blob, uint32_t n) {
   if (n != sizeof(s)) return 0;
   memcpy(&s, blob, sizeof(s));
   if (s.magic != CTRL_SAVED_MAGIC || s.n_arms < 2 || s.n_arms > CTRL_MAX_ARMS ||
-      s.pos >= s.n_arms || s.next_event_id == 0)
+      s.pos >= s.n_arms || s.next_event_id == 0 || !(s.litres_day >= 0.0f) || isinf(s.litres_day))
     return 0;
   for (int k = 0; k < s.n_arms; k++) {
     if (s.arm_pct[k] > 100) return 0;
@@ -151,27 +152,79 @@ static void record(ctrl_event_t *ev, const ctrl_in_t *in, uint32_t controlled) {
   ev->controlled = controlled;
 }
 
-static uint32_t spray_s_planned(const ctrl_t *C) { return (C->cfg.spray_ms + 999u) / 1000u; }
+static uint32_t spray_s_of(uint32_t spray_ms) { return (spray_ms + 999u) / 1000u; }
 
-/* The first gate that fails, CTRL_SKIP_NONE if all hold. None of them looks at the arm. */
-static uint32_t gate(ctrl_t *C, const ctrl_in_t *in) {
-  if (C->active) return CTRL_SKIP_BUSY;
-  if (!in->have_time) return CTRL_SKIP_NO_TIME;
-  const uint32_t day = in->unix_s / 86400u;
+void ctrl_sync_day(ctrl_t *C, uint32_t unix_s) {
+  const uint32_t day = unix_s / 86400u;
   if (day != C->s.day) {  /* a new UTC day: the caps start again */
     C->s.day = day;
     C->s.events_day = C->s.spray_ms_day = 0;
+    C->s.litres_day = 0.0f;
     C->dirty = 1;
   }
-  if (in->unix_s < C->s.lock_until_s) return CTRL_SKIP_LOCKOUT;
+}
+
+float ctrl_litres_day(const ctrl_t *C, uint32_t unix_s, int have_time) {
+  if (have_time && (unix_s / 86400u) != C->s.day) return 0.0f;
+  return C->s.litres_day;
+}
+
+int ctrl_litre_cap_active(const ctrl_t *C) {
+  return (C->cfg.pulses_per_l > 0.0f && C->cfg.max_l_day > 0.0f) ? 1 : 0;
+}
+
+void ctrl_reset_litres_day(ctrl_t *C) {
+  C->s.litres_day = 0.0f;
+  C->dirty = 1;
+}
+
+/* The first gate that fails, CTRL_SKIP_NONE if all hold. None of them looks at the arm. */
+static uint32_t gate(ctrl_t *C, const ctrl_in_t *in, uint32_t planned_spray_ms) {
+  if (C->active) return CTRL_SKIP_BUSY;
+  if (!in->have_time) return CTRL_SKIP_NO_TIME;
+  ctrl_sync_day(C, in->unix_s);
+  if (C->cfg.enable_washout) {
+    const washout_cfg_t wcfg = {C->cfg.washout_min_s, C->cfg.washout_max_s, C->cfg.lockout_s,
+                                C->cfg.washout_dt_c, C->cfg.washout_u_eff};
+    if (washout_is_locked(&wcfg, in->unix_s, C->s.last_spray_end_s, in->t_mod, in->ta, in->g))
+      return CTRL_SKIP_LOCKOUT;
+  } else {
+    if (in->unix_s < C->s.lock_until_s) return CTRL_SKIP_LOCKOUT;
+  }
   if (C->s.events_day >= C->cfg.max_events_day) return CTRL_SKIP_CAP_EVENTS;
-  if ((uint64_t)C->s.spray_ms_day + C->cfg.spray_ms > (uint64_t)C->cfg.max_spray_s_day * 1000u)
+  if ((uint64_t)C->s.spray_ms_day + planned_spray_ms > (uint64_t)C->cfg.max_spray_s_day * 1000u)
     return CTRL_SKIP_CAP_SPRAY;
+  if (ctrl_litre_cap_active(C) && !(C->s.litres_day < C->cfg.max_l_day))
+    return CTRL_SKIP_CAP_LITRES;
   if (!(in->g >= C->cfg.g_min)) return CTRL_SKIP_G_LOW;          /* NaN fails too */
   if (!(in->bat_v >= C->cfg.bat_min_v)) return CTRL_SKIP_BAT_LOW;
   if (in->pump_fault) return CTRL_SKIP_PUMP_FAULT;
   if (C->cfg.has_flow && (!in->flow_ok || C->flow_fault)) return CTRL_SKIP_FLOW;
+  if (in->tank_low) return CTRL_SKIP_TANK_LOW;
   return CTRL_SKIP_NONE;
+}
+
+static void start_running(ctrl_t *C, const ctrl_in_t *in, uint32_t duration_ms, ctrl_event_t *ev) {
+  ctrl_event_t *e = &C->ev;
+  C->s.open_event = e->id;
+  C->s.open = *e;
+  const uint32_t end_s = in->unix_s + spray_s_of(duration_ms);
+  C->s.last_spray_end_s = end_s;
+  C->s.lock_until_s = end_s + C->cfg.lockout_s;
+  C->s.events_day++;
+  if (e->pct > 0) C->s.spray_ms_day += duration_ms;
+  C->dirty = 1;
+  C->active = 1;
+  C->active_spray_ms = duration_ms;
+  C->last_ms = in->now_ms;
+  C->flow_start = in->flow_pulses;
+  C->energy_j = 0.0;
+  C->curr_as = 0.0;
+  C->energy_n = 0;
+  C->curr_ms = 0;
+  C->curr_n = 0;
+  C->duty = (float)e->pct / 100.0f;
+  *ev = *e;
 }
 
 int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
@@ -179,7 +232,7 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
   /* the marker tag belongs to this alarm, started or skipped, if it is recent enough */
   const uint32_t controlled = C->mark_pending && in->now_ms - C->mark_ms <= C->cfg.mark_valid_ms;
   C->mark_pending = 0;
-  const uint32_t why = gate(C, in);
+  const uint32_t why = gate(C, in, C->cfg.spray_ms);
   if (why != CTRL_SKIP_NONE) {
     record(ev, in, controlled);
     ev->skip = why;
@@ -199,31 +252,54 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
     C->s.pos = 0;
     C->s.block++;
   }
-  C->s.open_event = e->id;
-  C->s.open = *e;
-  C->s.lock_until_s = in->unix_s + spray_s_planned(C) + C->cfg.lockout_s;
-  C->s.events_day++;
-  if (e->pct > 0) C->s.spray_ms_day += C->cfg.spray_ms;
-  C->dirty = 1;
-  C->active = 1;
-  C->last_ms = in->now_ms;
-  C->flow_start = in->flow_pulses;
-  C->energy_j = 0.0;
-  C->energy_n = 0;
-  C->duty = (float)e->pct / 100.0f;
-  *ev = *e;
+  start_running(C, in, C->cfg.spray_ms, ev);
+  return CTRL_STARTED;
+}
+
+int ctrl_scheduled(ctrl_t *C, int mode, const ctrl_in_t *in, uint8_t duty_pct,
+                   uint32_t duration_ms, ctrl_event_t *ev) {
+  if (mode != CTRL_AUTO || ctrl_auto_refusal(C)) return CTRL_IGNORED;
+  if (duration_ms == 0u || duty_pct > 100u) return CTRL_IGNORED;
+  if (duty_pct > 0u && (float)duty_pct < C->cfg.d_min * 100.0f - 1e-3f) return CTRL_IGNORED;
+  const uint32_t why = gate(C, in, duration_ms);
+  if (why != CTRL_SKIP_NONE) {
+    record(ev, in, CTRL_ORIGIN_SCHEDULED);
+    ev->skip = why;
+    return CTRL_SKIPPED;
+  }
+  ctrl_event_t *e = &C->ev;
+  record(e, in, CTRL_ORIGIN_SCHEDULED);
+  e->arm = -1;
+  for (int k = 0; k < C->s.n_arms; k++) {
+    if (C->s.arm_pct[k] == duty_pct) {
+      e->arm = k;
+      break;
+    }
+  }
+  e->pct = duty_pct;
+  e->block = C->s.block;
+  e->pos = C->s.pos;
+  e->seed = C->s.seed;
+  e->id = C->s.next_event_id++;
+  start_running(C, in, duration_ms, ev);
   return CTRL_STARTED;
 }
 
 static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
   C->ev.end = why;
+  C->ev.pump_j = C->energy_n ? (float)C->energy_j : (C->ev.pct ? NAN : 0.0f);
   C->ev.pump_wh = C->energy_n ? (float)(C->energy_j / 3600.0) : (C->ev.pct ? NAN : 0.0f);
+  C->ev.mean_pump_i =
+      C->curr_ms > 0u ? (float)(C->curr_as / ((double)C->curr_ms / 1000.0))
+                      : (C->ev.pct ? NAN : 0.0f);
   C->active = 0;
   C->duty = 0.0f;
   C->s.open_event = 0;
   memset(&C->s.open, 0, sizeof(C->s.open));
-  if (C->ev.pct > 0 && C->s.spray_ms_day >= C->cfg.spray_ms)  /* planned -> what ran */
-    C->s.spray_ms_day = C->s.spray_ms_day - C->cfg.spray_ms + C->ev.sprayed_ms;
+  if (C->ev.pct > 0 && C->s.spray_ms_day >= C->active_spray_ms)  /* planned -> what ran */
+    C->s.spray_ms_day = C->s.spray_ms_day - C->active_spray_ms + C->ev.sprayed_ms;
+  if (C->cfg.pulses_per_l > 0.0f && C->ev.flow_pulses > 0u)
+    C->s.litres_day += (float)((double)C->ev.flow_pulses / (double)C->cfg.pulses_per_l);
   C->dirty = 1;
   *done = C->ev;
 }
@@ -233,15 +309,34 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
   const uint32_t dt = t->now_ms - C->last_ms;  /* wrap-around safe */
   if (t->pump_on) {
     C->ev.sprayed_ms += dt;
-    if (!isnan(t->pump_w)) {  /* the last reading, held over the pass */
-      C->energy_j += (double)t->pump_w * dt / 1000.0;
+    /* Prefer integrating INA226 bus_V * current_A directly; fall back to pump_w if V/I absent. */
+    const int have_vi = !isnan(t->pump_v) && !isnan(t->pump_i) &&
+                        (t->pump_v != 0.0f || t->pump_i != 0.0f || isnan(t->pump_w) ||
+                         t->pump_w == 0.0f);
+    double p_w = NAN;
+    if (have_vi) {
+      p_w = (double)t->pump_v * (double)t->pump_i;
+    } else if (!isnan(t->pump_w)) {
+      p_w = (double)t->pump_w;
+    }
+    if (!isnan(p_w)) {
+      C->energy_j += p_w * dt / 1000.0;
       C->energy_n++;
+    }
+    if (!isnan(t->pump_i) && (have_vi || t->pump_i != 0.0f)) {
+      C->curr_as += (double)t->pump_i * dt / 1000.0;
+      C->curr_ms += dt;
+      C->curr_n++;
     }
   }
   C->ev.flow_pulses = t->flow_pulses - C->flow_start;  /* wrap-around safe */
   C->last_ms = t->now_ms;
   if (C->ev.pct > 0 && t->pump_fault) {
     finish(C, CTRL_END_PUMP_FAULT, done);
+    return 1;
+  }
+  if (C->ev.pct > 0 && t->tank_low) {
+    finish(C, CTRL_END_TANK_LOW, done);
     return 1;
   }
   if (C->ev.pct > 0 && C->cfg.has_flow &&
@@ -252,7 +347,7 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
     finish(C, CTRL_END_NO_FLOW, done);
     return 1;
   }
-  if (t->now_ms - C->ev.start_ms < C->cfg.spray_ms) return 0;
+  if (t->now_ms - C->ev.start_ms < C->active_spray_ms) return 0;
   finish(C, CTRL_END_DONE, done);
   return 1;
 }
@@ -273,14 +368,14 @@ int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
 
 const char *ctrl_end_text(uint32_t why) {
   static const char *const T[CTRL_END_N] = {"", "done", "mode_change", "operator_stop",
-                                            "reboot", "pump_fault", "no_flow"};
+                                            "reboot", "pump_fault", "no_flow", "tank_low"};
   return why < CTRL_END_N ? T[why] : "?";
 }
 
 const char *ctrl_skip_text(uint32_t why) {
   static const char *const T[CTRL_SKIP_N] = {"", "busy", "no_time", "lockout", "cap_events",
                                              "cap_spray", "g_low", "bat_low", "pump_fault",
-                                             "flow"};
+                                             "flow", "cap_litres", "tank_low"};
   return why < CTRL_SKIP_N ? T[why] : "?";
 }
 
@@ -288,7 +383,7 @@ const char *ctrl_skip_text(uint32_t why) {
 
 static const char EVENTS_HEADER[] =
     "event_id,date,time,uptime_ms,origin,arm,duty_pct,block,pos,seed,score,G,bat_V,load_mode,"
-    "sprayed_s,flow_pulses,litres,pump_Wh,end,skip";
+    "sprayed_s,flow_pulses,litres,pump_Wh,end,skip,pump_J,mean_pump_I";
 
 const char *ctrl_events_header(void) { return EVENTS_HEADER; }
 
@@ -334,8 +429,10 @@ int ctrl_event_line(const ctrl_event_t *e, const char *utc, const char *load_mod
   add(&L, ",");
   add(&L, utc && utc[0] ? utc : ",");
   add_u(&L, 1, e->start_ms);
-  add(&L, e->controlled ? ",controlled" : ",natural");
-  add_u(&L, ev, (uint32_t)e->arm);
+  add(&L, e->controlled == CTRL_ORIGIN_SCHEDULED ? ",scheduled"
+          : e->controlled == CTRL_ORIGIN_CONTROLLED ? ",controlled"
+          : ",natural");
+  add_u(&L, ev && e->arm >= 0, (uint32_t)e->arm);
   add_u(&L, ev, e->pct);
   add_u(&L, ev, e->block);
   add_u(&L, ev, e->pos);
@@ -353,6 +450,8 @@ int ctrl_event_line(const ctrl_event_t *e, const char *utc, const char *load_mod
   add(&L, ev ? ctrl_end_text(e->end) : "");
   add(&L, ",");
   add(&L, ev ? "" : ctrl_skip_text(e->skip));
+  add_f(&L, known ? e->pump_j : NAN, 1);
+  add_f(&L, known ? e->mean_pump_i : NAN, 3);
   return L.overflow ? 0 : L.n;
 }
 
