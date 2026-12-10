@@ -35,6 +35,9 @@
 #ifndef ENABLE_WATER_GUARD
 #define ENABLE_WATER_GUARD 1  // 1 = daily litre cap (CTRL_MAX_L_DAY) active once FLOW_PULSES_PER_L > 0
 #endif
+#ifndef ENABLE_PUMP_SELFTEST
+#define ENABLE_PUMP_SELFTEST 1  // 1 = daily 2 s pump self-test in CTRL AUTO (pv_selftest_logic.h)
+#endif
 #ifndef HAS_FLOAT
 #define HAS_FLOAT 0        // 1 = tank low-level float switch wired to GPIO39 (external pull-up!)
 #endif                     // Keep 0 while nothing is connected: GPIO39 is input-only with no
@@ -165,6 +168,26 @@ constexpr int FLOAT_LOW_LEVEL = 1;             // [ASSUMPTION] 1 = HIGH is tank 
                                                // GND when full, so an open/broken wire pulls HIGH via
                                                // the external pull-up and fails safe to TANK_LOW);
                                                // confirm switch polarity on the bench
+
+// ---- Daily pump self-test (pv_selftest_logic.h; used only with ENABLE_PUMP_SELFTEST 1) ---------
+// All limits are placeholders until the bucket test measures 100 % duty wet/dry/blocked currents
+// and flow (BRINGUP 14). Runs once per UTC day in CTRL AUTO only, through the normal pump driver.
+constexpr uint32_t SELFTEST_UTC_MIN = 6 * 60;      // [ASSUMPTION] 06:00 UTC = 09:00 Makkah local;
+                                                   // set from morning cleaning/field schedule
+constexpr uint32_t SELFTEST_WINDOW_MIN = 30;       // [ASSUMPTION] minutes after SELFTEST_UTC_MIN in
+                                                   // which the daily self-test may start (reboot margin)
+constexpr uint32_t SELFTEST_RUN_MS = 2000;         // [ASSUMPTION] 2 s run at 100 % duty (includes 1 s
+                                                   // soft start); verify flow stabilization in bucket test
+constexpr uint32_t SELFTEST_SETTLE_MS = 1000;      // [ASSUMPTION] ignore first 1 s (soft-start ramp) when
+                                                   // recording current; set from bucket test ramp trace
+constexpr float SELFTEST_I_LOW_A = 0.20f;          // [ASSUMPTION] median I below this = DRY_OR_OPEN;
+                                                   // set from bucket test (dry vs 100 % wet current)
+constexpr float SELFTEST_I_HIGH_A = 1.20f;         // [ASSUMPTION] median I above this = JAM (below the
+                                                   // 1.5 A hard trip); set from bucket test blocked-outlet I
+constexpr float SELFTEST_FLOW_MIN_LMIN = 0.30f;    // [ASSUMPTION] L/min min flow at 100 % when calibrated
+                                                   // (YF-S401 lower range 0.3 L/min); set from bucket test
+constexpr uint32_t SELFTEST_MIN_PULSES = 5;        // [ASSUMPTION] min raw pulses in 2 s when uncalibrated
+                                                   // (FLOW_PULSES_PER_L == 0); set from bucket test
 
 // ---- Flow sensor (pv_flow.h; used only with HAS_FLOW 1) ------------------------------------------
 constexpr float FLOW_PULSES_PER_L = 0.0f;      // NOT KNOWN for our YF-S401 (seller figures

@@ -80,7 +80,7 @@ int ctrl_boot_mode(int saved, int enable_pump, int bucket_test);
 int ctrl_manual_pump_allowed(int mode);
 
 #define CTRL_MAX_ARMS 8
-#define CTRL_SAVED_MAGIC 0x43544C35u   /* "CTL5": layout of ctrl_saved_t (litres_day added); another value = reset */
+#define CTRL_SAVED_MAGIC 0x43544C36u   /* "CTL6": layout of ctrl_saved_t (pump_j, mean_pump_i added); another value = reset */
 
 /* One event: filled at the start, completed at the end. */
 typedef struct {
@@ -97,6 +97,8 @@ typedef struct {
   uint32_t sprayed_ms;         /* time the pump ran (duty > 0) during the event */
   uint32_t flow_pulses;        /* flow pulses counted during the event */
   float pump_wh;               /* pump energy during the event, Wh (its INA226; NaN = none) */
+  float pump_j;                /* pump energy during the event, J (bus V x I; NaN = none) */
+  float mean_pump_i;           /* time-weighted mean pump current during the event, A (NaN = none) */
   uint32_t end;                /* CTRL_END_* */
   uint32_t skip;               /* CTRL_SKIP_* (a skipped alarm) */
 } ctrl_event_t;
@@ -154,7 +156,9 @@ typedef struct {
   int32_t pump_on;             /* the pump's duty is above 0 now */
   int32_t pump_fault;          /* the pump is tripped */
   uint32_t flow_pulses;        /* flow pulses since boot (a running count) */
-  float pump_w;                /* the pump's last power reading, W; NaN = none yet */
+  float pump_w;                /* fallback W if pump_v or pump_i is NaN */
+  float pump_v;                /* INA226 bus voltage, V; NaN = none yet */
+  float pump_i;                /* INA226 current, A; NaN = none yet */
   int32_t tank_low;            /* 1 = float switch says tank is low (HAS_FLOAT 1) */
 } ctrl_tick_t;
 
@@ -184,8 +188,11 @@ typedef struct {
   uint32_t flow_start;         /* flow pulses (running count) at the event start */
   uint32_t mark_pending;       /* a marker press waits for the next alarm */
   uint32_t mark_ms;
-  double energy_j;             /* pump energy of the running event, J */
-  uint32_t energy_n;           /* power readings that went into it */
+  double energy_j;             /* pump energy of the running event, J (integral of V*I dt) */
+  double curr_as;              /* pump charge of the running event, A*s (integral of I dt) */
+  uint32_t energy_n;           /* power readings that went into energy_j */
+  uint32_t curr_ms;            /* milliseconds with valid current readings (pump_on) */
+  uint32_t curr_n;             /* current readings that went into curr_as */
   ctrl_event_t ev;             /* the running event */
 } ctrl_t;
 

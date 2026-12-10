@@ -79,6 +79,7 @@
 #include <pv_status.h>
 #include <pv_ctrl_logic.h>
 #include <pv_float_logic.h>
+#include <pv_selftest_logic.h>
 #include <pv_store_logic.h>
 
 extern "C" {  // export/c is C, compiled here through nasim_core.c / nasim_model.c
@@ -212,7 +213,14 @@ const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; 
 int ctrl_mode = CTRL_OFF;
 ctrl_t ctrl;                      // arms, randomization, the running event (pv_ctrl_logic.c)
 float_guard_t float_guard;        // tank low-level float switch debouncer (pv_float_logic.c)
+selftest_t selftest;              // daily 2 s pump self-test (pv_selftest_logic.c)
+uint32_t selftest_last_seq = 0;   // tracks pump.readSeq for fresh INA226 samples
 bool tankLow() { return HAS_FLOAT && float_guard.tank_low != 0; }
+
+void saveSelfTest() {
+  nvs.putUChar("st_fault", selftest.fault ? 1 : 0);
+  nvs.putUInt("st_day", selftest.last_day);
+}
 
 // The saved part of the controller goes to NVS whenever the logic changed it: at every event
 // start (the arm is used up BEFORE the pump runs) and end, and when the arms change.
@@ -555,6 +563,17 @@ void sample(uint32_t n) {
   row.load_mode = loadModeText(load_mode);
   row.ctrl_mode = ctrl_mode_text(ctrl_mode);
   if (alarm & NASIM_ALARM_NASIM) ctrlAlarm(row, (float)p);  // acts only in CTRL AUTO
+  if (ENABLE_PUMP && ENABLE_PUMP_SELFTEST && !ctrl.active && !selftest.active) {
+    if (selftest_maybe_start(&selftest, ctrl_mode, ctrl.active ? 1 : 0, row.have_time,
+                             row.unix_s, tankLow() ? 1 : 0, row.bat_v, pumpFault() ? 1 : 0,
+                             (HAS_FLOW && flow.ok()) ? 1 : 0, flowCount(), millis())) {
+      selftest_last_seq = pump.readSeq;
+      saveSelfTest();
+      pvlog_event(&plog, "pump_selftest", "daily 2 s self-test started at 100 % duty");
+      pumpLog("daily self-test started (2 s at 100 %)");
+      pump.request(1.0f);  // through normal pump driver: soft start + trips active
+    }
+  }
   row.event_id = ctrl.active ? ctrl.ev.id : 0;  // the trigger row already carries its event
   row.arm = ctrl.active ? ctrl.ev.arm : -1;
   row.p = p;
@@ -695,7 +714,7 @@ void ctrlEndEvent(const ctrl_event_t &e) {
   pumpLog(text);
 }
 
-bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok(); }
+bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault != 0; }
 uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
 
 // A NASIM alarm at a row: in AUTO the next arm starts, or the alarm is logged as skipped with
@@ -743,7 +762,9 @@ void ctrlLoop() {
   t.pump_on = pump.P.d > 0.0f;
   t.pump_fault = pump.P.state == PUMP_TRIP;
   t.flow_pulses = flowCount();
-  t.pump_w = pump.powerW;  // the last reading of the pump INA226, NaN until one
+  t.pump_w = pump.powerW;  // fallback W if V/I not yet read
+  t.pump_v = pump.busV;    // INA226 bus voltage for V*I J integration
+  t.pump_i = pump.currentA; // INA226 current for V*I J and mean_pump_I
   t.tank_low = tankLow();
   ctrl_event_t e;
   if (ctrl_service(&ctrl, &t, &e)) {
@@ -751,6 +772,43 @@ void ctrlLoop() {
     ctrlEndEvent(e);
   }
   saveCtrl();
+}
+
+// Every loop pass (ENABLE_PUMP && ENABLE_PUMP_SELFTEST): sample fresh INA226 current readings
+// and classify once the 2 s run finishes (or trips). Fail latches PUMP_FAULT until PUMP RESET.
+void selftestLoop() {
+  if (!selftest.active) return;
+  const uint32_t now = millis();
+  if (pump.readSeq != selftest_last_seq) {
+    selftest_last_seq = pump.readSeq;
+    selftest_sample(&selftest, now, pump.currentA, !isnan(pump.currentA) ? 1 : 0);
+  }
+  selftest_out_t out = {};
+  const int r = selftest_service(&selftest, now, flowCount(), pump.P.state == PUMP_TRIP ? 1 : 0,
+                                 pump.P.trip_reason, tankLow() ? 1 : 0, &out);
+  if (r == 0) return;
+  pump.off();
+  if (r < 0) {
+    pvlog_event(&plog, "pump_selftest", "aborted: TANK_LOW");
+    pumpLog("selftest aborted: TANK_LOW");
+    return;
+  }
+  saveSelfTest();
+  char text[128];
+  snprintf(text, sizeof(text), "%s; med_I=%.3f A; flow=%.2f L/min; pulses=%lu; run=%lu ms",
+           selftest_result_text(out.result), (double)out.median_i_a, (double)out.flow_lmin,
+           (unsigned long)out.pulses, (unsigned long)out.run_ms);
+  pvlog_event(&plog, "pump_selftest", text);
+  pumpLog(text);
+  if (out.result != SELFTEST_PASS) {
+    char ftext[128];
+    snprintf(ftext, sizeof(ftext),
+             "selftest %s (med_I=%.3f A; flow=%.2f L/min; pulses=%lu): AUTO blocked until PUMP RESET",
+             selftest_result_text(out.result), (double)out.median_i_a, (double)out.flow_lmin,
+             (unsigned long)out.pulses);
+    pvlog_event(&plog, "PUMP_FAULT", ftext);
+    pumpLog(ftext);
+  }
 }
 
 // Ends a running event early (mode change, operator) and stops the pump.
@@ -812,16 +870,22 @@ void pumpCommand(const char *c) {
   while (*c == ' ') c++;
   char text[96];
   if (!*c) {
-    Serial.printf("# pump: %s, duty %.0f %%, %.2f V, %.3f A, trip: %s; INA226 %s\n",
+    Serial.printf("# pump: %s, duty %.0f %%, %.2f V, %.3f A, trip: %s; selftest: %s; INA226 %s\n",
                   pump_state_text(pump.P.state), 100.0 * pump.P.d, pump.busV, pump.currentA,
-                  pump_trip_text(pump.P.trip_reason), pump_ina.statusText());
+                  pump_trip_text(pump.P.trip_reason),
+                  selftest.fault ? "FAULT (PUMP RESET)" :
+                  selftest.last_result ? selftest_result_text(selftest.last_result) : "none",
+                  pump_ina.statusText());
   } else if (!strcmp(c, "OFF")) {
     ctrlAbort(CTRL_END_OPERATOR);  // an AUTO event ends here too (nothing if none runs)
+    selftest_abort(&selftest);
     pump.off();
     pumpLog("command PUMP OFF");
   } else if (!strcmp(c, "RESET")) {
     pump.clear();
     ctrl_clear_fault(&ctrl);  // the controller's no-flow latch too
+    selftest_clear_fault(&selftest);
+    saveSelfTest();
     pumpLog("command PUMP RESET");
   } else if (isdigit((unsigned char)*c)) {
     const float d = constrain(atol(c), 0L, 100L) / 100.0f;
@@ -971,6 +1035,7 @@ void ctrlCommand(const char *c) {
   }
   if (ENABLE_PUMP && want != ctrl_mode) {
     ctrlAbort(CTRL_END_MODE);
+    selftest_abort(&selftest);
     pump.off();
     pumpLog("pump stopped: ctrl mode change");
   }
@@ -1142,6 +1207,23 @@ void setup() {
                (unsigned long)ctrl.interrupted);
       pvlog_event(&plog, "ctrl_event", itext);
     }
+    const selftest_cfg_t stcfg = {ENABLE_PUMP_SELFTEST,
+                                  SELFTEST_UTC_MIN,
+                                  SELFTEST_WINDOW_MIN,
+                                  SELFTEST_RUN_MS,
+                                  SELFTEST_SETTLE_MS,
+                                  SELFTEST_I_LOW_A,
+                                  SELFTEST_I_HIGH_A,
+                                  SELFTEST_FLOW_MIN_LMIN,
+                                  SELFTEST_MIN_PULSES,
+                                  FLOW_PULSES_PER_L,
+                                  CTRL_BAT_MIN_V};
+    selftest_init(&selftest, &stcfg);
+    if (nvs_ok) {
+      selftest_restore(&selftest, nvs.getUChar("st_fault", 0), nvs.getUInt("st_day", 0));
+      if (selftest.fault)
+        pvlog_event(&plog, "PUMP_FAULT", "self-test fault restored from NVS: AUTO blocked until PUMP RESET");
+    }
     // The control mode saved before the reset: kept if this build may run it (and, for AUTO,
     // if the arms allow it), else OFF.
     const int saved = nvs_ok ? (int)nvs.getUChar("ctrl_mode", CTRL_OFF) : CTRL_OFF;
@@ -1258,6 +1340,7 @@ void loop() {
   if (ENABLE_PUMP) {
     at(AT_PUMP);
     ctrlLoop();                             // the running AUTO event's clock
+    if (ENABLE_PUMP_SELFTEST) selftestLoop();
     at(AT_IDLE);
   }
   if ((int32_t)(millis() - next) < 0) return;

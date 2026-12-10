@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "firmware/libraries/PvDaq/src"
-C_FILES = ["pv_ctrl_logic.c", "pv_pump_logic.c", "pv_float_logic.c"]
+C_FILES = ["pv_ctrl_logic.c", "pv_pump_logic.c", "pv_float_logic.c", "pv_selftest_logic.c"]
 
 u8, u32, i32, f32 = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_int32, ctypes.c_float
 _LIB = None
@@ -33,7 +33,8 @@ class Event(ctypes.Structure):          # mirrors ctrl_event_t
     _fields_ = [("id", u32), ("arm", i32), ("pct", u32), ("block", u32), ("pos", u32),
                 ("seed", u32), ("start_ms", u32), ("unix_s", u32), ("score", f32),
                 ("g", f32), ("bat_v", f32), ("controlled", u32), ("sprayed_ms", u32),
-                ("flow_pulses", u32), ("pump_wh", f32), ("end", u32), ("skip", u32)]
+                ("flow_pulses", u32), ("pump_wh", f32), ("pump_j", f32), ("mean_pump_i", f32),
+                ("end", u32), ("skip", u32)]
 
 
 class Saved(ctypes.Structure):          # mirrors ctrl_saved_t (pv_ctrl_logic.h), same order
@@ -58,7 +59,7 @@ class In(ctypes.Structure):             # mirrors ctrl_in_t
 
 class Tick(ctypes.Structure):           # mirrors ctrl_tick_t
     _fields_ = [("now_ms", u32), ("pump_on", i32), ("pump_fault", i32), ("flow_pulses", u32),
-                ("pump_w", f32), ("tank_low", i32)]
+                ("pump_w", f32), ("pump_v", f32), ("pump_i", f32), ("tank_low", i32)]
 
 
 class FloatGuard(ctypes.Structure):     # mirrors float_guard_t (pv_float_logic.h)
@@ -66,11 +67,33 @@ class FloatGuard(ctypes.Structure):     # mirrors float_guard_t (pv_float_logic.
                 ("pending", u32), ("since_ms", u32)]
 
 
+SELFTEST_MAX_SAMPLES = 64
+
+
+class SelfTestCfg(ctypes.Structure):    # mirrors selftest_cfg_t (pv_selftest_logic.h)
+    _fields_ = [("enabled", u32), ("utc_min", u32), ("window_min", u32), ("run_ms", u32),
+                ("settle_ms", u32), ("i_low_a", f32), ("i_high_a", f32), ("flow_min_lmin", f32),
+                ("min_pulses", u32), ("pulses_per_l", f32), ("bat_min_v", f32)]
+
+
+class SelfTestOut(ctypes.Structure):    # mirrors selftest_out_t
+    _fields_ = [("result", u32), ("median_i_a", f32), ("flow_lmin", f32), ("pulses", u32),
+                ("run_ms", u32), ("samples", u32), ("trip_reason", u32), ("unix_s", u32)]
+
+
+class SelfTest(ctypes.Structure):       # mirrors selftest_t
+    _fields_ = [("cfg", SelfTestCfg), ("active", u32), ("fault", u32), ("last_day", u32),
+                ("start_ms", u32), ("start_unix_s", u32), ("flow_start", u32),
+                ("last_result", u32), ("n_samples", u32),
+                ("i_samples", f32 * SELFTEST_MAX_SAMPLES)]
+
+
 class Ctrl(ctypes.Structure):           # mirrors ctrl_t
     _fields_ = [("cfg", Cfg), ("s", Saved), ("dirty", u32), ("interrupted", u32), ("cut", Event),
                 ("active", u32), ("duty", f32), ("last_ms", u32), ("flow_fault", u32),
-                ("flow_start", u32), ("mark_pending", u32), ("mark_ms", u32), ("energy_j", ctypes.c_double),
-                ("energy_n", u32), ("ev", Event)]
+                ("flow_start", u32), ("mark_pending", u32), ("mark_ms", u32),
+                ("energy_j", ctypes.c_double), ("curr_as", ctypes.c_double),
+                ("energy_n", u32), ("curr_ms", u32), ("curr_n", u32), ("ev", Event)]
 
 
 OFF, MANUAL, AUTO = 0, 1, 2
@@ -131,6 +154,23 @@ def lib():
     so.float_update.argtypes, so.float_update.restype = [F, ctypes.c_int, u32], ctypes.c_int
     so.float_sizeof.restype = u32
     assert so.float_sizeof() == ctypes.sizeof(FloatGuard)
+    ST, STC, STO = ctypes.POINTER(SelfTest), ctypes.POINTER(SelfTestCfg), ctypes.POINTER(SelfTestOut)
+    so.selftest_init.argtypes = [ST, STC]
+    so.selftest_restore.argtypes = [ST, u32, u32]
+    so.selftest_median.argtypes, so.selftest_median.restype = [ctypes.POINTER(f32), u32], f32
+    so.selftest_classify.argtypes, so.selftest_classify.restype = [STC, f32, f32, u32, u32], u32
+    so.selftest_maybe_start.argtypes = [ST, ctypes.c_int, ctypes.c_int, ctypes.c_int, u32,
+                                        ctypes.c_int, f32, ctypes.c_int, ctypes.c_int, u32, u32]
+    so.selftest_sample.argtypes = [ST, u32, f32, ctypes.c_int]
+    so.selftest_service.argtypes = [ST, u32, u32, ctypes.c_int, u32, ctypes.c_int, STO]
+    so.selftest_abort.argtypes = [ST]
+    so.selftest_clear_fault.argtypes = [ST]
+    so.selftest_result_text.argtypes, so.selftest_result_text.restype = [u32], ctypes.c_char_p
+    for f in (so.selftest_sizeof, so.selftest_cfg_sizeof, so.selftest_out_sizeof):
+        f.restype = u32
+    assert so.selftest_sizeof() == ctypes.sizeof(SelfTest)
+    assert so.selftest_cfg_sizeof() == ctypes.sizeof(SelfTestCfg)
+    assert so.selftest_out_sizeof() == ctypes.sizeof(SelfTestOut)
     for f in (so.ctrl_arms_error_text, so.ctrl_auto_refusal, so.ctrl_end_text, so.ctrl_skip_text):
         f.restype = ctypes.c_char_p
     so.ctrl_end_text.argtypes = so.ctrl_skip_text.argtypes = [u32]
@@ -210,13 +250,14 @@ class Controller:
         return r, ev
 
     def service(self, now_ms, pump_on, pump_fault=False, flow_pulses=None, pump_w=6.0,
-                tank_low=False):
+                pump_v=float("nan"), pump_i=float("nan"), tank_low=False):
         """flow_pulses None: water flows (a count that rises with the spray time).
-        pump_w: the pump INA226's last power reading (made-up default)."""
+        pump_w: fallback W if pump_v/pump_i are NaN."""
         if flow_pulses is None:
             flow_pulses = now_ms // 100
         t = Tick(now_ms=now_ms % 2 ** 32, pump_on=int(pump_on), pump_fault=int(pump_fault),
-                 flow_pulses=flow_pulses % 2 ** 32, pump_w=pump_w, tank_low=int(tank_low))
+                 flow_pulses=flow_pulses % 2 ** 32, pump_w=pump_w, pump_v=pump_v, pump_i=pump_i,
+                 tank_low=int(tank_low))
         ev = Event()
         r = self.so.ctrl_service(ctypes.byref(self.C), ctypes.byref(t), ctypes.byref(ev))
         self.save()

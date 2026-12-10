@@ -78,6 +78,7 @@ void PvPump::service() {
     busV = ina_.busV;
     currentA = ina_.currentA;
     powerW = ina_.powerW;
+    readSeq++;
   }
   pump_reading(&P, millis(), ina_.currentA, good ? 1 : 0);
   write();  // a trip: duty 0 on the pin at once

@@ -18,6 +18,11 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   `FLOW_PULSES_PER_L` is measured in the bucket test); `FLOAT_DEBOUNCE_MS = 2000 ms` and
   `FLOAT_LOW_LEVEL = 1` `[ASSUMPTION]` (verify switch polarity, external ~10 kΩ pull-up on GPIO 39,
   and slosh debounce on the bench before setting `HAS_FLOAT = 1`).
+- Daily pump self-test placeholders (`firmware-free-upgrades` Part 2, `pv_config.h`): `SELFTEST_UTC_MIN = 360`
+  (06:00 UTC = 09:00 Makkah), `SELFTEST_WINDOW_MIN = 30`, `SELFTEST_RUN_MS = 2000`, `SELFTEST_SETTLE_MS = 1000`,
+  `SELFTEST_I_LOW_A = 0.20 A`, `SELFTEST_I_HIGH_A = 1.20 A`, `SELFTEST_FLOW_MIN_LMIN = 0.30 L/min`,
+  `SELFTEST_MIN_PULSES = 5` — all `[ASSUMPTION]` until the bucket test measures 100 % wet, dry, and
+  blocked-outlet currents and flow.
 
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.

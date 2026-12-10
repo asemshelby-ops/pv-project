@@ -295,7 +295,10 @@ def run(sc=None):
                             eid = ctrl.C.ev.id
                             pump_max[eid] = max(pump_max.get(eid, 0.0), d)
                         done = ctrl.service(ms, d > 0, pump_fault=pump.tripped,
-                                            flow_pulses=int(pulses), pump_w=w_el if d > 0 else 0.0)
+                                            flow_pulses=int(pulses),
+                                            pump_w=w_el if d > 0 else 0.0,
+                                            pump_v=BAT_V if d > 0 else float("nan"),
+                                            pump_i=amps if d > 0 else float("nan"))
                         if done:
                             pump.off(ms)
                             line(done)
@@ -351,8 +354,10 @@ def run(sc=None):
         while ctrl.C.active:
             ms += 1000
             d = pump.service(ms)
+            p_w = spray.pump_point(p, d)[1] if d > 0 else 0.0
             done = ctrl.service(ms, d > 0, pump_fault=pump.tripped, flow_pulses=int(pulses),
-                                pump_w=spray.pump_point(p, d)[1] if d > 0 else 0.0)
+                                pump_w=p_w, pump_v=BAT_V if d > 0 else float("nan"),
+                                pump_i=(p_w / BAT_V) if d > 0 else float("nan"))
             pulses += (spray.pump_point(p, d)[0] if d > 0 else 0.0) * FLOW_PPL_SIM / 60.0
             if done:
                 pump.off(ms)

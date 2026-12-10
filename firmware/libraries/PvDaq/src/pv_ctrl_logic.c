@@ -231,7 +231,10 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
   C->last_ms = in->now_ms;
   C->flow_start = in->flow_pulses;
   C->energy_j = 0.0;
+  C->curr_as = 0.0;
   C->energy_n = 0;
+  C->curr_ms = 0;
+  C->curr_n = 0;
   C->duty = (float)e->pct / 100.0f;
   *ev = *e;
   return CTRL_STARTED;
@@ -239,7 +242,11 @@ int ctrl_alarm(ctrl_t *C, int mode, const ctrl_in_t *in, ctrl_event_t *ev) {
 
 static void finish(ctrl_t *C, uint32_t why, ctrl_event_t *done) {
   C->ev.end = why;
+  C->ev.pump_j = C->energy_n ? (float)C->energy_j : (C->ev.pct ? NAN : 0.0f);
   C->ev.pump_wh = C->energy_n ? (float)(C->energy_j / 3600.0) : (C->ev.pct ? NAN : 0.0f);
+  C->ev.mean_pump_i =
+      C->curr_ms > 0u ? (float)(C->curr_as / ((double)C->curr_ms / 1000.0))
+                      : (C->ev.pct ? NAN : 0.0f);
   C->active = 0;
   C->duty = 0.0f;
   C->s.open_event = 0;
@@ -257,9 +264,24 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
   const uint32_t dt = t->now_ms - C->last_ms;  /* wrap-around safe */
   if (t->pump_on) {
     C->ev.sprayed_ms += dt;
-    if (!isnan(t->pump_w)) {  /* the last reading, held over the pass */
-      C->energy_j += (double)t->pump_w * dt / 1000.0;
+    /* Prefer integrating INA226 bus_V * current_A directly; fall back to pump_w if V/I absent. */
+    const int have_vi = !isnan(t->pump_v) && !isnan(t->pump_i) &&
+                        (t->pump_v != 0.0f || t->pump_i != 0.0f || isnan(t->pump_w) ||
+                         t->pump_w == 0.0f);
+    double p_w = NAN;
+    if (have_vi) {
+      p_w = (double)t->pump_v * (double)t->pump_i;
+    } else if (!isnan(t->pump_w)) {
+      p_w = (double)t->pump_w;
+    }
+    if (!isnan(p_w)) {
+      C->energy_j += p_w * dt / 1000.0;
       C->energy_n++;
+    }
+    if (!isnan(t->pump_i) && (have_vi || t->pump_i != 0.0f)) {
+      C->curr_as += (double)t->pump_i * dt / 1000.0;
+      C->curr_ms += dt;
+      C->curr_n++;
     }
   }
   C->ev.flow_pulses = t->flow_pulses - C->flow_start;  /* wrap-around safe */
@@ -316,7 +338,7 @@ const char *ctrl_skip_text(uint32_t why) {
 
 static const char EVENTS_HEADER[] =
     "event_id,date,time,uptime_ms,origin,arm,duty_pct,block,pos,seed,score,G,bat_V,load_mode,"
-    "sprayed_s,flow_pulses,litres,pump_Wh,end,skip";
+    "sprayed_s,flow_pulses,litres,pump_Wh,end,skip,pump_J,mean_pump_I";
 
 const char *ctrl_events_header(void) { return EVENTS_HEADER; }
 
@@ -381,6 +403,8 @@ int ctrl_event_line(const ctrl_event_t *e, const char *utc, const char *load_mod
   add(&L, ev ? ctrl_end_text(e->end) : "");
   add(&L, ",");
   add(&L, ev ? "" : ctrl_skip_text(e->skip));
+  add_f(&L, known ? e->pump_j : NAN, 1);
+  add_f(&L, known ? e->mean_pump_i : NAN, 3);
   return L.overflow ? 0 : L.n;
 }
 

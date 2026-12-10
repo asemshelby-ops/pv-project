@@ -53,8 +53,12 @@ def read_events(folder):
     path = pathlib.Path(folder) / "ctrl_events.csv"
     e = pd.read_csv(path, dtype=str, keep_default_na=False)
     e["t0"] = pd.to_datetime(e["date"] + " " + e["time"], utc=True)
-    for c in ("duty_pct", "score", "G", "bat_V", "sprayed_s", "litres", "pump_Wh"):
-        e[c] = pd.to_numeric(e[c], errors="coerce")
+    for c in ("duty_pct", "score", "G", "bat_V", "sprayed_s", "litres", "pump_Wh",
+              "pump_J", "mean_pump_I"):
+        if c in e.columns:
+            e[c] = pd.to_numeric(e[c], errors="coerce")
+        else:
+            e[c] = np.nan
     return e
 
 
@@ -123,7 +127,11 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
                          pre_charge_limited=pre_cl, carryover_flagged=carryover))
         prev_by_day[local_day] = {"t0": t0, "duty_pct": float(e["duty_pct"]), "t_pre": t_pre}
     out = ev.assign(event_id=ev["event_id"].astype(int)).merge(pd.DataFrame(recs), on="event_id")
-    out["pump_J"] = out["pump_Wh"].fillna(0.0) * 3600
+    wh_j = out["pump_Wh"].fillna(0.0) * 3600
+    if "pump_J" in out.columns:
+        out["pump_J"] = pd.to_numeric(out["pump_J"], errors="coerce").fillna(wh_j)
+    else:
+        out["pump_J"] = wh_j
     for col in ("effect_C", "gain_J", "gain_lo_J", "gain_hi_J", "net_J"):
         out[col] = np.nan
     out["net_method"] = ""

@@ -2,6 +2,11 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-10 — Firmware free upgrades, Batch A (Parts 2 + 3): daily pump self-test & per-spray J/I (`firmware-free-upgrades`)
+- Part 2 (daily pump self-test, `ENABLE_PUMP_SELFTEST = 1`): added pure-C schedule + classifier (`pv_selftest_logic.c/.h`) running 2 s at 100 % through the normal pump driver (soft start + trips active) once/UTC day at 06:00 UTC (09:00 Makkah, `[ASSUMPTION]`) only in `CTRL AUTO` with tank OK and battery OK. Classifies median settled current + flow into `PASS` / `CLOG` / `DRY_OR_OPEN` / `JAM`; any failure logs `PUMP_FAULT` to `/events.csv` + `/pump_log.csv` and latches AUTO blocked in NVS (`st_fault`, `st_day`) until `PUMP RESET`.
+- Part 3 (energy & water per spray): integrated INA226 `bus_V * current_A` (J) and time-weighted `mean_pump_I` (A) over each control event in `pv_ctrl_logic.c` (NVS magic bumped `CTL5` -> `CTL6`); appended `pump_J` and `mean_pump_I` to `/ctrl_events.csv` (`CTRL_EVENTS_CSV_VERSION = 2`) with backward-compatible loading of 20-col v1 files in `control/analyze.py`.
+- Verification: 19/19 unit tests added (`tests/test_pump_selftest.py`, `tests/test_ctrl_energy.py`); full PC suite 805 passed / 1 skipped / 0 failed (with `NO_PROXY=127.0.0.1,localhost`); all 15/15 ESP32 builds OK with 0 warnings.
+
 ## 2026-12-10 — Firmware free upgrades, Part 1: water guard (branch `firmware-free-upgrades`)
 - Added daily litre cap (`CTRL_MAX_L_DAY = 4.0 L` `[ASSUMPTION]`, `ENABLE_WATER_GUARD = 1`) persisted in NVS (`ctrl_saved_t`, magic bumped `CTL4` -> `CTL5`), resetting on UTC day change; skips with `CTRL_SKIP_CAP_LITRES` (`cap_litres`) when reached, and logs clearly at boot + falls back to `CTRL_MAX_SPRAY_S_DAY` while `FLOW_PULSES_PER_L == 0`.
 - Added pure-C debounced float switch logic (`pv_float_logic.c/.h`) behind `HAS_FLOAT = 0` on GPIO 39 (VN, input-only, external pull-up required; `FLOAT_DEBOUNCE_MS = 2000 ms`, `FLOAT_LOW_LEVEL = 1` fail-safe `[ASSUMPTION]`). Tank low skips alarms (`CTRL_SKIP_TANK_LOW` + `TANK_LOW` event), aborts active sprays (`CTRL_END_TANK_LOW`), and refuses/stops manual pump runs.
@@ -49,6 +54,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-10 | Firmware upgrades Batch A: Parts 2 + 3 (`firmware-free-upgrades`) | daily pump self-test + per-spray `pump_J`/`mean_pump_I`; 805/805 PC tests pass, 15/15 ESP32 builds OK | pending (end of upgrades) |
 | 2026-12-10 | Firmware upgrades Part 1: water guard (`firmware-free-upgrades`) | litre cap + NVS + GPIO 39 float switch + `WATER` cmd; 15/15 ESP32 builds OK, 14/14 new unit tests pass | pending (end of upgrades) |
 | 2026-12-10 | 08 audit cleanup & firmware mutation tests | added NREL fetch + exploratory scripts (verified), tightened NREL claims, promoted 31 C mutation tests | handover/08-nrel-sys4-1min-dl.md |
 | 2026-12-07 | 08 Path B: NREL System 4 2-yr 1-min DL benchmark | 696 days / 3,083 spikes, TEST locked; 1D-CNN vs NASIM gap -4.7 pp (vs -20.9 pp Sandia) | handover/08-nrel-sys4-1min-dl.md |
