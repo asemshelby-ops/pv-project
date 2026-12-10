@@ -2,6 +2,13 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-10 — Firmware free upgrades, Batch C (Part 8 + BRINGUP §17 + Handover 09) (`firmware-free-upgrades`)
+- Part 8 (Wi-Fi, OTA & Telegram, `HAS_WIFI = 0`): pure-C OTA safety gate (`CTRL OFF` + pump stopped only), Telegram ring queue + event/skip/fault/sunset-summary formatters, and read-only HTML status page (`pv_wifi_logic.c/.h`) + core-0 FreeRTOS task driver (`pv_wifi.h/.cpp`) with bounded timeouts, `pvOutputsOff()` on OTA start, and 60 s `esp_ota_mark_app_valid_cancel_rollback()` guard.
+- Secrets hygiene: added `firmware/logger/pv_secrets.h` to `.gitignore` and committed empty template `firmware/logger/pv_secrets.example.h`.
+- Added `logger_wifi` build target in `firmware/build_all.py` using `PartitionScheme=min_spiffs` (dual 1.9 MB OTA slots + 128 KB LittleFS): **1,393,122 B flash (70%), 72,856 B RAM (22%), 0 own warnings** (default `logger` stays 560,346 B / 42% flash, 36,968 B / 11% RAM).
+- Updated `firmware/BRINGUP.md` (§17 bench checks for Parts 1–8), `docs/decisions.md`, `docs/known-issues.md`, and wrote `handover/09-firmware-free-upgrades.md` with every `[ASSUMPTION]` constant and what measurement sets it.
+- Verification: **823 passed, 1 skipped, 0 failed** on full PC pytest (`NO_PROXY=127.0.0.1,localhost`); all **16/16 ESP32 builds OK, 0 own warnings**.
+
 ## 2026-12-10 — Firmware free upgrades, Batch B (Parts 4 + 5 + 6 + 7) (`firmware-free-upgrades`)
 - Part 4 (marker press codes, `ENABLE_MARKER_CODES = 1`): pure-C GPIO 27 decoder (`pv_marker_logic.c/.h`) within 2 s window: 1 short = `panel_cleaned`, 2 short = `tank_refilled` (resets Part 1 daily litre counter in NVS), 3 short = `shade_cloth_on` (tags next AUTO alarm as controlled), 1 long (>= 2 s) = `shade_cloth_off`; appended `code,meaning` to `/markers.csv` (old 3-col files still load in `analysis/ingest.py` & `scada/ingest.py`).
 - Part 5 (probe cross-check, `ENABLE_PROBE_CHECK = 1`): pure-C 10-min T1..T5 median comparator (`pv_probe_logic.c/.h`); flags deviation `> PROBE_DEV_MAX_C` (3.0 C `[ASSUMPTION]`) or stuck `< 0.0625 C` while median moved for 30 min; appended `probe_flag` column (CSV v6 -> v7) + `probe_fault`/`probe_ok` events; `analysis/ingest.py` (`detector_frame`, `drop_probe_flagged`) and `control/analyze.py` drop flagged rows while v0..v6 files load unchanged.
@@ -65,9 +72,10 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
-| 2026-12-10 | Firmware upgrades Batch B: Parts 4 + 5 + 6 + 7 (`firmware-free-upgrades`) | marker codes, probe cross-check (CSV v7), washout lockout, block scheduler; 817/817 PC tests pass, 15/15 ESP32 builds OK | pending (end of upgrades) |
-| 2026-12-10 | Firmware upgrades Batch A: Parts 2 + 3 (`firmware-free-upgrades`) | daily pump self-test + per-spray `pump_J`/`mean_pump_I`; 805/805 PC tests pass, 15/15 ESP32 builds OK | pending (end of upgrades) |
-| 2026-12-10 | Firmware upgrades Part 1: water guard (`firmware-free-upgrades`) | litre cap + NVS + GPIO 39 float switch + `WATER` cmd; 15/15 ESP32 builds OK, 14/14 new unit tests pass | pending (end of upgrades) |
+| 2026-12-10 | Firmware upgrades Batch C: Part 8 + docs + handover (`firmware-free-upgrades`) | Wi-Fi/OTA/Telegram (`HAS_WIFI=0`), BRINGUP §17, handover 09; 823/823 PC tests pass, 16/16 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
+| 2026-12-10 | Firmware upgrades Batch B: Parts 4 + 5 + 6 + 7 (`firmware-free-upgrades`) | marker codes, probe cross-check (CSV v7), washout lockout, block scheduler; 817/817 PC tests pass, 15/15 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
+| 2026-12-10 | Firmware upgrades Batch A: Parts 2 + 3 (`firmware-free-upgrades`) | daily pump self-test + per-spray `pump_J`/`mean_pump_I`; 805/805 PC tests pass, 15/15 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
+| 2026-12-10 | Firmware upgrades Part 1: water guard (`firmware-free-upgrades`) | litre cap + NVS + GPIO 39 float switch + `WATER` cmd; 15/15 ESP32 builds OK, 14/14 new unit tests pass | handover/09-firmware-free-upgrades.md |
 | 2026-12-10 | 08 audit cleanup & firmware mutation tests | added NREL fetch + exploratory scripts (verified), tightened NREL claims, promoted 31 C mutation tests | handover/08-nrel-sys4-1min-dl.md |
 | 2026-12-10 | 08 NREL audit cleanup (`nrel-dl-cleanup`) | added NREL fetch + exploratory scripts (verified) + unit tests, tightened NREL claims, kept TEST locked | handover/08-nrel-sys4-1min-dl.md |
 | 2026-12-07 | 08 Path B: NREL System 4 2-yr 1-min DL benchmark | 696 days / 3,083 spikes, TEST locked; 1D-CNN vs NASIM gap -4.7 pp (vs -20.9 pp Sandia) | handover/08-nrel-sys4-1min-dl.md |

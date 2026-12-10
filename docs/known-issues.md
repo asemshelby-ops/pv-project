@@ -29,6 +29,13 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   (tune after first logging week); `WASHOUT_U_EFF = 38.68 W/(m2 K)`, `WASHOUT_DT_C = 1.0 C`,
   `WASHOUT_MIN_LOCKOUT_MIN = 5`, `WASHOUT_MAX_LOCKOUT_MIN = 30` (fit after first logging week; `ENABLE_WASHOUT = 0`);
   `SCHED_GRACE_S = 60`, `SCHED_MAX_BLOCK_MIN = 15` (`ENABLE_BLOCKS = 0`, awaits supervisor approval).
+- Wi-Fi / OTA / Telegram placeholders (`firmware-free-upgrades` Part 8, `pv_config.h`, `HAS_WIFI = 0`):
+  `WIFI_CONNECT_TIMEOUT_MS = 10000`, `WIFI_RETRY_BACKOFF_MS = 30000`, `WIFI_HTTP_TIMEOUT_MS = 5000`,
+  `WIFI_SUNSET_UTC_MIN = 900` (15:00 UTC = 18:00 Makkah), `WIFI_OTA_CONFIRM_MS = 60000` — all `[ASSUMPTION]`.
+  `pv_wifi.cpp` uses `WiFiClientSecure::setInsecure()` (`[ASSUMPTION]`) to avoid breaking on CA rotation;
+  pin Telegram's root CA before long-term public deployment. Note also that `logger_wifi` needs
+  `PartitionScheme=min_spiffs` (128 KB LittleFS vs 1.5 MB on `default`, reducing SD-outage flash ring
+  capacity while Wi-Fi is enabled) and draws extra current from the 9 Ah AGM battery.
 
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
