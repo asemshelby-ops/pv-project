@@ -2,6 +2,16 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-10 — Audit cleanup: NREL reproducibility scripts & claim tightening (`nrel-dl-cleanup`)
+- Added & verified `dl/nrel_sys4_fetch.py` (bit-for-bit 1,052,639-row parity vs `nrel_sys4_2015_2016.parquet`), `dl/exploratory_ensemble_drift.py` (validation-only; TEST stays locked), and unit tests (`tests/test_dl_nrel_scripts.py`).
+- Softened overclaimed headlines in `handover/08-nrel-sys4-1min-dl.md` and `docs/dl_readiness/nrel_sys4_1min/exploratory_ensemble_drift.md` (cross-site confounding, rolling-threshold circularity & spray-cooling feedback, non-significant hybrid CI); recorded decision to keep NREL TEST locked.
+
+## 2026-12-07 (evening) — Path B: 2-year 1-min DL vs NASIM benchmark (NREL PVDAQ System 4, TEST locked)
+- Downloaded 2 full years (2015–2016, 1.05M 1-min rows) of NREL x-Si System 4 (Golden, CO, semi-arid BSk, UTC-7) to git-ignored `data/external/nrel_pvdaq_sys4/` via `dl/nrel_sys4_fetch.py`.
+- `dl.ingest`: PASS on all gates (696 complete days, 0 flat Tm runs, 3,083 valid spikes = 4.43/day).
+- `dl.score_all` (348 fit / 104 tune / 104 val / 140 locked TEST): on NREL, 1D-CNN vs NASIM val recall gap is -4.7 pp vs -20.9 pp on Sandia (val recall 74.6% vs 79.3%; FA/day 0.343 vs 0.645; secondary val-swept matched FA<=0.10: 1D-CNN 3-seed mean 57.8% vs NASIM 61.2%) and GRU is -6.2 pp (73.1% at 0.427 FA/day) — consistent with the data-volume hypothesis though confounded by site/climate/3.4x spike rate. Both alarm 4 min earlier than the threshold rule (5.0 vs 9.0 min); winter->summer FA drift hits every detector.
+- Saved results & figure in `docs/dl_readiness/nrel_sys4_1min/` + `handover/08-nrel-sys4-1min-dl.md`.
+
 ## 2026-12-07 — UQU K.A.CARE 15-min climate audit, twin sensitivity & Day-1 reference
 - Moved raw K.A.CARE files out of tracked `firmware/Solar/` into git-ignored `data/external/uqu_kacare/`.
 - Built `analysis/uqu_kacare.py` + `tests/test_uqu_kacare.py`: verified AST end-of-interval timestamps (0.095 deg zenith MAE), masked 23-day zero block (Jan 2020), 24-day GHI closure fault (Sep 2020), and high-U95 spikes; documented 15x post-outage anemometer stall jump (2020–22 vs 2015–18).
@@ -32,6 +42,8 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-10 | 08 NREL audit cleanup (`nrel-dl-cleanup`) | added NREL fetch + exploratory scripts (verified) + unit tests, tightened NREL claims, kept TEST locked | handover/08-nrel-sys4-1min-dl.md |
+| 2026-12-07 | 08 Path B: NREL System 4 2-yr 1-min DL benchmark | 696 days / 3,083 spikes, TEST locked; 1D-CNN vs NASIM gap -4.7 pp (vs -20.9 pp Sandia) | handover/08-nrel-sys4-1min-dl.md |
 | 2026-12-07 | 07 UQU K.A.CARE climate audit & Day-1 check | clean parquet, report + 3 figs, twin `[SIM]` comparison, 13/13 targeted tests passed | handover/07-uqu-kacare-climate.md |
 | 2026-12-05 | STATUS.md §13: branch work since 22 Nov | docs only | none |
 | 2026-12-05 | Light setup: progress/decisions/known-issues docs + "Done when" rules in CLAUDE.md | 4 files, docs only | none (small step) |
