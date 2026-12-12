@@ -22,5 +22,7 @@ media/
 export/c/generated/*.ini
 # External public datasets (downloaded locally, never committed)
 data/external/
+# Raw logger CSVs (kept local, backed up separately with SHA256SUMS per docs/paper/05)
+data/raw/
 # Claude Code worktrees
 .claude/worktrees/

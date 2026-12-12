@@ -1,7 +1,7 @@
 # Handover 09 — Firmware Free Upgrades (Parts 1–8)
 
 Date: 2026-12-10
-Branch: `firmware-free-upgrades` (branched from `main` at `edd2b4a`; **not pushed, not merged**).
+Branch: `firmware-free-upgrades` (branched from `main` at `edd2b4a`; **merged into main at 8fac7a4, not pushed**).
 
 ## What was done
 
@@ -16,7 +16,7 @@ All 8 firmware upgrades are implemented in pure C (`*_logic.c/.h`) with PC unit 
 | 5 | DS18B20 panel probe cross-check (10-min T1..T5 median comparison, 30-min deviation/stuck flags; CSV v6 → v7 `probe_flag`; PC `analysis/ingest.py` & `control/analyze.py` drop flagged rows) | `ENABLE_PROBE_CHECK 1` | `pv_probe_logic.c`, `pv_log_logic.c` | `41d3b28` |
 | 6 | Return-to-trend lockout (steady-state Faiman model `T_exp = Ta + G / U_eff` from `twin/thermal.py` & `CLAUDE.md`, min/max guards, missing-sensor fallback to fixed 15 min) | `ENABLE_WASHOUT 0` | `pv_washout_logic.c`, `pv_ctrl_logic.c` | `41d3b28` |
 | 7 | Spray-block scheduler (`/schedule.csv` parser + `ctrl_scheduled()` with `origin = scheduled` + PC generator `python -m control.schedule`) | `ENABLE_BLOCKS 0` | `pv_sched_logic.c`, `pv_ctrl_logic.c` | `41d3b28` |
-| 8 | Non-blocking core-0 Wi-Fi task, OTA (`CTRL OFF` only + `pvOutputsOff()` + 60 s rollback confirm), Telegram bot alerts & sunset summary, read-only status web page, gitignored `pv_secrets.h` + `pv_secrets.example.h` | `HAS_WIFI 0` | `pv_wifi_logic.c` (+ `pv_wifi.cpp` when `HAS_WIFI 1`) | Batch C |
+| 8 | Non-blocking core-0 Wi-Fi task, OTA (`CTRL OFF` only + `pvOutputsOff()` + 60 s rollback confirm), Telegram bot alerts & sunset summary, read-only status web page, gitignored `pv_secrets.h` + `pv_secrets.example.h` | `HAS_WIFI 0` | `pv_wifi_logic.c` (+ `pv_wifi.cpp` when `HAS_WIFI 1`) | `acf854f` |
 
 ## Complete `[ASSUMPTION]` table (and what measurement sets each)
 

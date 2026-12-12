@@ -737,15 +737,17 @@ Code: `PvDaq/src/pv_ctrl_logic.h` (rules), `control/` (PC copy, simulation, anal
 | `ARMS 0 30 50 70 100` | a NEW design (2–8 duties): new seed, block 0. Refused in AUTO. Do it once, before the first AUTO day, and then leave it |
 | `PUMP OFF` | stops the pump at once; in AUTO also ends the running event (`end = operator_stop`) |
 | `PUMP RESET` | after a trip or a no-flow stop, once the cause is found; AUTO then sprays again |
-| marker button | in AUTO: the **next alarm** within 30 min is tagged `controlled` (shade-cloth test); the press is in `/markers.csv` as always |
+| marker button | Part 4 codes (`ENABLE_MARKER_CODES 1`, §17): 1 short press = `panel_cleaned`; 2 short presses (within 2 s) = `tank_refilled` (resets the daily litre counter); 3 short presses (within 2 s) = `shade_cloth_on` (in AUTO: tags the **next alarm** within 30 min as `controlled`); long hold (≥ 2 s) = `shade_cloth_off`. Logged in `/markers.csv` with `code,meaning` |
 
 **A field day.**
-1. Morning: clean the module and the PYR20 dome with the two marker presses **before** typing
-   `CTRL AUTO` — in AUTO a press tags the next alarm as a controlled spike.
+1. Morning: clean the module and the PYR20 dome, then give **1 short press** of the marker button
+   (`panel_cleaned`) — do **not** press twice within 2 s (2 short presses = `tank_refilled`, which
+   resets the daily litre counter) — **before** typing `CTRL AUTO`.
 2. Type `ARMS` (check: AUTO possible), then `CTRL AUTO`. Serial: `# ctrl mode: off -> auto`.
-3. Controlled spikes: press the marker, put the 20 % shade mesh over the module **and** the
-   PYR20 for ≈ 20 min, take it off; the rise after it is the spike (the supervisor counts it).
-   Write the times on the day's sheet.
+3. Controlled spikes: give **3 short presses** within 2 s (`shade_cloth_on` — in AUTO this tags the
+   next alarm within 30 min as `controlled`), put the 20 % shade mesh over the module **and** the
+   PYR20 for ≈ 20 min, then take it off and give a **long hold (≥ 2 s)** (`shade_cloth_off`); the
+   rise after it is the spike (the supervisor counts it). Write the times on the day's sheet.
 4. Leave it. Each alarm → an event (≈ 6 rows with `event_id`/`arm`) or a skipped alarm with its
    reason in `/ctrl_events.csv`. Re-heat alarms after a spray are skipped as `lockout`.
 5. Evening: `CTRL OFF`. Copy the card: the day files, `/ctrl_events.csv`, `/events.csv`,
