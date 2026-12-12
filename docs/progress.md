@@ -2,6 +2,11 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-13 — Post-merge docs & Wi-Fi/OTA safety fixes (`main`, local, not pushed)
+- Commit 1 (`53ff10a`): deduplicated `docs/progress.md` NREL audit cleanup entry/row; updated `handover/09-firmware-free-upgrades.md` merge status (`8fac7a4`) and Part 8 commit (`acf854f`); aligned `firmware/BRINGUP.md` §16 marker instructions with Part 4 press codes; added `data/raw/` to `.gitignore`.
+- Commit 2 (`b429710`, `HAS_WIFI=1` only): added `extern "C" bool verifyRollbackLater() { return true; }` inside `#if HAS_WIFI` in `firmware/logger/logger.ino` (confirmed `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` in `out/firmware_build/logger_wifi/sdkconfig` and strong `T verifyRollbackLater` in `logger_wifi` ELF while `logger` stays `W`); added pure-C `wifi_ota_password_ok()` and required non-empty `PV_OTA_PASSWORD` in `wifi_ota_allowed()` / `updateOtaGate()` with boot Serial notice and unit tests (`tests/test_wifi_logic.py`); updated `docs/decisions.md`, `docs/known-issues.md`, and `firmware/BRINGUP.md` §17 (added deliberate-crash OTA rollback bench test).
+- Verification: **824 passed, 1 skipped, 0 failed** (`NO_PROXY=127.0.0.1,localhost`); **16/16 ESP32 builds OK, 0 own warnings** (`logger` unchanged at 560,346 B / 42% flash, 36,968 B / 11% RAM; `logger_wifi` 1,393,466 B / 70% flash, 72,856 B / 22% RAM). Wrote `handover/10-post-merge-fixes.md`.
+
 ## 2026-12-10 — Firmware free upgrades, Batch C (Part 8 + BRINGUP §17 + Handover 09) (`firmware-free-upgrades`)
 - Part 8 (Wi-Fi, OTA & Telegram, `HAS_WIFI = 0`): pure-C OTA safety gate (`CTRL OFF` + pump stopped only), Telegram ring queue + event/skip/fault/sunset-summary formatters, and read-only HTML status page (`pv_wifi_logic.c/.h`) + core-0 FreeRTOS task driver (`pv_wifi.h/.cpp`) with bounded timeouts, `pvOutputsOff()` on OTA start, and 60 s `esp_ota_mark_app_valid_cancel_rollback()` guard.
 - Secrets hygiene: added `firmware/logger/pv_secrets.h` to `.gitignore` and committed empty template `firmware/logger/pv_secrets.example.h`.
@@ -68,6 +73,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-13 | Post-merge docs & Wi-Fi/OTA safety fixes (`main`) | docs/BRINGUP §16/`.gitignore` cleanup; `verifyRollbackLater()` + non-empty `PV_OTA_PASSWORD` gate; 824/824 PC tests pass, 16/16 ESP32 builds OK | handover/10-post-merge-fixes.md |
 | 2026-12-10 | Firmware upgrades Batch C: Part 8 + docs + handover (`firmware-free-upgrades`) | Wi-Fi/OTA/Telegram (`HAS_WIFI=0`), BRINGUP §17, handover 09; 823/823 PC tests pass, 16/16 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
 | 2026-12-10 | Firmware upgrades Batch B: Parts 4 + 5 + 6 + 7 (`firmware-free-upgrades`) | marker codes, probe cross-check (CSV v7), washout lockout, block scheduler; 817/817 PC tests pass, 15/15 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
 | 2026-12-10 | Firmware upgrades Batch A: Parts 2 + 3 (`firmware-free-upgrades`) | daily pump self-test + per-spray `pump_J`/`mean_pump_I`; 805/805 PC tests pass, 15/15 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
