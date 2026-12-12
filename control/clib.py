@@ -266,7 +266,8 @@ def lib():
     assert so.sched_sizeof() == ctypes.sizeof(SchedTable)
     assert so.sched_entry_sizeof() == ctypes.sizeof(SchedEntry)
     TQ, WS = ctypes.POINTER(TgQueue), ctypes.POINTER(WifiStatus)
-    so.wifi_ota_allowed.argtypes = [ctypes.c_int, ctypes.c_int]
+    so.wifi_ota_password_ok.argtypes = [ctypes.c_char_p]
+    so.wifi_ota_allowed.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p]
     so.tg_queue_init.argtypes = [TQ]
     so.tg_queue_push.argtypes = [TQ, ctypes.c_char_p]
     so.tg_queue_pop.argtypes = [TQ, ctypes.c_char_p, ctypes.c_int]

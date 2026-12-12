@@ -93,10 +93,11 @@ void updateOtaGate() {
   pump_on = g_pump_active;
   portEXIT_CRITICAL(&g_mux);
 
-  const bool allow = (WiFi.status() == WL_CONNECTED) && wifi_ota_allowed(mode, pump_on);
+  const bool allow = (WiFi.status() == WL_CONNECTED) &&
+                     wifi_ota_allowed(mode, pump_on, g_creds.ota_pass);
   if (allow && !g_ota_running) {
     if (g_creds.ota_host && g_creds.ota_host[0]) ArduinoOTA.setHostname(g_creds.ota_host);
-    if (g_creds.ota_pass && g_creds.ota_pass[0]) ArduinoOTA.setPassword(g_creds.ota_pass);
+    ArduinoOTA.setPassword(g_creds.ota_pass);
     ArduinoOTA.setPort(WIFI_OTA_PORT);
     ArduinoOTA.onStart([]() {
       // Force pump and Stage 2 outputs LOW before flashing.

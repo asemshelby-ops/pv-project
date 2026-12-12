@@ -11,6 +11,7 @@ from control import clib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIG = (ROOT / "firmware/libraries/PvDaq/src/pv_config.h").read_text(encoding="utf-8")
 WIFI_CPP = (ROOT / "firmware/libraries/PvDaq/src/pv_wifi.cpp").read_text(encoding="utf-8")
+LOGGER_INO = (ROOT / "firmware/logger/logger.ino").read_text(encoding="utf-8")
 GITIGNORE = (ROOT / ".gitignore").read_text(encoding="utf-8")
 SECRETS_EX = (ROOT / "firmware/logger/pv_secrets.example.h").read_text(encoding="utf-8")
 
@@ -19,12 +20,23 @@ pytestmark = pytest.mark.skipif(clib.find_gcc() is None, reason="no gcc")
 
 def test_ota_allowed_only_in_ctrl_off_with_pump_stopped():
     so = clib.lib()
-    assert so.wifi_ota_allowed(clib.OFF, 0) == 1
-    assert so.wifi_ota_allowed(clib.OFF, 1) == 0
-    assert so.wifi_ota_allowed(clib.MANUAL, 0) == 0
-    assert so.wifi_ota_allowed(clib.MANUAL, 1) == 0
-    assert so.wifi_ota_allowed(clib.AUTO, 0) == 0
-    assert so.wifi_ota_allowed(clib.AUTO, 1) == 0
+    pw = b"bench-ota-pass"
+    assert so.wifi_ota_allowed(clib.OFF, 0, pw) == 1
+    assert so.wifi_ota_allowed(clib.OFF, 1, pw) == 0
+    assert so.wifi_ota_allowed(clib.MANUAL, 0, pw) == 0
+    assert so.wifi_ota_allowed(clib.MANUAL, 1, pw) == 0
+    assert so.wifi_ota_allowed(clib.AUTO, 0, pw) == 0
+    assert so.wifi_ota_allowed(clib.AUTO, 1, pw) == 0
+
+
+def test_ota_refused_when_password_empty_or_null():
+    so = clib.lib()
+    assert so.wifi_ota_password_ok(None) == 0
+    assert so.wifi_ota_password_ok(b"") == 0
+    assert so.wifi_ota_password_ok(b"p") == 1
+    assert so.wifi_ota_allowed(clib.OFF, 0, None) == 0
+    assert so.wifi_ota_allowed(clib.OFF, 0, b"") == 0
+    assert so.wifi_ota_allowed(clib.OFF, 0, b"non-empty") == 1
 
 
 def test_telegram_ring_queue_fifo_and_nonblocking_drop_oldest():
@@ -112,11 +124,15 @@ def test_wifi_config_driver_safety_and_secrets_never_committed():
         line = next(l for l in CONFIG.splitlines() if f"{name} =" in l)
         assert "[ASSUMPTION]" in line, line
 
-    # Driver runs on core 0, enforces OTA only in CTRL OFF with pvOutputsOff(), keeps rollback,
-    # and registers ONLY HTTP_GET read-only handlers
+    # Driver runs on core 0, enforces OTA only in CTRL OFF with non-empty password and
+    # pvOutputsOff(), keeps rollback active via verifyRollbackLater(), and registers ONLY
+    # HTTP_GET read-only handlers
     assert "xTaskCreatePinnedToCore(wifiTask" in WIFI_CPP
-    assert "wifi_ota_allowed(" in WIFI_CPP and "pvOutputsOff();" in WIFI_CPP
+    assert "wifi_ota_allowed(mode, pump_on, g_creds.ota_pass)" in WIFI_CPP
+    assert "pvOutputsOff();" in WIFI_CPP
     assert "esp_ota_mark_app_valid_cancel_rollback()" in WIFI_CPP
+    assert 'extern "C" bool verifyRollbackLater() { return true; }' in LOGGER_INO
+    assert "wifi_ota_password_ok(PV_OTA_PASSWORD)" in LOGGER_INO
     assert "HTTP_POST" not in WIFI_CPP and "HTTP_PUT" not in WIFI_CPP
 
     # Secrets hygiene: pv_secrets.h gitignored, example has empty credentials, not tracked

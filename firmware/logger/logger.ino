@@ -1372,6 +1372,12 @@ void bootEvent() {
   at(AT_SETUP);
 }
 
+#if HAS_WIFI
+// Override Arduino-ESP32's weak C symbol in esp32-hal-misc.c (extern "C" prevents C++ mangling)
+// so initArduino() does not mark a new OTA image valid at boot before the 60 s rollback guard.
+extern "C" bool verifyRollbackLater() { return true; }
+#endif
+
 void setup() {
   pvOutputsOff();
   Serial.begin(115200);
@@ -1561,8 +1567,12 @@ void setup() {
     const PvWifiCreds creds = {PV_WIFI_SSID, PV_WIFI_PASS, PV_TG_BOT_TOKEN, PV_TG_CHAT_ID,
                                PV_OTA_HOSTNAME, PV_OTA_PASSWORD};
     pvWifiBegin(creds);
-    Serial.printf("# wifi: background task started (core 0); OTA in CTRL OFF only; SSID %s\n",
+    Serial.printf("# wifi: background task started (core 0); OTA %s; SSID %s\n",
+                  wifi_ota_password_ok(PV_OTA_PASSWORD) ? "in CTRL OFF only" : "disabled",
                   PV_WIFI_SSID[0] ? "set" : "EMPTY (copy pv_secrets.example.h -> pv_secrets.h)");
+    if (!wifi_ota_password_ok(PV_OTA_PASSWORD)) {
+      Serial.println("# wifi: OTA disabled (PV_OTA_PASSWORD is empty; set a non-empty password in pv_secrets.h)");
+    }
   }
 #endif
   Serial.printf("# ctrl mode: %s (CTRL OFF | CTRL MANUAL | CTRL AUTO; PROPOSAL, default OFF)\n",

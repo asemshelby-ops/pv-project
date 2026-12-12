@@ -38,8 +38,10 @@ typedef struct {
   int32_t ota_enabled;       /* 1 iff OTA currently active (CTRL OFF only) */
 } wifi_status_t;
 
-/* OTA safety gate: 1 ONLY when ctrl_mode == CTRL_OFF and pump is OFF; 0 otherwise. */
-int wifi_ota_allowed(int ctrl_mode, int pump_active);
+/* OTA safety gate: 1 ONLY when ctrl_mode == CTRL_OFF, pump is OFF, and ota_pass is non-empty;
+ * 0 otherwise (empty/NULL password disables OTA to prevent unauthenticated LAN flashing). */
+int wifi_ota_password_ok(const char *ota_pass);
+int wifi_ota_allowed(int ctrl_mode, int pump_active, const char *ota_pass);
 
 /* Fixed-size Telegram outbound message ring queue (drops oldest if full, never blocks). */
 void tg_queue_init(tg_queue_t *Q);

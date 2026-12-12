@@ -22,8 +22,12 @@ static void fmt_utc_s(uint32_t unix_s, char *out, size_t size) {
            (unsigned)(tod / 3600u), (unsigned)((tod % 3600u) / 60u), (unsigned)(tod % 60u));
 }
 
-int wifi_ota_allowed(int ctrl_mode, int pump_active) {
-  return (ctrl_mode == CTRL_OFF && !pump_active) ? 1 : 0;
+int wifi_ota_password_ok(const char *ota_pass) {
+  return (ota_pass && ota_pass[0]) ? 1 : 0;
+}
+
+int wifi_ota_allowed(int ctrl_mode, int pump_active, const char *ota_pass) {
+  return (ctrl_mode == CTRL_OFF && !pump_active && wifi_ota_password_ok(ota_pass)) ? 1 : 0;
 }
 
 void tg_queue_init(tg_queue_t *Q) { memset(Q, 0, sizeof(*Q)); }

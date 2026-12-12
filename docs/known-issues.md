@@ -33,9 +33,13 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   `WIFI_CONNECT_TIMEOUT_MS = 10000`, `WIFI_RETRY_BACKOFF_MS = 30000`, `WIFI_HTTP_TIMEOUT_MS = 5000`,
   `WIFI_SUNSET_UTC_MIN = 900` (15:00 UTC = 18:00 Makkah), `WIFI_OTA_CONFIRM_MS = 60000` — all `[ASSUMPTION]`.
   `pv_wifi.cpp` uses `WiFiClientSecure::setInsecure()` (`[ASSUMPTION]`) to avoid breaking on CA rotation;
-  pin Telegram's root CA before long-term public deployment. Note also that `logger_wifi` needs
-  `PartitionScheme=min_spiffs` (128 KB LittleFS vs 1.5 MB on `default`, reducing SD-outage flash ring
-  capacity while Wi-Fi is enabled) and draws extra current from the 9 Ah AGM battery.
+  pin Telegram's root CA before long-term public deployment. OTA now requires a non-empty
+  `PV_OTA_PASSWORD` in `pv_secrets.h` (empty password disables OTA at boot) and overrides
+  `extern "C" verifyRollbackLater()` so `pvWifiConfirmOtaIfReady()` runs after 60 s, **not yet
+  verified on hardware** — run the BRINGUP §17 OTA rollback test (flash a deliberately crashing
+  build over OTA and confirm automatic rollback) before field use. Note also that `logger_wifi`
+  needs `PartitionScheme=min_spiffs` (128 KB LittleFS vs 1.5 MB on `default`, reducing SD-outage
+  flash ring capacity while Wi-Fi is enabled) and draws extra current from the 9 Ah AGM battery.
 
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
