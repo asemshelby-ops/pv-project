@@ -1,0 +1,47 @@
+# InfluxDB 2.7 + Grafana for the NASIM dashboard, for a PC WITH Docker (Linux, macOS, or
+# Windows with Docker Desktop). On Asim's laptop (no Docker) use start-grafana.bat instead.
+#
+#   cd scada/grafana
+#   docker compose up -d            then: Grafana http://127.0.0.1:3000 (admin / admin)
+#   docker compose down             stop (the data stay in the named volumes)
+#
+# The bridge runs outside Docker, next to scada.run:
+#   python -m scada.influx_bridge --token nasim-dev-token
+# The token and password below are for a laptop that nobody else can reach: both ports
+# listen on 127.0.0.1 only. Change them before opening the ports to any network.
+services:
+  influxdb:
+    image: influxdb:2.7.12
+    ports: ["127.0.0.1:8086:8086"]
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: nasim
+      DOCKER_INFLUXDB_INIT_PASSWORD: nasim-dev-password
+      DOCKER_INFLUXDB_INIT_ORG: nasim
+      DOCKER_INFLUXDB_INIT_BUCKET: nasim
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: nasim-dev-token
+    volumes: [influx-data:/var/lib/influxdb2, influx-config:/etc/influxdb2]
+  influx-replay-bucket:          # the second bucket (replay); runs once, then exits
+    image: influxdb:2.7.12
+    depends_on: [influxdb]
+    restart: on-failure
+    entrypoint: ["sh", "-c", "sleep 5; influx bucket list --host http://influxdb:8086 --token nasim-dev-token --org nasim --name nasim_replay >/dev/null 2>&1 || influx bucket create --host http://influxdb:8086 --token nasim-dev-token --org nasim --name nasim_replay --retention 30d"]
+  grafana:
+    image: grafana/grafana-oss:13.0.2
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [influxdb]
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_ORG: nasim
+      INFLUX_TOKEN: nasim-dev-token
+      GF_NASIM_DASHBOARDS: /var/lib/grafana/nasim-dashboards
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/nasim-dashboards/nasim-live.json
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # view without login (127.0.0.1 only)
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/nasim-dashboards:ro
+      - grafana-data:/var/lib/grafana
+volumes: {influx-data: {}, influx-config: {}, grafana-data: {}}
