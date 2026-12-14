@@ -1,0 +1,12 @@
+# Loads every dashboard JSON in scada/grafana/dashboards into the folder "NASIM".
+# GF_NASIM_DASHBOARDS is the absolute path of that folder (set by the start script).
+apiVersion: 1
+providers:
+  - name: nasim
+    folder: NASIM
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: ${GF_NASIM_DASHBOARDS}

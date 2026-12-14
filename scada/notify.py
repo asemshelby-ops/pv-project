@@ -111,25 +111,53 @@ def load_config(path=CONFIG_PATH):
     return Config(token, chat, str(raw.get("label", "PV rig"))[:40])
 
 
+def save_chat_id(path, chat_id):
+    """Write a new chat_id into the config file, keeping every other key (also the "_"
+    comments). Used when Telegram says the group became a supergroup."""
+    path = pathlib.Path(path)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["chat_id"] = chat_id
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 # --- Telegram Bot API ------------------------------------------------------------------------
 
 class TelegramError(Exception):
-    """A call that did not succeed. `retry_after`: seconds Telegram asked to wait (429)."""
+    """A call that did not succeed. `retry_after`: seconds Telegram asked to wait (429).
+    `migrate_to`: the new chat ID when a group was upgraded to a supergroup (400)."""
 
-    def __init__(self, message, retry_after=None):
+    def __init__(self, message, retry_after=None, migrate_to=None):
         super().__init__(message)
         self.retry_after = retry_after
+        self.migrate_to = migrate_to
 
 
 class TelegramClient:
     """The two Bot API methods used here, over HTTPS with the standard library."""
 
-    def __init__(self, token, chat_id, api_url=API_URL, timeout=TIMEOUT_S):
+    def __init__(self, token, chat_id, api_url=API_URL, timeout=TIMEOUT_S, on_migrate=None):
         self.token, self.chat_id = token, chat_id
         self.api_url, self.timeout = api_url.rstrip("/"), timeout
+        self.on_migrate = on_migrate            # called with the new chat ID, see send()
 
     @classmethod
-    def from_config(cls, cfg, **kw):
+    def from_config(cls, cfg, path=None, log=None, **kw):
+        """A client for this config. With `path`, a group that became a supergroup gets its
+        new chat ID written into that file, so the next start uses it too."""
+        if path is not None and "on_migrate" not in kw:
+            log = log or (lambda m: print(m, flush=True))
+
+            def on_migrate(new_id):
+                try:
+                    save_chat_id(path, new_id)
+                    log(f"telegram: the group became a supergroup; its new chat_id was "
+                        f"saved in {path}")
+                except (OSError, ValueError) as e:
+                    log(f"telegram: the group became a supergroup, but {path} could not be "
+                        f"updated ({type(e).__name__}); run --chat-id and put the new ID in")
+            kw["on_migrate"] = on_migrate
         return cls(cfg.bot_token, cfg.chat_id, **kw)
 
     def _redact(self, text):
@@ -149,9 +177,11 @@ class TelegramClient:
             except (ValueError, OSError):
                 body = {}
             desc = body.get("description") or e.reason
-            retry = (body.get("parameters") or {}).get("retry_after")
+            params = body.get("parameters") or {}
+            retry, migrate = params.get("retry_after"), params.get("migrate_to_chat_id")
             raise TelegramError(self._redact(f"HTTP {e.code}: {desc}"),
-                                float(retry) if retry is not None else None) from None
+                                float(retry) if retry is not None else None,
+                                int(migrate) if isinstance(migrate, int) else None) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
             reason = getattr(e, "reason", e)
             raise TelegramError(self._redact(f"Telegram not reachable: {reason}")) from None
@@ -163,8 +193,19 @@ class TelegramClient:
     def send(self, text):
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT - 20] + "\n... (cut)"
-        return self._call("sendMessage", {"chat_id": self.chat_id, "text": text,
-                                          "disable_web_page_preview": True})
+        payload = {"text": text, "link_preview_options": {"is_disabled": True}}
+        try:
+            return self._call("sendMessage", {"chat_id": self.chat_id, **payload})
+        except TelegramError as e:
+            if e.migrate_to is None or e.migrate_to == self.chat_id:
+                raise
+            new_id = e.migrate_to
+        # The group was upgraded to a supergroup (Telegram does this by itself, e.g. when
+        # some group settings change) and got a new ID: follow it and send again, once.
+        self.chat_id = new_id
+        if self.on_migrate is not None:
+            self.on_migrate(new_id)
+        return self._call("sendMessage", {"chat_id": self.chat_id, **payload})
 
     def updates(self):
         return self._call("getUpdates", {"timeout": 0})
@@ -556,7 +597,7 @@ def main(argv=None):
                 print(f"chat_id {cid}   {name}")
             return 0
         cfg = load_config(a.config)
-        client = TelegramClient.from_config(cfg)
+        client = TelegramClient.from_config(cfg, path=a.config)
         if a.demo_alarm:
             for text in demo_alarm_texts(cfg.label):
                 client.send(text)

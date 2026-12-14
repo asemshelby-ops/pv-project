@@ -27,3 +27,6 @@ data/external/
 data/raw/
 # Claude Code worktrees
 .claude/worktrees/
+
+# InfluxDB token for the Grafana bridge (scada/influx_bridge.py): local only, never commit
+scada/influx.local.json

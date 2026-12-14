@@ -52,6 +52,8 @@ flash and RAM left on the board (logger uses 35 % flash, 9 % RAM today,
 
 **When InfluxDB / Grafana would be reconsidered:** several devices, or rates well above
 one row per 10 s. One logger does not justify it (architecture.md, sections 5 and 6).
+2026-12-14: built anyway as an OPTIONAL mirror for industry-standard dashboards
+([grafana.md](grafana.md)); SQLite stays the record of truth.
 
 ## 3. FUTURE: remote access
 

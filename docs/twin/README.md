@@ -22,6 +22,7 @@ same rooftop, and shown in the SCADA as a simulation source.
 | [simulation-results.md](simulation-results.md) | the first runs: validation hook on synthetic files, comparison of the five strategies. Simulation only |
 | [ranking.md](ranking.md) | which unmeasured quantity changes the result most, one at a time (`twin.rank`) |
 | [refs.md](refs.md), [refs.bib](refs.bib) | the twin's references not in `paper/refs.bib`, checked 2026-11-14, and what each check covered |
+| [pvlib-baseline.md](pvlib-baseline.md) | independent pvlib baseline (`twin/pvlib_baseline.py`): expected temperature and P_mp per logged row; pvlib against the twin and the MATLAB model |
 | [SUMMARY-AR.md](SUMMARY-AR.md) | ملخص بالعربية للفريق |
 | [WHAT-DECIDES-AR.md](WHAT-DECIDES-AR.md) | ما الذي يحسم مشروع التبريد؟ ترتيب الكميات غير المقيسة (للفريق) |
 
@@ -39,6 +40,7 @@ same rooftop, and shown in the SCADA as a simulation source.
 | `twin/rank.py` | one-at-a-time ranking of the unmeasured quantities by their effect on net energy |
 | `twin/fit.py` | fits parameters to rig files and writes the overlay that replaces placeholders |
 | `twin/validate.py` | validation hook: replay of logger files against measured temperature and power |
+| `twin/pvlib_baseline.py` | pvlib-only baseline: expected module temperature and P_mp for logger files |
 | `twin/data/pump_curve_R385_TEMPLATE.csv` | the table Abdullah fills in on the bench |
 | `scada/sim_source.py`, `scada/web/rooftop.*` | the twin as a SIMULATION source of the SCADA |
 

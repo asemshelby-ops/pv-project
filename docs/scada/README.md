@@ -35,6 +35,8 @@ anything to the board.
 | [architecture.md](architecture.md) | the parts, the data flow, the two design choices (SQLite, light web app), the alarm life cycle, known limits |
 | [tag-list.md](tag-list.md) | generated: tags, units, ranges, status bits, alarm bits, alarm definitions |
 | [telegram.md](telegram.md) | phone alerts through a Telegram bot: what is sent, rate limit, daily heartbeat, BotFather setup, chat ID |
+| [grafana.md](grafana.md) | optional: InfluxDB + Grafana dashboard fed from the historian (setup-grafana.bat, start-grafana.bat) |
+| [ignition.md](ignition.md) | plan: Ignition (industrial SCADA) reading the same data; licence notes; gateway script |
 | [roadmap.md](roadmap.md) | what comes later (MQTT from the ESP32, remote access, the cooling actuator), all marked FUTURE |
 
 ## How to run it (Windows, from the project folder)
