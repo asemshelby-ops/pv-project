@@ -98,9 +98,9 @@ def start_notifier(a, db, stop, threads):
         cfg = notify.load_config(path)
     except notify.ConfigError as e:
         raise SystemExit(f"Telegram alerts: {e}. Fix it or start with --no-telegram.") from None
-    n = notify.Notifier(db, notify.TelegramClient.from_config(cfg), label=cfg.label)
+    n = notify.Notifier(db, notify.TelegramClient.from_config(cfg, path=path), label=cfg.label)
     threads.append(threading.Thread(target=n.run, args=(stop,), name="telegram"))
-    print(f"Telegram alerts: on (chat {cfg.chat_id}); state file {n.state_path}", flush=True)
+    print(f"Telegram alerts: on; state file {n.state_path}", flush=True)
     return n
 
 
