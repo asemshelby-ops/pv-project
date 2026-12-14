@@ -27,6 +27,10 @@ Power BI tables (daily summary, spikes, sweeps, alarms) from the SD-card files:
 `python -m analysis.powerbi --data <folder>` -> `out/powerbi/`; see
 [docs/powerbi.md](docs/powerbi.md).
 
+Daily data report of the campaign (one A4 page + a Telegram message):
+`python -m analysis.daily_report --data <folder>` or `daily-report.bat`; see
+[docs/daily-report.md](docs/daily-report.md).
+
 Seeds 0-4 are **burned**: their test results were seen while designing the
 current NASIM-GBT, so the current version is judged on seeds 5-9 only.
 

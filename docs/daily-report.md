@@ -1,0 +1,117 @@
+# Daily data report of the campaign
+
+Code: `analysis/daily_report.py`. Tests: `tests/test_daily_report.py` (synthetic days with
+faults put in on purpose, both data sources, a local fake Telegram).
+
+Every evening it makes **one A4 page** about the newest day of data and, if Telegram is set
+up, sends a **short message plus the PDF** to the same chat as the SCADA alerts. It only
+reads the data; it never changes a logger file or the historian, and it does not touch the
+firmware.
+
+```
+logger SD card  -->  copy to a folder  -->  daily_report  -->  out/daily/<date>/NASIM_daily_<date>.pdf
+   (or the SCADA historian)                      |
+                                                 +--> Telegram: message + PDF
+```
+
+## 1. Run it
+
+| How | Command |
+|---|---|
+| Windows, double-click | `daily-report.bat` |
+| Any computer | `python -m analysis.daily_report --data <folder with YYYYMMDD.csv>` |
+| A chosen day | add `--date 2026-12-16` |
+| From the SCADA historian | `python -m analysis.daily_report --db out/scada/historian.sqlite` |
+| Send to the phone | add `--telegram` (the .bat adds it when `scada/telegram.local.json` exists) |
+
+`daily-report.bat` reads the data folder from the first line of `daily-report.cfg` (create it
+next to the script, for example `D:\sd_copy`); without the file it uses `data\raw`.
+
+Every evening by itself (Windows Task Scheduler, 18:30, run once in a terminal):
+
+```
+schtasks /Create /TN "NASIM daily report" /SC DAILY /ST 18:30 /TR "cmd /c set NASIM_NO_OPEN=1 && \"C:\path\to\pv-project\daily-report.bat\""
+```
+
+The computer must be on at 18:30 and must have the day's data (SD card copied, or the SCADA
+running on the live serial link).
+
+## 2. What is on the page
+
+| Block | What it tells you |
+|---|---|
+| Verdict | GOOD, CHECK or PROBLEM, and the reasons in one line |
+| Data received | rows between 06:00 and 18:00 against one row every 10 s (4320) |
+| Gaps | every hole of 1 min or more with its start and end; restarts of the board |
+| Plots | sun (with the clear-sky model curve), module and air temperature, module power; red bands = no data, violet bands = thermal spikes |
+| Sensor checks | one line per sensor group with a coloured dot and, if not green, what to look at |
+| Thermal spikes | the day's spikes (rise of 3 degC or more in 10 min) with size and likely cause, from `analysis/events.py`, the paper's labelling |
+| Footer | energy of the day, irradiation, campaign totals so far |
+
+Files in `out/daily/<date>/`: the PDF, a PNG of the same page, `summary.json` (every number),
+`spikes.csv`, `telegram.txt` (the message), `sent.json` (written once it was sent).
+
+## 3. The checks and their limits
+
+All limits are **screening limits for a daily look `[ASSUMPTION]`**, constants at the top of
+`analysis/daily_report.py`. They are not sensor specifications and not results.
+
+| Check | Yellow (look at it) | Red (problem) |
+|---|---|---|
+| Rows received | below 98 % | below 90 % |
+| Longest gap | 5 min or more | 30 min or more |
+| Valid readings per channel | below 98 % | below 90 % |
+| Back sensor apart from the other four (median) | more than 3 degC | |
+| Back sensor frozen | no change for 30 min while the others moved 1 degC | |
+| Air temperature | outside 0..55 degC | |
+| Pyranometer at night | more than 10 W/m2 | |
+| Day's irradiation / clear sky | above 1.15 | |
+| Module voltage / current | outside -0.5..25 V / -0.3..6.5 A | |
+| Battery minimum (all 24 h) | below 11.8 V | below 11.0 V |
+| Logger box temperature | above 60 degC | above 70 degC |
+| Logger health | fault bits, restarts, rows without clock time, slow rows, rows waiting for the card | rows lost (`ring_dropped`) |
+
+Notes:
+- **Power** on the page is what the charge controller takes from the module, not the
+  module's maximum power (docs/STATUS.md section 2). It is shown to see that the module is
+  connected and working, not to judge cooling.
+- The **historian** does not store `bat_V`, `T_encl`, `probe_flag` or `cycle_ms`: with
+  `--db` those lines read "not recorded". The SD-card files have everything.
+- A day that is still running is judged up to the time of the run.
+
+## 4. Telegram
+
+Same bot, same config file and same client as the SCADA alerts (`scada/notify.py`,
+`docs/scada/telegram.md`); only the PDF upload (`sendDocument`) is added here. The token is
+never printed.
+
+- One report per day of data. A second run the same day says "already sent"; `--resend`
+  sends again.
+- If the newest data is older than today, the message says so ("copy the SD card or check
+  the logger").
+- Synthetic or replayed data (a folder made by `scada.replay` / `scada.demo_data`, or a
+  replay historian) is **not sent**, unless `--allow-test`; the message then starts with
+  `TEST, not measurements`.
+- If the text went out but the PDF upload failed, the day is not marked as sent, so the next
+  run sends both again.
+
+Example:
+
+```
+PV rig daily report 2026-12-16: PROBLEM
+Data: 94.7% of 06:00-18:00 (4092/4320 rows), longest gap 35 min at 11:05
+- Module back T1-T5: not moving for 30 min: T3
+- Battery: down to 11.60 V at 06:00; the logger runs from this battery
+Sun: peak 845 W/m2, 4.98 kWh/m2
+Module: max 53.6 degC at 12:40 (air 30.8)
+Spikes: none (2 smaller rises)
+Campaign: day 2, 2 spikes so far
+```
+(numbers from the synthetic test days, not measurements)
+
+## 5. Try it without the rig
+
+```
+python -m scada.demo_data                      (needs the synthetic paper run, see docs/scada/README.md)
+python -m analysis.daily_report --data out/scada/demo_source
+```
