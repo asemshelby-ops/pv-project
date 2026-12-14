@@ -150,7 +150,8 @@ def raise_direct(db, d, t, wall):
 
 def test_client_posts_the_message_to_the_bot_api(tg):
     client(tg.url).send("hello")
-    assert tg.messages == [{"chat_id": CHAT, "text": "hello", "disable_web_page_preview": True}]
+    assert tg.messages == [{"chat_id": CHAT, "text": "hello",
+                            "link_preview_options": {"is_disabled": True}}]
 
 
 def test_a_too_long_message_is_cut_to_telegrams_limit(tg):

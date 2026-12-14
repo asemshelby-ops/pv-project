@@ -164,7 +164,7 @@ class TelegramClient:
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT - 20] + "\n... (cut)"
         return self._call("sendMessage", {"chat_id": self.chat_id, "text": text,
-                                          "disable_web_page_preview": True})
+                                          "link_preview_options": {"is_disabled": True}})
 
     def updates(self):
         return self._call("getUpdates", {"timeout": 0})
