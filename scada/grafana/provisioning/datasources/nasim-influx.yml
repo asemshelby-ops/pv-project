@@ -1,0 +1,18 @@
+# Grafana data source for the NASIM InfluxDB (docs/scada/grafana.md).
+# The values come from the environment that starts Grafana (start-grafana.bat or
+# docker-compose.yml); the token itself is never written into this file.
+apiVersion: 1
+datasources:
+  - name: NASIM InfluxDB
+    uid: nasim-influx
+    type: influxdb
+    access: proxy
+    url: ${INFLUX_URL}
+    isDefault: true
+    editable: false
+    jsonData:
+      version: Flux
+      organization: ${INFLUX_ORG}
+      defaultBucket: nasim
+    secureJsonData:
+      token: ${INFLUX_TOKEN}
