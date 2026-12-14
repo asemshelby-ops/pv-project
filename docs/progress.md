@@ -73,6 +73,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-14 | pvlib baseline (`pvlib-baseline`) | `twin/pvlib_baseline.py`: pvlib-only expected temperature and P_mp per logger row; twin placeholder gamma is -0.462 vs GAMMA_LIT -0.40 %/degC; Faiman vs SAPM up to 7 degC apart in calm air; 44/44 targeted tests pass | handover/11-pvlib-baseline.md |
 | 2026-12-13 | Post-merge docs & Wi-Fi/OTA safety fixes (`main`) | docs/BRINGUP §16/`.gitignore` cleanup; `verifyRollbackLater()` + non-empty `PV_OTA_PASSWORD` gate; 824/824 PC tests pass, 16/16 ESP32 builds OK | handover/10-post-merge-fixes.md |
 | 2026-12-10 | Firmware upgrades Batch C: Part 8 + docs + handover (`firmware-free-upgrades`) | Wi-Fi/OTA/Telegram (`HAS_WIFI=0`), BRINGUP §17, handover 09; 823/823 PC tests pass, 16/16 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
 | 2026-12-10 | Firmware upgrades Batch B: Parts 4 + 5 + 6 + 7 (`firmware-free-upgrades`) | marker codes, probe cross-check (CSV v7), washout lockout, block scheduler; 817/817 PC tests pass, 15/15 ESP32 builds OK | handover/09-firmware-free-upgrades.md |
