@@ -1,0 +1,222 @@
+"""Daily campaign report (analysis/daily_report.py) on SYNTHETIC logger files with faults
+put in on purpose, from both sources (day files and the SCADA historian), and its Telegram
+path against a local fake Bot API. Nothing here reaches the internet."""
+import http.server
+import json
+import pathlib
+import threading
+
+import pandas as pd
+import pytest
+
+from analysis import daily_report as dr
+from analysis import fake_logger
+from data import synth
+from scada import historian, notify
+from scada import ingest as scada_ingest
+from scada import run as scada_run
+
+TOKEN = "123456789:" + "A" * 35
+CLEAN, FAULTY = "2026-12-15", "2026-12-16"
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory):
+    """Two synthetic days as logger files. Day 2: a 35-min and a 3-min hole, T3 frozen for
+    an hour, a low battery in the morning and a hot logger box at noon."""
+    out = tmp_path_factory.mktemp("days")
+    days, _ = synth.generate(7, n_days=2, start_date=CLEAN, hard=True)
+    d2, t = days["date"] == FAULTY, days["time"]
+    days["bat_V"], days["T_encl"] = 12.8, 38.0
+    days.loc[d2 & (t < "07:30:00"), "bat_V"] = 11.6
+    days.loc[d2 & (t > "12:00:00") & (t < "14:00:00"), "T_encl"] = 63.0
+    days.loc[d2 & (t >= "09:30:00") & (t < "10:30:00"), "T3"] = 41.25
+    fake_logger.write_logger_files(days, out)
+    f = out / "20261216.csv"                       # rows are UTC = local - 3 h
+    keep = [line for line in f.read_text().splitlines()
+            if not ("08:05:00" <= line[11:19] < "08:40:00"
+                    or "12:00:00" <= line[11:19] < "12:03:00")]
+    f.write_text("\n".join(keep) + "\n")
+    return out
+
+
+@pytest.fixture(scope="module")
+def tables(folder):
+    df, _ = dr.load_folder(folder)
+    return df
+
+
+def by_name(summary):
+    return {c["name"]: c for c in summary["checks"]}
+
+
+def test_a_clean_day_is_good_and_complete(tables):
+    s, *_ = dr.build_summary(tables, CLEAN)
+    assert s["verdict"] == "GOOD" and s["reasons"] == []
+    c = s["completeness"]
+    assert (c["rows"], c["expected"], c["gaps"], c["restarts"]) == (4320, 4320, [], 0)
+    assert all(x["status"] == dr.OK for x in s["checks"])
+
+
+def test_gaps_are_found_with_their_times_and_lower_the_completeness(tables):
+    c = dr.build_summary(tables, FAULTY)[0]["completeness"]
+    assert [(g["start"], g["end"], g["seconds"]) for g in c["gaps"]] == [
+        ("11:05", "11:40", 2100.0), ("15:00", "15:03", 180.0)]
+    assert c["rows"] == 4320 - 210 - 18 and c["status"] == dr.BAD
+    assert c["share"] == pytest.approx(4092 / 4320)
+
+
+def test_each_injected_fault_is_flagged_on_its_own_line_and_nothing_else(tables):
+    s = dr.build_summary(tables, FAULTY)[0]
+    checks = by_name(s)
+    assert s["verdict"] == "PROBLEM"
+    assert "T3" in checks["Module back T1-T5"]["note"]
+    assert checks["Battery"]["status"] == dr.CHECK and "11.60 V" in checks["Battery"]["note"]
+    assert checks["Logger box temperature"]["status"] == dr.CHECK
+    for name in ("Air (BME280)", "Sun (PYR20)", "Module V and I (INA226)", "Logger health"):
+        assert checks[name]["status"] == dr.OK, name
+
+
+def test_the_day_that_is_still_running_is_judged_up_to_now(tables):
+    now = pd.Timestamp(f"{CLEAN} 12:00:00")
+    _, day = dr.pick_day(tables, CLEAN)
+    c = dr.completeness(day[day["t_local"] < now], CLEAN, now)
+    assert c["running"] and c["expected"] == 2160 and c["share"] == 1.0 and c["gaps"] == []
+
+
+def test_spikes_come_from_the_papers_labelling(tables):
+    from analysis import events, ingest
+    _, day = dr.pick_day(tables, CLEAN)
+    ev, sp = dr.spikes(day)
+    ref = events.label(ingest.detector_frame(day))
+    assert sp["spikes"] == int(((ref["class"] == "spike") & ref["valid"]).sum()) >= 1
+    assert sum(sp["by_cause"].values()) == sp["spikes"]
+
+
+def test_campaign_totals_grow_with_the_days(tables):
+    a = dr.build_summary(tables, CLEAN)[0]["campaign"]
+    b = dr.build_summary(tables, FAULTY)[0]["campaign"]
+    assert (a["days"], b["days"]) == (1, 2) and b["spikes"] >= a["spikes"]
+
+
+def test_the_page_and_the_files_are_written(folder, tmp_path):
+    (folder / dr.SENTINEL).write_text("SYNTHETIC test days\n")
+    try:
+        lines = []
+        s, out = dr.run(data=folder, date=FAULTY, out=tmp_path, log=lines.append)
+    finally:
+        (folder / dr.SENTINEL).unlink()
+    pdf = out / f"NASIM_daily_{FAULTY}.pdf"
+    assert pdf.read_bytes()[:5] == b"%PDF-" and pdf.stat().st_size > 20_000
+    assert (out / f"NASIM_daily_{FAULTY}.png").stat().st_size > 20_000
+    assert json.loads((out / "summary.json").read_text())["verdict"] == "PROBLEM"
+    text = (out / "telegram.txt").read_text()
+    assert text.startswith("TEST, not measurements") and "longest gap 35 min at 11:05" in text
+    assert s["test_note"] == "SYNTHETIC test days"
+
+
+def test_the_historian_gives_the_same_day_as_the_files(folder, tables, tmp_path):
+    db = tmp_path / "h.sqlite"
+    scada_run.open_historian(db, "replay")
+    conn = historian.connect(db)
+    scada_ingest.FolderIngest(conn, folder).poll()
+    conn.close()
+    df, mode = dr.load_historian(db)
+    assert mode == "replay"
+    a, b = dr.build_summary(tables, FAULTY)[0], dr.build_summary(df, FAULTY)[0]
+    assert a["completeness"]["rows"] == b["completeness"]["rows"]
+    assert a["completeness"]["gaps"] == b["completeness"]["gaps"]
+    assert a["spikes"]["spikes"] == b["spikes"]["spikes"]
+    assert a["numbers"]["t_mod_max_C"] == pytest.approx(b["numbers"]["t_mod_max_C"], abs=0.01)
+    assert by_name(b)["Battery"]["status"] == dr.NA          # not stored in the historian
+
+
+# --- Telegram, against a local fake Bot API -----------------------------------------------
+
+class FakeBotApi:
+    def __init__(self, fail_document=False):
+        self.calls, fake = [], self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                method = self.path.rsplit("/", 1)[-1]
+                fake.calls.append((method, self.headers["Content-Type"], body))
+                bad = fail_document and method == "sendDocument"
+                out = json.dumps({"ok": not bad, "result": {}}).encode()
+                self.send_response(400 if bad else 200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.client = notify.TelegramClient(
+            TOKEN, -100123, api_url=f"http://127.0.0.1:{self.server.server_port}", timeout=5)
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def api():
+    a = FakeBotApi()
+    yield a
+    a.close()
+
+
+def test_message_and_pdf_are_sent_once_per_day(folder, tmp_path, api):
+    lines = []
+    for _ in range(2):
+        dr.run(data=folder, date=FAULTY, out=tmp_path, telegram=True, client=api.client,
+               log=lines.append)
+    assert [c[0] for c in api.calls] == ["sendMessage", "sendDocument"]
+    text = json.loads(api.calls[0][2])["text"]
+    assert "daily report 2026-12-16: PROBLEM" in text and "Battery" in text
+    assert api.calls[1][1].startswith("multipart/form-data")
+    assert b"%PDF-" in api.calls[1][2] and b"NASIM_daily_2026-12-16.pdf" in api.calls[1][2]
+    assert any("already sent" in str(x) for x in lines)
+    dr.run(data=folder, date=FAULTY, out=tmp_path, telegram=True, client=api.client,
+           resend=True, log=lines.append)
+    assert len(api.calls) == 4
+
+
+def test_test_data_is_not_sent_unless_asked_and_is_then_labelled(folder, tmp_path, api):
+    (folder / dr.SENTINEL).write_text("SYNTHETIC test days\n")
+    try:
+        dr.run(data=folder, date=CLEAN, out=tmp_path, telegram=True, client=api.client,
+               log=lambda *_: None)
+        assert api.calls == []
+        dr.run(data=folder, date=CLEAN, out=tmp_path, telegram=True, allow_test=True,
+               client=api.client, log=lambda *_: None)
+    finally:
+        (folder / dr.SENTINEL).unlink()
+    assert json.loads(api.calls[0][2])["text"].startswith("TEST, not measurements")
+
+
+def test_old_data_is_called_out_in_the_message(tables):
+    s = dr.build_summary(tables, FAULTY)[0]
+    assert "NOTE: the newest data is from 2026-12-16" in dr.telegram_text(s, today="2026-12-18")
+    assert "NOTE" not in dr.telegram_text(s, today=FAULTY)
+
+
+def test_a_failed_upload_never_shows_the_token_and_is_not_marked_sent(folder, tmp_path):
+    api = FakeBotApi(fail_document=True)
+    try:
+        with pytest.raises(notify.TelegramError) as e:
+            dr.run(data=folder, date=CLEAN, out=tmp_path, telegram=True, client=api.client,
+                   log=lambda *_: None)
+    finally:
+        api.close()
+    assert TOKEN not in str(e.value)
+    assert not (pathlib.Path(tmp_path) / CLEAN / "sent.json").exists()
+
+
+def test_the_report_never_writes_into_the_data_folder(folder, tmp_path):
+    before = {p.name: p.stat().st_mtime_ns for p in folder.iterdir()}
+    dr.run(data=folder, date=CLEAN, out=tmp_path, log=lambda *_: None)
+    assert before == {p.name: p.stat().st_mtime_ns for p in folder.iterdir()}

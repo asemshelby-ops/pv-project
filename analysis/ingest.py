@@ -147,6 +147,14 @@ def read_logger(src, calib=None):
     df.attrs["rows_malformed"] = malformed
     df["charge_limited"] = charge_limited(df)
 
+    return localise_and_segment(df)
+
+
+def localise_and_segment(df):
+    """Add the local-time columns and `segment` (module docstring) to a table that has
+    t_utc, time_source, uptime_ms, probe_flag and the detector inputs. Shared by
+    read_logger and by readers of other stores of the same rows (the SCADA historian:
+    analysis/daily_report.py)."""
     local = df["t_utc"].dt.tz_convert(config.TZ)
     df["date_utc"] = df["t_utc"].dt.strftime("%Y-%m-%d")
     df["time_utc"] = df["t_utc"].dt.strftime("%H:%M:%S")
