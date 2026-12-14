@@ -142,7 +142,7 @@ The phone should show `PV rig SCADA: test message ...`. Then start the SCADA as 
 .venv\Scripts\python -m scada.run --folder D:\sd_copy
 ```
 
-It prints `Telegram alerts: on (chat ...)`. Without the file it prints
+It prints `Telegram alerts: on; state file ...` (the chat ID is not printed). Without the file it prints
 `Telegram alerts: off`; with a broken file it refuses to start (so nobody believes
 alerts are on when they are not); `--no-telegram` switches them off,
 `--telegram <file>` uses another config file. To see a heartbeat without waiting for
