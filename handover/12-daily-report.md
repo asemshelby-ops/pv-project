@@ -1,4 +1,4 @@
-# 11 - Daily data report of the campaign (branch `daily-report`, from main 91cab2f)
+# 12 - Daily data report of the campaign (branch `daily-report`, from main 91cab2f)
 
 Date: 2026-12-14. Cloud session (project thread "Build daily Campaign 1 auto-report").
 
