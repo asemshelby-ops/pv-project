@@ -21,6 +21,7 @@ from scada import alarms, historian, model, notify, run, server, sim_source
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOKEN = "123456789:" + "AAbbCCdd_-" * 4                       # shape of a real token, not one
 CHAT = -1001234567890
+NEW_CHAT = -1009876543210                                      # after a supergroup upgrade
 BIT = {name: 1 << bit for name, bit in STATUS_BITS.items()}
 T0 = calendar.timegm((2026, 11, 15, 6, 0, 0))                 # 09:00 Makkah
 
@@ -62,6 +63,11 @@ class FakeTelegram:
                     return self._answer(429, {"ok": False, "error_code": 429,
                                               "description": "Too Many Requests",
                                               "parameters": {"retry_after": fake.retry_after}})
+                if fake.mode == "migrate" and payload.get("chat_id") != NEW_CHAT:
+                    return self._answer(400, {
+                        "ok": False, "error_code": 400,
+                        "description": "Bad Request: group chat was upgraded to a supergroup chat",
+                        "parameters": {"migrate_to_chat_id": NEW_CHAT}})
                 if fake.mode == "hang":
                     fake.in_flight.set()
                     time.sleep(fake.hang_s)
@@ -558,7 +564,7 @@ def test_api_state_reports_the_telegram_alerts(db, tg):
 
 def test_command_line_lists_chats_and_sends_a_test(tmp_path, tg, monkeypatch, capsys):
     monkeypatch.setattr(notify, "API_URL", tg.url)
-    monkeypatch.setattr(notify.TelegramClient.__init__, "__defaults__", (tg.url, 2.0))
+    monkeypatch.setattr(notify.TelegramClient.__init__, "__defaults__", (tg.url, 2.0, None))
     cfg = write_config(tmp_path / "c.json")
     assert notify.main(["--config", str(cfg), "--chat-id"]) == 0
     out = capsys.readouterr().out
@@ -589,7 +595,7 @@ def test_demo_alarm_has_the_real_format_marked_demo(db, tg):
 
 def test_demo_alarm_command_touches_no_historian_and_no_rate_limit(tmp_path, tg, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(notify.TelegramClient.__init__, "__defaults__", (tg.url, 2.0))
+    monkeypatch.setattr(notify.TelegramClient.__init__, "__defaults__", (tg.url, 2.0, None))
     cfg = write_config(tmp_path / "c.json")
     before = sorted(p.name for p in tmp_path.rglob("*"))
     assert notify.main(["--config", str(cfg), "--demo-alarm",
@@ -600,3 +606,44 @@ def test_demo_alarm_command_touches_no_historian_and_no_rate_limit(tmp_path, tg,
     assert "RAISED TEMP_FAIL (P1)" in texts[0] and "CLEARED TEMP_FAIL" in texts[1]
     assert notify.main(["--config", str(cfg), "--demo-alarm"]) == 0      # no 30-min hold
     assert len(tg.texts()) == 4
+
+
+# --- a group upgraded to a supergroup (seen for real on 2026-12-14) ----------------------------
+
+def test_a_supergroup_upgrade_is_followed_and_saved_in_the_config(tg, tmp_path):
+    cfg_path = tmp_path / "telegram.local.json"
+    cfg_path.write_text(json.dumps({"_note": "keep me", "bot_token": TOKEN, "chat_id": CHAT,
+                                    "label": "PV rig"}), encoding="utf-8")
+    tg.mode = "migrate"
+    logs = []
+    c = notify.TelegramClient.from_config(notify.load_config(cfg_path), path=cfg_path,
+                                          log=logs.append, api_url=tg.url, timeout=2.0)
+    c.send("hello")
+    assert [m["chat_id"] for m in tg.messages] == [NEW_CHAT]
+    assert c.chat_id == NEW_CHAT
+    saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert saved == {"_note": "keep me", "bot_token": TOKEN, "chat_id": NEW_CHAT,
+                     "label": "PV rig"}
+    assert notify.load_config(cfg_path).chat_id == NEW_CHAT
+    assert len(logs) == 1 and "supergroup" in logs[0]
+    assert TOKEN not in logs[0] and str(NEW_CHAT) not in logs[0]
+    c.send("again")                                    # no second migration round trip
+    assert [m["chat_id"] for m in tg.messages] == [NEW_CHAT, NEW_CHAT]
+
+
+def test_without_a_config_path_the_upgrade_is_followed_in_memory_only(tg):
+    tg.mode = "migrate"
+    c = client(tg.url)
+    c.send("hello")
+    assert [m["chat_id"] for m in tg.messages] == [NEW_CHAT]
+
+
+def test_the_notifier_keeps_delivering_after_a_supergroup_upgrade(tg, tmp_path):
+    cfg_path = tmp_path / "telegram.local.json"
+    cfg_path.write_text(json.dumps({"bot_token": TOKEN, "chat_id": CHAT}), encoding="utf-8")
+    tg.mode = "migrate"
+    c = notify.TelegramClient.from_config(notify.load_config(cfg_path), path=cfg_path,
+                                          log=lambda m: None, api_url=tg.url, timeout=2.0)
+    c.send("one")
+    c.send("two")
+    assert len(tg.messages) == 2 and tg.attempts == 3   # one refused try, then two sends

@@ -159,7 +159,7 @@ toward the 30-min limit, so it can be run while the SCADA is running.
 | `HTTP 401: Unauthorized` | wrong token, or it was revoked; copy it again from BotFather |
 | `HTTP 400: Bad Request: chat not found` | wrong `chat_id`, or nobody wrote to the bot yet (3.2) |
 | `HTTP 403: Forbidden: bot was blocked by the user` / `kicked from the group` | unblock the bot / add it to the group again |
-| `HTTP 400: ... group chat was upgraded to a supergroup chat` | the group's ID changed; run `--chat-id` again |
+| `HTTP 400: ... group chat was upgraded to a supergroup chat` | the group's ID changed. Since 2026-12-14 this is handled by itself: the new ID (it starts with -100) is taken from Telegram's answer, the message is sent again, and the new ID is saved in `scada/telegram.local.json`. If the file cannot be written, run `--chat-id` again |
 | `Telegram not reachable: ...` | no internet on the PC, or the network blocks `api.telegram.org` (check from the lab PC) |
 | `HTTP 429: Too Many Requests` | handled: it waits as long as Telegram asks |
 
@@ -168,8 +168,9 @@ toward the 30-min limit, so it can be run while the SCADA is running.
 
 ## 5. Not checked yet
 
-- The tests use a local imitation of the Telegram Bot API; no message was sent to the real
-  Telegram from this code. First real check: `--test` from the lab PC.
+- The tests use a local imitation of the Telegram Bot API. Real check 2026-12-14 from the
+  laptop: Telegram answered (token OK) but refused the old group ID, because the group had
+  become a supergroup; this is now followed by itself (section on errors).
 - Whether the campus network lets the lab PC reach `api.telegram.org`.
 - What leaves the lab: alarm codes, times, temperatures and row counts go through
   Telegram's servers. No personal data, but tell the supervisor before switching it on.
