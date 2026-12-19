@@ -1,0 +1,19 @@
+# Pinned build environment (arduino-cli sketch profile). Same core as the logger.
+# Build:  python firmware/build_all.py tinyml          (profile esp32 = the logger's board)
+# ESP32-C3 test board (native USB serial):  arduino-cli compile --profile c3 ...
+profiles:
+  esp32:
+    fqbn: esp32:esp32:esp32wrover
+    platforms:
+      - platform: esp32:esp32 (3.3.8)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - Chirale_TensorFLowLite (2.0.0)   # registry spelling, capital L in "FLow"
+  c3:
+    fqbn: esp32:esp32:esp32c3:CDCOnBoot=cdc
+    platforms:
+      - platform: esp32:esp32 (3.3.8)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - Chirale_TensorFLowLite (2.0.0)
+default_profile: esp32
