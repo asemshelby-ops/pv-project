@@ -24,6 +24,7 @@ SKETCHES = (sorted(p.parent for p in FW.glob("tests/*/sketch.yaml"))
             + [FW / "hello_nasim", FW / "nasim_replay", FW / "logger", FW / "tinyml_nasim"])
 BUILDS = [(s, s.name, "") for s in SKETCHES] + [
     (FW / "logger", "logger_pump", " -DENABLE_PUMP=1 -DHAS_FLOW=1"),
+    (FW / "logger", "logger_tinyml", " -DENABLE_TINYML=1"),
     (FW / "logger", "logger_pump_float",
      " -DENABLE_PUMP=1 -DHAS_FLOW=1 -DHAS_FLOAT=1 -DENABLE_WASHOUT=1 -DENABLE_BLOCKS=1"),
     (FW / "logger", "logger_wifi",
@@ -34,13 +35,20 @@ BUILDS = [(s, s.name, "") for s in SKETCHES] + [
 def compile_sketch(sketch, name, define):
     cmd = ["arduino-cli", "compile", "--warnings", "all", "--build-path",
            str(ROOT / "out/firmware_build" / name)]
-    if "HAS_WIFI=1" in define:
+    if "ENABLE_TINYML=1" in define:
+        # Shadow-mode TFLite Micro build uses the esp32_tinyml profile (adds
+        # Chirale_TensorFLowLite 2.0.0 + PartitionScheme=min_spiffs) without altering esp32.
+        cmd += ["--profile", "esp32_tinyml"]
+    elif "HAS_WIFI=1" in define:
         # Wi-Fi + TLS + WebServer + ArduinoOTA (~1.39 MB) exceeds the default 1.25 MB OTA slot;
         # min_spiffs provides dual 1.9 MB OTA slots (full rollback) + 128 KB LittleFS.
         cmd += ["--fqbn", "esp32:esp32:esp32wrover:PartitionScheme=min_spiffs"]
     cmd.append(str(sketch))
     if sketch.name in ("logger", "nasim_replay", "tinyml_nasim"):
-        inc = f"-I{ROOT / 'export/c'} -I{ROOT / 'export/c/generated'}".replace("\\", "/") + define
+        inc = f"-I{ROOT / 'export/c'} -I{ROOT / 'export/c/generated'}".replace("\\", "/")
+        if "ENABLE_TINYML=1" in define:
+            inc += f" -I{FW / 'tinyml_nasim'}".replace("\\", "/")
+        inc += define
         cmd += ["--build-property", f"compiler.c.extra_flags={inc}",
                 "--build-property", f"compiler.cpp.extra_flags={inc}"]
     r = subprocess.run(cmd, capture_output=True, text=True)

@@ -57,6 +57,11 @@
 #ifndef HAS_WIFI
 #define HAS_WIFI 0         // 1 = non-blocking Wi-Fi task, OTA (CTRL OFF only), Telegram alerts &
 #endif                     // read-only status page (Part 8). Secrets in pv_secrets.h (gitignored).
+#ifndef ENABLE_TINYML
+#define ENABLE_TINYML 0    // 1 = run the synthetic-data TinyML int8 MLP (firmware/tinyml_nasim/)
+#endif                     // in SHADOW MODE next to NASIM-GBT (Serial debug only: no change to
+                           // SD CSV columns, NASIM-GBT alarm, pump/control logic, or timing).
+                           // build_all.py compiles this variant too ("logger_tinyml").
 // PV load (decision MAIN 2026-11-22): daily mode ONLY - PWM charge controller + 12 V battery +
 // lamp, with no GPIO and no firmware (LOAD C). The fixed ~3 ohm resistor test mode is dropped
 // (below ~950 W/m2 it held the module on the flat-current part of its I-V curve, so measured

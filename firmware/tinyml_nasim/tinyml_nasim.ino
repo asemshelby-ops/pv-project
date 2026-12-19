@@ -19,41 +19,12 @@
 
 #include <Arduino.h>
 
-#if __has_include(<Chirale_TensorFlowLite.h>)
-#include <Chirale_TensorFlowLite.h>
-#elif __has_include(<tflm_esp32.h>)
-#include <tflm_esp32.h>
-#endif
-#include "tensorflow/lite/micro/micro_interpreter.h"
-#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
-#include "tensorflow/lite/schema/schema_generated.h"
-
-#include "nasim_mlp_model.h"
+#include "nasim_mlp_tflm.h"
 
 extern "C" {                 // export/c is C; include path passed by build_all.py
 #include "nasim.h"
 #include "nasim_config.h"
 void nasim_score_nowind(real *input, real *output);
-}
-
-namespace {
-constexpr int kArenaSize = 4 * 1024;            // ~1 KB is used; checked and printed below
-alignas(16) uint8_t g_arena[kArenaSize];
-tflite::MicroInterpreter *g_interp = nullptr;
-TfLiteTensor *g_in = nullptr, *g_out = nullptr;
-}
-
-// Standardise, quantise, invoke. Returns the raw int8 output; *p = probability.
-static int8_t mlp_raw(const float *x, float *p) {
-  for (int i = 0; i < MLP_N_IN; i++) {
-    float z = (x[i] - MLP_MEAN[i]) / MLP_STD[i];
-    int q = (int)lrintf(z / MLP_IN_SCALE) + MLP_IN_ZERO;   // half to even, like numpy
-    g_in->data.int8[i] = (int8_t)(q < -128 ? -128 : (q > 127 ? 127 : q));
-  }
-  if (g_interp->Invoke() != kTfLiteOk) { *p = NAN; return 0; }
-  int8_t r = g_out->data.int8[0];
-  *p = (r - MLP_OUT_ZERO) * MLP_OUT_SCALE;
-  return r;
 }
 
 // Same signature as the m2cgen tree model, so gbt_init(&det, mlp_score, ...) would work.
@@ -63,26 +34,6 @@ extern "C" void mlp_score(real *input, real *output) {
   mlp_raw(x, &p);
   output[0] = 1 - p;
   output[1] = p;
-}
-
-static bool setup_tflm() {
-  const tflite::Model *model = tflite::GetModel(g_nasim_mlp_tflite);
-  if (model->version() != TFLITE_SCHEMA_VERSION) {
-    Serial.printf("ERROR schema %lu != %d\n", (unsigned long)model->version(), TFLITE_SCHEMA_VERSION);
-    return false;
-  }
-  static tflite::MicroMutableOpResolver<2> resolver;   // the model uses only these two ops
-  resolver.AddFullyConnected();
-  resolver.AddLogistic();
-  static tflite::MicroInterpreter interp(model, resolver, g_arena, kArenaSize);
-  if (interp.AllocateTensors() != kTfLiteOk) {
-    Serial.println("ERROR AllocateTensors (arena too small?)");
-    return false;
-  }
-  g_interp = &interp;
-  g_in = interp.input(0);
-  g_out = interp.output(0);
-  return true;
 }
 
 static void report() {

@@ -98,6 +98,10 @@ extern "C" {  // export/c is C, compiled here through nasim_core.c / nasim_model
 #include "nasim_tuned.h"
 void nasim_score_nowind(real *input, real *output);
 }
+#if ENABLE_TINYML
+#include "nasim_mlp_tflm.h"
+static_assert(MLP_N_IN <= MAX_FEATURES, "MLP_N_IN exceeds nasim.h MAX_FEATURES");
+#endif
 
 // ---- configuration -------------------------------------------------------------------
 // Detector settings: generated, never typed here. nasim_tuned.h = the run's tuned.json
@@ -192,6 +196,11 @@ thr_detector_t det_thr;           // baseline: temperature-rise threshold
 cusum_inc_t det_cusum;            // baseline: CUSUM on the temperature increment
 int det_doy = -1;                 // day the state of the three detectors belongs to
 uint8_t det_fails = 0;            // rows skipped by the detector in a row
+#if ENABLE_TINYML
+bool mlp_ok = false;              // TFLite Micro interpreter initialised (SYNTHETIC-DATA MODEL)
+int mlp_run = 0;                  // consecutive rows with p_mlp >= MLP_P_THRESHOLD
+int mlp_quiet = 0;                // silence countdown after an MLP shadow alarm (rows)
+#endif
 
 PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // battery V every row (bat_V);
                                   // with ENABLE_PUMP 1 also the pump protection's current
@@ -508,6 +517,10 @@ void resetDetectors() {
   gbt_reset(&det);
   thr_reset(&det_thr);
   cusum_inc_reset(&det_cusum);
+#if ENABLE_TINYML
+  mlp_run = 0;
+  mlp_quiet = 0;
+#endif
 }
 
 // ---- one sample ---------------------------------------------------------------------------
@@ -599,6 +612,29 @@ void sample(uint32_t n) {
     if (thr_update(&det_thr, &s)) alarm |= NASIM_ALARM_THRESHOLD;
     if (cusum_inc_update(&det_cusum, &s)) alarm |= NASIM_ALARM_CUSUM;
     p = det.p;  // NAN while the 10-min buffers fill
+#if ENABLE_TINYML
+    // Shadow mode only (SYNTHETIC-DATA MODEL): feeds the exact 10 features det.f[] already
+    // computed by gbt_update() and prints to Serial with '#' prefix. Never modifies alarm,
+    // SD CSV columns, pump/control logic, or sample timing.
+    if (mlp_quiet > 0) mlp_quiet--;
+    if (mlp_ok && !isnan(p)) {
+      float x_mlp[MLP_N_IN];
+      for (int k = 0; k < MLP_N_IN; k++) x_mlp[k] = (float)det.f[k];
+      float p_mlp = NAN;
+      mlp_raw(x_mlp, &p_mlp);
+      int alarm_mlp = 0;
+      mlp_run = (!isnan(p_mlp) && p_mlp >= MLP_P_THRESHOLD) ? mlp_run + 1 : 0;
+      if (mlp_quiet == 0 && mlp_run >= NASIM_PERSIST) {
+        alarm_mlp = 1;
+        mlp_quiet = NASIM_SILENCE_N;
+        mlp_run = 0;
+      }
+      Serial.printf("# tinyml shadow (SYNTHETIC): p_mlp=%.6f alarm_mlp=%d | p_gbt=%.6f alarm_gbt=%d\n",
+                    (double)p_mlp, alarm_mlp, p, (alarm & NASIM_ALARM_NASIM) ? 1 : 0);
+    } else {
+      mlp_run = 0;
+    }
+#endif
   } else if (have_time && !in_window) {  // planned: the detector rests outside the window
     if (det_doy != -1) resetDetectors();
     det_doy = -1;
@@ -1498,6 +1534,15 @@ void setup() {
                 NASIM_ALARM_THRESHOLD, (double)THR_RISE_C, NASIM_ALARM_CUSUM,
                 (double)CUSUM_KAPPA_C, (double)CUSUM_H_C);
   Serial.println("# timestamps are UTC (DS3231)");
+#if ENABLE_TINYML
+  mlp_ok = setup_tflm("# tinyml ");
+  if (mlp_ok) {
+    Serial.printf("# tinyml: shadow mode enabled (SYNTHETIC-DATA MODEL, Serial debug only); "
+                  "model %u B, arena %u/%d B, thr %.3f, persist %d\n",
+                  g_nasim_mlp_tflite_len, (unsigned)g_interp->arena_used_bytes(), kArenaSize,
+                  (double)MLP_P_THRESHOLD, NASIM_PERSIST);
+  }
+#endif
   // A first begin() of everything for the boot report. Whatever is missing now is started
   // again by the first row, and by every row after it, until it answers.
   for (PvDevice *d : DEVICES) {
