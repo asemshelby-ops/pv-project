@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass
 from data.schema import (ALARM_BITS, BACK_SENSORS, COLUMNS, LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
                          LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS, LOGGER_V7_COLUMNS,
-                         SENSOR_BITS, STATUS_BITS)
+                         PROBE_FLAG_BITS, SENSOR_BITS, STATUS_BITS)
 
 # The row formats a file can have. The logger wrote FORMAT_OLD until 2026-11-12, FORMAT_NEW
 # from then on and writes FORMAT_V2 (CSV v2: 20 more columns appended) since 2026-11-21;
@@ -117,6 +117,20 @@ def _tags():
         Tag("ring_dropped", "counter", "lines", None, None, 0, "csv:ring_dropped",
             "Lines the ring had to give up since it was last empty (ring full): data lost. "
             "CSV v2 only.", "system"),
+        Tag("bat_V", "analog", "V", 10, 15, 3, "csv:bat_V",
+            "Battery voltage (12 V AGM of daily mode), bus of the pump/battery INA226. CSV "
+            "v3 on; empty = not read.", "electrical"),
+        Tag("T_encl", "analog", "degC", 0, 80, 2, "csv:T_encl",
+            "Logger box temperature (DS3231 die, 0.25 degC steps). CSV v6 on.", "system"),
+        Tag("probe_flag", "bitfield", "-", 0, sum(1 << b for b in PROBE_FLAG_BITS.values()), 0,
+            "csv:probe_flag", "The logger's 10-min DS18B20 cross-check of T1..T5 (pv_probe_logic.c): "
+            "bit k = Tk disagrees with the median of the others for 30 min, bit k+5 = Tk "
+            "stuck while the others moved; 0 = all healthy. CSV v7 on.", "system"),
+        Tag("ds_sentinel", "bitfield", "-", 0, 31, 0, "derived",
+            "Bit k-1 = Tk read 85.0 or -127.0 degC, values a DS18B20 gives for a conversion "
+            "that never ran or a probe that does not answer (data/schema.py "
+            "DS18B20_SENTINELS_C). That reading is stored as empty, not as a temperature.",
+            "system"),
         Tag("T_module", "analog", "degC", 0, 90, 2, "derived",
             "Mean of the T1..T5 values present in the row (the detectors use the mean of "
             "all five).", "temperature"),
@@ -154,7 +168,7 @@ TAGS = _tags()
 LOGGED = [t.name for t in TAGS if t.source.startswith("csv:") and t.kind != "time"]
 REAL_COLUMNS = [t.name for t in TAGS if t.source.startswith("csv:") and t.kind == "analog"]
 INT_COLUMNS = ["alarm", "sweep_id", "uptime_ms", "status", "sens_fail", "f_sd", "ring_rows",
-               "ring_dropped"]
+               "ring_dropped", "probe_flag", "ds_sentinel"]
 
 
 # --- alarm definitions ---------------------------------------------------------------------
@@ -189,6 +203,10 @@ ALARM_DEFS = [
     AlarmDef("IRRAD_FAIL", "PYR20: no irradiance", 1, "sensor", "status", "IRRAD_FAIL", 3),
     AlarmDef("PANEL_FAIL", "Panel INA226: no voltage, current, power", 1, "sensor", "status",
              "PANEL_FAIL", 3),
+    AlarmDef("TEMP_SENTINEL", "Back-sheet probe read 85 or -127 degC (DS18B20 reset / no "
+             "answer): reading discarded", 1, "sensor", "ds_sentinel", "probes", 3, on_at=1),
+    AlarmDef("PROBE_FAULT", "Logger's probe cross-check: a back-sheet probe disagrees with the "
+             "others or is stuck", 2, "sensor", "probe_flag", "bits", 1, on_at=1),
     AlarmDef("TROM_UNMAPPED", "T_ROM not filled in: T1..T5 are not tied to module positions",
              3, "system", "status", "TROM_UNMAPPED", 3),
     AlarmDef("DET_RESET", "Detectors reset after 5 unusable rows: no detection for 10 min",
@@ -278,6 +296,11 @@ def detail(code, row):
         return ", ".join(p for p in parts if p)
     if code == "TEMP_FAIL":
         return "no value: " + ", ".join(s for s in BACK_SENSORS if row.get(s) is None)
+    if code == "TEMP_SENTINEL":
+        return "85 / -127 degC from: " + ", ".join(
+            s for k, s in enumerate(BACK_SENSORS) if (row.get("ds_sentinel") or 0) >> k & 1)
+    if code == "PROBE_FAULT":
+        return "probe_flag " + ", ".join(bit_names(row.get("probe_flag"), PROBE_FLAG_BITS))
     if code == "SD_OUTAGE":
         return f"{row['ring_rows']} lines waiting; {row.get('f_sd') or 0} rows since boot " \
                "missed the card at once"
@@ -312,6 +335,11 @@ def health(row):
         out.append(item(s, f"{s} back sheet (DS18B20)", None, row.get(s) is None))
     out += [
         item("mapping", "T1..T5 mapped to positions", "TROM_UNMAPPED", False, warn=True),
+        item("probes", "T1..T5 cross-check (logger)", None,
+             bool(row.get("probe_flag")) or bool(row.get("ds_sentinel")),
+             text=", ".join(bit_names(row.get("probe_flag"), PROBE_FLAG_BITS)
+                            + [f"{s} read a DS18B20 reset value" for k, s in
+                               enumerate(BACK_SENSORS) if (row.get("ds_sentinel") or 0) >> k & 1])),
         item("ambient", "Ambient (BME280)", "AMBIENT_FAIL", row.get("T_ambient") is None),
         item("irradiance", "Irradiance (PYR20)", "IRRAD_FAIL", row.get("irradiance") is None),
         item("panel", "Panel V/I (INA226)", "PANEL_FAIL", row.get("voltage") is None),

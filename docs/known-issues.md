@@ -41,6 +41,21 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   needs `PartitionScheme=min_spiffs` (128 KB LittleFS vs 1.5 MB on `default`, reducing SD-outage
   flash ring capacity while Wi-Fi is enabled) and draws extra current from the 9 Ah AGM battery.
 
+## Campaign 1 dry run (2026-12-20, handover/13; SYNTHETIC days, nothing outdoors yet)
+- One masked back-sheet probe (85 degC reset, stuck, unplugged) empties T_module for the
+  detectors that REQUIRE all of T1..T5 for as long as it lasts; the report and the SCADA say
+  so, but the detectors see no data. Decide: mean of the probes left, or keep strict.
+- The spike labeller (analysis/events.py) merges a rise right after a cloud with a following
+  wind-lull rise into one event labelled irradiance (seen with a lull 1.5 h after a cloud at
+  noon in the dry run). Check on the first real days.
+- SCADA and analysis differ on a row with one damaged cell or date: SCADA drops it (counted
+  in bad_lines), analysis keeps it with the cell empty. Expect a few rows' difference.
+- NO_DATA in `--folder` mode on a card copy that no longer grows fires 60 s after the last
+  poll; it is correct for a live card, noise for an old copy.
+- Serial live ingest (`--serial`) is tested only with recorded lines, never with the board on
+  the PC's USB port.
+- The detector values in the dry-run files are a stand-in, not NASIM.
+
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
 - LOW-2 --unlock-test can overwrite its record, and a git failure lets it go ahead (fails open).

@@ -41,7 +41,9 @@ def load(source):
     if not names:
         raise FileNotFoundError(f"no logger day files (YYYYMMDD.csv) in {source}")
     for name in names:
-        lines = (source / name).read_text(encoding="utf-8").splitlines()
+        # errors="replace": a damaged card holds bytes that are not text; the ingest
+        # counts such lines as bad, the replay must not stop on them
+        lines = (source / name).read_text(encoding="utf-8", errors="replace").splitlines()
         h, t = head_size(lines), None
         headers[name] = "\n".join(lines[:h])
         for line in lines[h:]:
@@ -54,7 +56,7 @@ def load(source):
                 events.append((float(t), name, line))
     first, last = events[0][0], events[-1][0]     # markers outside the replayed rows are left out
     if (source / "markers.csv").exists():
-        lines = (source / "markers.csv").read_text(encoding="utf-8").splitlines()
+        lines = (source / "markers.csv").read_text(encoding="utf-8", errors="replace").splitlines()
         headers["markers.csv"] = lines[0]
         for line in lines[1:]:
             f = line.split(",")

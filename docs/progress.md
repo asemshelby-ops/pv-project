@@ -2,6 +2,19 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-20 — Campaign 1 readiness dry run (`claude/determined-cerf-b7syvm`, cloud session)
+- New `analysis/campaign_dryrun.py`: SYNTHETIC days written row by row by the firmware's own C
+  logger code (CSV v7, CRLF, LittleFS ring, torn writes), pushed through SCADA serial + folder
+  ingest, alarms (NO_DATA included), `analysis.ingest`, the pvlib baseline and the daily report
+  (folder and historian, Telegram off). Scenarios: good, missing_hour, stuck85, corrupt, midnight.
+- Bugs fixed (SCADA side; firmware untouched): 85/-127 degC stored as real temperatures, no alarm;
+  `probe_flag` ignored; a torn line cut to an old format's width stored and kept over the full
+  rewrite; `scada.replay` crashed on non-text bytes; NUL-padded row lost; `bat_V`/`T_encl`/
+  `probe_flag` not in the historian (report from `--db` could not check the battery).
+  New alarms `TEMP_SENTINEL`, `PROBE_FAULT`; tag list regenerated (44 tags, 17 alarms).
+- Tests: `tests/test_campaign_dryrun.py` (23; 18 fail on the code before the fixes). Full suite
+  in handover/13. Wrote `handover/13-campaign1-dryrun.md`; risks in `docs/known-issues.md`.
+
 ## 2026-12-13 — Post-merge docs & Wi-Fi/OTA safety fixes (`main`, local, not pushed)
 - Commit 1 (`53ff10a`): deduplicated `docs/progress.md` NREL audit cleanup entry/row; updated `handover/09-firmware-free-upgrades.md` merge status (`8fac7a4`) and Part 8 commit (`acf854f`); aligned `firmware/BRINGUP.md` §16 marker instructions with Part 4 press codes; added `data/raw/` to `.gitignore`.
 - Commit 2 (`b429710`, `HAS_WIFI=1` only): added `extern "C" bool verifyRollbackLater() { return true; }` inside `#if HAS_WIFI` in `firmware/logger/logger.ino` (confirmed `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` in `out/firmware_build/logger_wifi/sdkconfig` and strong `T verifyRollbackLater` in `logger_wifi` ELF while `logger` stays `W`); added pure-C `wifi_ota_password_ok()` and required non-empty `PV_OTA_PASSWORD` in `wifi_ota_allowed()` / `updateOtaGate()` with boot Serial notice and unit tests (`tests/test_wifi_logic.py`); updated `docs/decisions.md`, `docs/known-issues.md`, and `firmware/BRINGUP.md` §17 (added deliberate-crash OTA rollback bench test).

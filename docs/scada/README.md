@@ -243,6 +243,14 @@ live historian and the other way round (`--db` selects another file).
   last row was received, number of unacknowledged and active alarms. After 60 s without
   a new row the `NO_DATA` alarm is raised; in a replay this happens 60 s after the last
   replayed row, which shows the alarm working.
+- **Back-sheet probes (2026-12-20):** a DS18B20 value of 85.0 or -127.0 degC (power-on
+  reset / no answer) is stored as empty, never as a temperature; the `ds_sentinel` bits say
+  which probe and raise `TEMP_SENTINEL`. The logger's own cross-check (`probe_flag`, CSV v7)
+  raises `PROBE_FAULT`. `bat_V`, `T_encl` and `probe_flag` are now kept in the historian.
+- **Damaged card lines:** a line shorter than its file's header is a cut-off write and is
+  counted as bad (the logger writes the full row again); NUL bytes in front of a row are
+  dropped. A row with a damaged number or date is still counted as bad and left out (the
+  offline analysis keeps it with that cell empty).
 - **Range row:** 1 h to 7 d; "follow newest row", or an end time typed in local time.
 - **Tiles:** module temperature (mean of T1..T5), ambient, their difference, irradiance,
   power, load mode, NASIM's probability, the row's status.

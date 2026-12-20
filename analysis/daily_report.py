@@ -7,7 +7,8 @@
 
 Input: the logger's day files (a copy of the SD card, analysis/ingest.py) or the SCADA
 historian (scada/historian.py, opened READ-ONLY). The historian holds fewer columns
-(no bat_V, T_encl, probe_flag, cycle_ms), so the checks on those say "not recorded".
+(no cycle_ms; bat_V, T_encl and probe_flag only in historians written since 2026-12-20),
+so the checks on what it lacks say "not recorded".
 
 Output in <out>/<date>/ (default out/daily):
   NASIM_daily_<date>.pdf / .png   one A4 page: verdict, completeness and gaps, sensor checks,
@@ -783,8 +784,11 @@ def run(data=None, db=None, date=None, out="out/daily", telegram=False, allow_te
     if db:
         df, mode = load_historian(db)
         source = f"SCADA historian ({pathlib.Path(db).name})"
-        notes.append("Read from the SCADA historian: battery, box temperature and probe "
-                     "flags are not stored there.")
+        lacking = [n for c, n in (("bat_V", "battery"), ("T_encl", "box temperature"),
+                                  ("probe_flag", "probe flags")) if df[c].isna().all()]
+        if lacking:
+            notes.append("Read from the SCADA historian: " + ", ".join(lacking)
+                         + " not recorded there.")
         if mode != "live":
             test_note = f"a '{mode}' historian"
     else:

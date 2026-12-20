@@ -58,14 +58,14 @@ import numpy as np
 import pandas as pd
 
 import config
-from data.schema import (BACK_SENSORS, FAIL_COUNTER_COLUMNS, LOGGER_EXTRA_COLUMNS,
+from data.schema import (BACK_SENSORS, DS18B20_SENTINELS_C, FAIL_COUNTER_COLUMNS,
+                         LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
                          LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS, LOGGER_V7_COLUMNS,
                          LOGGER_VERSION_PREFIX)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
 DS18B20_COLUMNS = BACK_SENSORS + ["T6", "T7"]             # all 7 1-Wire probe columns
-DS18B20_SENTINELS_C = (85.0, -127.0)                      # POR (85.0) and disconnected (-127.0)
 PYR20_MIN_WM2 = 0.0                                       # PYR20 physical range: 0..2000 W/m2
 PYR20_MAX_WM2 = 2000.0
 DAY_FILE = "[0-9]" * 8 + ".csv"
@@ -199,7 +199,7 @@ def _read_blocks(path):
             tables.append(pd.read_csv(io.StringIO(text), dtype=str).assign(csv_version=version))
 
     for line in pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
+        line = line.replace("\x00", "").strip()   # NUL runs: a card cluster after a power cut
         if line.startswith(LOGGER_VERSION_PREFIX):
             digits = line[len(LOGGER_VERSION_PREFIX):].split()
             announced = int(digits[0]) if digits and digits[0].isdigit() else None
