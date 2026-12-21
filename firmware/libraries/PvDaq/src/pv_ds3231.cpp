@@ -1,9 +1,26 @@
 #include "pv_ds3231.h"
 
+static constexpr uint8_t DS3231_REG_STATUS = 0x0F;
+static constexpr uint8_t DS3231_OSF_BIT = 0x80;
+
+// Read DS3231 status register 0x0F directly with the byte count checked.
+// RTClib 2.1.4 lostPower() ignores I2C failures and returns an uninitialised byte whose
+// bit 7 can latch timeValid false until reboot (docs/LOGGER_FIELD_AUDIT.md H2).
+bool PvDs3231::readStatus(uint8_t &reg) {
+  wire_.beginTransmission(DS3231_ADDR);
+  wire_.write(DS3231_REG_STATUS);
+  if (wire_.endTransmission(false) != 0) return false;
+  if (wire_.requestFrom(DS3231_ADDR, (uint8_t)1) != 1) return false;
+  reg = (uint8_t)wire_.read();
+  return true;
+}
+
 bool PvDs3231::begin() {
   temperatureC = NAN;
   if (!rtc_.begin(&wire_)) return setStatus(PvStatus::NotFound, "no ACK at 0x68");
-  timeValid = !rtc_.lostPower();
+  uint8_t sr = 0;
+  if (!readStatus(sr)) return setStatus(PvStatus::ReadError, "status register read failed");
+  timeValid = (sr & DS3231_OSF_BIT) == 0u;
   return setStatus(PvStatus::Ok, timeValid ? "" : "oscillator stopped: time not set");
 }
 
@@ -18,7 +35,8 @@ static bool bcd(uint8_t b, uint8_t &out) {
 // not report a failed read and then builds a date from whatever was in its buffer, which
 // can look valid (audit 2026-11-21). Decoding is RTClib's (DS3231 datasheet, 24-hour
 // mode): seconds, minutes, hours, weekday, date, month (+ century bit 7), year - 2000.
-// The time is kept only if all seven bytes arrived and every field is in range.
+// The status register 0x0F (OSF bit 7) is also read on every row with the byte count
+// checked; a failed status read returns ReadError without marking timeValid false.
 bool PvDs3231::read() {
   temperatureC = NAN;
   uint8_t b[7];
@@ -37,6 +55,9 @@ bool PvDs3231::read() {
   }
   const DateTime t(2000U + yy, mo, dd, hh, mi, ss);
   if (!t.isValid()) return setStatus(PvStatus::ReadError, "invalid date read");
+  uint8_t sr = 0;
+  if (!readStatus(sr)) return setStatus(PvStatus::ReadError, "status register read failed");
+  timeValid = (sr & DS3231_OSF_BIT) == 0u;
   unix_ = t.unixtime();
   temperatureC = rtc_.getTemperature();  // DS3231 die temperature (0.25 C steps), logged as T_encl
   return setStatus(PvStatus::Ok, timeValid ? "" : "time not set");
