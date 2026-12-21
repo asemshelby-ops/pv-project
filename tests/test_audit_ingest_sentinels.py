@@ -52,7 +52,11 @@ def test_masks_ds18b20_sentinels_and_impossible_pyr20_across_all_versions(sample
     # Masked sentinels
     assert pd.isna(df.loc[10, "T1"])
     assert pd.isna(df.loc[11, "T3"])
-    assert df.loc[10, "segment"] == -1 and df.loc[11, "segment"] == -1
+    # one masked probe leaves 4 good: the row stays usable, marked degraded (rule of
+    # 2026-12-21, config.MIN_GOOD_PROBES; until then the row was dropped)
+    assert df.loc[10, "segment"] >= 0 and df.loc[11, "segment"] >= 0
+    assert df.loc[10, "probe_degraded"] == 1 and df.loc[11, "probe_degraded"] == 1
+    assert df.loc[12, "probe_degraded"] == 0
     # Neighboring 12-bit readings preserved
     assert df.loc[12, "T2"] == pytest.approx(84.9375)
     assert df.loc[12, "T4"] == pytest.approx(85.0625)
@@ -74,14 +78,19 @@ def test_masks_ds18b20_sentinels_and_impossible_pyr20_across_all_versions(sample
 def test_sentinel_masking_runs_before_calibration_and_splits_segment_after_five(sample_days, tmp_path):
     d = tmp_path / "calib_seg"
     fake_logger.write_logger_files(sample_days, d, version=6)
-    for r in range(50, 55):
-        _edit_csv(d, r, T1="85.0000")
+    for r in range(50, 55):     # 3 of 5 masked -> 2 good < config.MIN_GOOD_PROBES: not usable
+        _edit_csv(d, r, T1="85.0000", T2="85.0000", T3="-127.0000")
     _edit_csv(d, 60, irradiance="65535")
+    for r in range(70, 75):     # only T1 masked: 4 good, usable (degraded); subset change splits segment
+        _edit_csv(d, r, T1="85.0000")
 
     df = ingest.read_logger(d, calib={"T1": 0.5})
     assert df.loc[50:54, "T1"].isna().all()
     assert (df.loc[50:54, "segment"] == -1).all()
     assert df.loc[55, "segment"] == df.loc[49, "segment"] + 1
+    assert (df.loc[70:74, "probe_degraded"] == 1).all()
+    assert (df.loc[70:74, "segment"] == df.loc[69, "segment"] + 1).all()
+    assert df.loc[75, "segment"] == df.loc[70, "segment"] + 1
     assert pd.isna(df.loc[60, "irradiance"]) and df.loc[60, "segment"] == -1
     assert df.attrs == {"rows_without_time": 0, "rows_duplicate": 0,
                         "rows_time_rebuilt": 0, "rows_malformed": 0}

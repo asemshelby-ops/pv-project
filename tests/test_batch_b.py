@@ -171,7 +171,7 @@ def test_probe_stuck_flags_only_when_median_moved():
     assert changed_clr == (1 << (1 + 5)) and p2.flags == 0
 
 
-def test_pc_ingest_drops_probe_flagged_rows_and_loads_old_csv_v6(tmp_path):
+def test_pc_ingest_keeps_probe_flagged_rows_as_degraded_and_loads_old_csv_v6(tmp_path):
     days, _ = synth.generate(seed=5, n_days=1, hard=False)
     v7_dir, v6_dir = tmp_path / "v7", tmp_path / "v6"
     days_flagged = days.copy()
@@ -184,14 +184,20 @@ def test_pc_ingest_drops_probe_flagged_rows_and_loads_old_csv_v6(tmp_path):
     assert LOGGER_CSV_VERSION == 7 and LOGGER_V7_COLUMNS == ["probe_flag"]
     assert (df_v7["csv_version"] == 7).all()
     assert (df_v7["probe_flag"].iloc[100:120] == 4).all()
-    # Flagged rows are excluded from detector_frame and drop_probe_flagged (raw df keeps them!)
+    # Rule since 2026-12-21 (config.MIN_GOOD_PROBES): one flagged probe leaves 4 good, so the
+    # rows stay usable, marked probe_degraded, with T3 emptied for the detectors. (Until then
+    # flagged rows were dropped whole; drop_probe_flagged still does that for other users.)
     assert len(df_v7) == len(days)
-    assert (df_v7["segment"].iloc[100:120] == -1).all()
+    assert (df_v7["segment"].iloc[100:120] >= 0).all()
+    assert (df_v7["probe_degraded"].iloc[100:120] == 1).all()
+    assert (df_v7["n_good_probes"].iloc[100:120] == 4).all()
+    assert int(df_v7["probe_degraded"].sum()) == 20 and df_v7["T3"].iloc[100:120].notna().all()
     det_df = ingest.detector_frame(df_v7)
     df_v6 = ingest.read_logger(v6_dir)
     assert (df_v6["csv_version"] == 6).all() and df_v6["probe_flag"].isna().all()
+    assert int(df_v6["probe_degraded"].sum()) == 0
     det_v6 = ingest.detector_frame(df_v6)
-    assert len(det_df) == len(det_v6) - 20 and (det_df["probe_flag"] == 0).all()
+    assert len(det_df) == len(det_v6) and int(det_df["T3"].isna().sum()) == 20
     assert len(ingest.drop_probe_flagged(df_v7)) == len(days) - 20
 
 

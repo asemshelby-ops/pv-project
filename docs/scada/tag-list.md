@@ -34,6 +34,8 @@ field and the text `NaN` are both stored as NULL.
 | `T3` | analog | degC | 0 .. 90 | csv:T3 | Back-sheet temperature, DS18B20 (12 bit: 0.0625 degC steps). Empty = no valid reading. |
 | `T4` | analog | degC | 0 .. 90 | csv:T4 | Back-sheet temperature, DS18B20 (12 bit: 0.0625 degC steps). Empty = no valid reading. |
 | `T5` | analog | degC | 0 .. 90 | csv:T5 | Back-sheet temperature, DS18B20 (12 bit: 0.0625 degC steps). Empty = no valid reading. |
+| `T6` | analog | degC | 0 .. 90 | csv:T6 | Tank water temperature, DS18B20 (CSV v2 on). Empty = not fitted or no valid reading; 85 / -127 degC stored as empty (ds_sentinel bit 5). |
+| `T7` | analog | degC | 0 .. 90 | csv:T7 | Spare DS18B20 (CSV v2 on). Empty = not fitted or no valid reading; 85 / -127 degC stored as empty (ds_sentinel bit 6). |
 | `T_ambient` | analog | degC | 0 .. 60 | csv:T_ambient | Ambient air temperature, BME280. |
 | `humidity` | analog | %RH | 0 .. 100 | csv:humidity | Relative humidity, BME280. |
 | `irradiance` | analog | W/m2 | 0 .. 1400 | csv:irradiance | In-plane irradiance, PYR20 over Modbus (resolution 1 W/m2). |
@@ -52,7 +54,11 @@ field and the text `NaN` are both stored as NULL.
 | `f_sd` | counter | rows |  | csv:f_sd | Rows since boot that did not reach the SD card at once. CSV v2 only. |
 | `ring_rows` | counter | lines | 0 .. 4096 | csv:ring_rows | Lines (rows, events, markers) waiting in the logger's LittleFS ring because the SD card is missing or failing; 0 = the card is up to date. Grows by at least one line per row while the card is away. CSV v2 only. |
 | `ring_dropped` | counter | lines |  | csv:ring_dropped | Lines the ring had to give up since it was last empty (ring full): data lost. CSV v2 only. |
-| `T_module` | analog | degC | 0 .. 90 | derived | Mean of the T1..T5 values present in the row (the detectors use the mean of all five). |
+| `bat_V` | analog | V | 10 .. 15 | csv:bat_V | Battery voltage (12 V AGM of daily mode), bus of the pump/battery INA226. CSV v3 on; empty = not read. |
+| `T_encl` | analog | degC | 0 .. 80 | csv:T_encl | Logger box temperature (DS3231 die, 0.25 degC steps). CSV v6 on. |
+| `probe_flag` | bitfield | - | 0 .. 1023 | csv:probe_flag | The logger's 10-min DS18B20 cross-check of T1..T5 (pv_probe_logic.c): bit k = Tk disagrees with the median of the others for 30 min, bit k+5 = Tk stuck while the others moved; 0 = all healthy. CSV v7 on. |
+| `ds_sentinel` | bitfield | - | 0 .. 127 | derived | Bit k-1 = Tk (T1..T7) read 85.0 or -127.0 degC, values a DS18B20 gives for a conversion that never ran or a probe that does not answer (data/schema.py DS18B20_SENTINELS_C). That reading is stored as empty, not as a temperature. |
+| `T_module` | analog | degC | 0 .. 90 | derived | Mean of the GOOD T1..T5 values of the row: present (85 / -127 already empty) and not flagged in probe_flag (the detectors' probe rule, 2026-12-21); empty if none is good. The detectors themselves also need at least 3 good probes. |
 | `dT_module_ambient` | analog | K | -10 .. 50 | derived | T_module - T_ambient. |
 | `ALM.NASIM` | discrete | 0/1 | 0 .. 1 | alarm bit 0 (value 1) | NASIM-GBT alarmed at this row. |
 | `ALM.THRESHOLD` | discrete | 0/1 | 0 .. 1 | alarm bit 1 (value 2) | Temperature-rise threshold rule alarmed at this row. |
@@ -118,6 +124,8 @@ without the condition before the alarm counts as cleared.
 | `AMBIENT_FAIL` | 2 | sensor | `status` bit `AMBIENT_FAIL` | 3 | BME280: no ambient temperature |
 | `IRRAD_FAIL` | 1 | sensor | `status` bit `IRRAD_FAIL` | 3 | PYR20: no irradiance |
 | `PANEL_FAIL` | 1 | sensor | `status` bit `PANEL_FAIL` | 3 | Panel INA226: no voltage, current, power |
+| `TEMP_SENTINEL` | 1 | sensor | `ds_sentinel` >= 1 (off at 0) | 3 | DS18B20 probe read 85 or -127 degC (DS18B20 reset / no answer): reading discarded |
+| `PROBE_FAULT` | 2 | sensor | `probe_flag` >= 1 (off at 0) | 1 | Logger's probe cross-check: a back-sheet probe disagrees with the others or is stuck |
 | `TROM_UNMAPPED` | 3 | system | `status` bit `TROM_UNMAPPED` | 3 | T_ROM not filled in: T1..T5 are not tied to module positions |
 | `DET_RESET` | 2 | system | `status` bit `DET_RESET` | 1 | Detectors reset after 5 unusable rows: no detection for 10 min |
 | `SD_ERROR` | 1 | system | `status` bit `SD_RETRY` | 3 | SD card write error: a retry was needed or rows were lost |

@@ -7,7 +7,8 @@
 
 Input: the logger's day files (a copy of the SD card, analysis/ingest.py) or the SCADA
 historian (scada/historian.py, opened READ-ONLY). The historian holds fewer columns
-(no bat_V, T_encl, probe_flag, cycle_ms), so the checks on those say "not recorded".
+(no cycle_ms; bat_V, T_encl and probe_flag only in historians written since 2026-12-20),
+so the checks on what it lacks say "not recorded".
 
 Output in <out>/<date>/ (default out/daily):
   NASIM_daily_<date>.pdf / .png   one A4 page: verdict, completeness and gaps, sensor checks,
@@ -247,6 +248,13 @@ def sensor_checks(day, g_clear=None):
         value = f"{lo:.1f} to {hi:.1f} degC"
     else:
         value = "no reading"
+    det = detector_rows(day)
+    if det["degraded_rows"] or det["probe_stopped_rows"]:
+        status = _worst(status, CHECK)
+        notes.append(f"detectors on {config.MIN_GOOD_PROBES}-4 probes: "
+                     f"{det['degraded_rows']} rows"
+                     + (f", stopped (< {config.MIN_GOOD_PROBES} good): "
+                        f"{det['probe_stopped_rows']} rows" if det["probe_stopped_rows"] else ""))
     out.append(_check("Module back T1-T5", value, status, "; ".join(notes)))
 
     # ambient and humidity
@@ -363,6 +371,21 @@ def sensor_checks(day, g_clear=None):
     return out
 
 
+def detector_rows(day):
+    """Rows of the day window the detectors used, how many of them on fewer than 5 good
+    back-sheet probes (probe_degraded), and how many they skipped only because fewer than
+    config.MIN_GOOD_PROBES probes were good (time and the other inputs were there)."""
+    w = _window(day)
+    if "probe_degraded" not in w or "n_good_probes" not in w:
+        return {"usable_rows": int((w["segment"] >= 0).sum()) if "segment" in w else 0,
+                "degraded_rows": 0, "probe_stopped_rows": 0}
+    rest_ok = w[ingest.ENV_REQUIRED].notna().all(axis=1) & (w["time_source"] == "rtc")
+    return {"usable_rows": int((w["segment"] >= 0).sum()),
+            "degraded_rows": int(w["probe_degraded"].sum()),
+            "probe_stopped_rows": int((rest_ok
+                                       & (w["n_good_probes"] < config.MIN_GOOD_PROBES)).sum())}
+
+
 def spikes(day):
     """The reference labelling on the day's usable rows: (event table, summary)."""
     frame = ingest.detector_frame(day)
@@ -442,6 +465,7 @@ def build_summary(df, date=None, source="", test_note=None, now_local=None, note
     summary = {"date": date, "source": source, "test_note": test_note,
                "verdict": VERDICT[level], "reasons": reasons, "completeness": comp,
                "checks": checks, "numbers": day_numbers(day), "spikes": sp,
+               "detector": detector_rows(day),
                "campaign": campaign(df, date), "notes": list(notes),
                "limits": "screening limits [ASSUMPTION], see analysis/daily_report.py"}
     return summary, day, ev, g_clear
@@ -640,6 +664,12 @@ def render(summary, day, ev, g_clear, out):
     if sp["onboard_alarms"]:
         fig.text(L, y - 0.125, "On-board alarms: " + ", ".join(
             f"{k} {v}" for k, v in sp["onboard_alarms"].items()), fontsize=8, color=MUTED)
+    det = summary.get("detector")
+    if det and (det["degraded_rows"] or det["probe_stopped_rows"]):
+        fig.text(L, y - 0.140, f"Degraded rows (detectors on {config.MIN_GOOD_PROBES}-4 "
+                 f"probes): {det['degraded_rows']} of {det['usable_rows']}; stopped, "
+                 f"< {config.MIN_GOOD_PROBES} good probes: {det['probe_stopped_rows']}",
+                 fontsize=8, color=STATUS_COLOUR[CHECK])
     yr = y - 0.006
     if not comp["gaps"]:
         fig.text(L + 0.47, yr - 0.018, "None of 1 min or more.", fontsize=8.5)
@@ -709,6 +739,10 @@ def telegram_text(summary, label="PV rig", today=None):
                      f"{sp['largest_C']:.1f} degC at {sp['largest_at']}")
     else:
         lines.append(f"Spikes: none ({sp['minor']} smaller rises)")
+    det = summary.get("detector")
+    if det and (det["degraded_rows"] or det["probe_stopped_rows"]):
+        lines.append(f"Detectors: {det['degraded_rows']} degraded rows ({config.MIN_GOOD_PROBES}-4 good probes), "
+                     f"{det['probe_stopped_rows']} stopped (< {config.MIN_GOOD_PROBES})")
     camp = summary["campaign"]
     lines.append(f"Campaign: day {camp['days']}, {camp['spikes']} spikes so far")
     if today and summary["date"] < today and not summary["test_note"]:
@@ -783,8 +817,11 @@ def run(data=None, db=None, date=None, out="out/daily", telegram=False, allow_te
     if db:
         df, mode = load_historian(db)
         source = f"SCADA historian ({pathlib.Path(db).name})"
-        notes.append("Read from the SCADA historian: battery, box temperature and probe "
-                     "flags are not stored there.")
+        lacking = [n for c, n in (("bat_V", "battery"), ("T_encl", "box temperature"),
+                                  ("probe_flag", "probe flags")) if df[c].isna().all()]
+        if lacking:
+            notes.append("Read from the SCADA historian: " + ", ".join(lacking)
+                         + " not recorded there.")
         if mode != "live":
             test_note = f"a '{mode}' historian"
     else:

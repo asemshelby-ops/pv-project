@@ -41,6 +41,28 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   needs `PartitionScheme=min_spiffs` (128 KB LittleFS vs 1.5 MB on `default`, reducing SD-outage
   flash ring capacity while Wi-Fi is enabled) and draws extra current from the 9 Ah AGM battery.
 
+## Campaign 1 dry run (2026-12-20, handover/13; SYNTHETIC days, nothing outdoors yet)
+- Bad back-sheet probes (decided 2026-12-21, `config.MIN_GOOD_PROBES = 3`): the OFFLINE
+  detectors use the mean of the good probes while >= 3 of T1..T5 are good, else stop; rows are
+  marked `probe_degraded` and counted in the daily report. Still open:
+  - PC vs board parity: closed 2026-12-22 (handover/14) — the board uses the same rule
+    (`probe_detector_inputs`, `MIN_GOOD_PROBES` in pv_config.h); not yet run on the board.
+  - The probe cross-check's own median (`pv_probe_logic.c` panel_median) still counts an 85 /
+    -127 reading as a valid value; with two sentinels at once it can flag the good probes.
+  - When a probe drops out, the mean steps by that probe's offset from the others (up to
+    ~0.2 degC with the dry run's offsets [ASSUMPTION]; real offsets after the water bath).
+    Small next to the 2.5-3 degC spike size, but it can feed a rise feature at that row.
+- The spike labeller (analysis/events.py) merges a rise right after a cloud with a following
+  wind-lull rise into one event labelled irradiance (seen with a lull 1.5 h after a cloud at
+  noon in the dry run). Check on the first real days.
+- SCADA and analysis differ on a row with one damaged cell or date: SCADA drops it (counted
+  in bad_lines), analysis keeps it with the cell empty. Expect a few rows' difference.
+- NO_DATA in `--folder` mode on a card copy that no longer grows fires 60 s after the last
+  poll; it is correct for a live card, noise for an old copy.
+- Serial live ingest (`--serial`) is tested only with recorded lines, never with the board on
+  the PC's USB port.
+- The detector values in the dry-run files are a stand-in, not NASIM.
+
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
 - LOW-2 --unlock-test can overwrite its record, and a git failure lets it go ahead (fails open).

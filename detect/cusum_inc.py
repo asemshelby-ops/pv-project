@@ -13,7 +13,7 @@ count as spikes since 2026-11-10. This version uses temperature only and sees ev
 cause. The residual and its CUSUM remain inputs of NASIM-GBT.
 """
 import config
-from detect.features import N10, Ring, median3
+from detect.features import N10, Ring, back_mean, median3
 
 SILENCE_N = int(config.SILENCE_MIN * 60 / config.DT_S)
 
@@ -31,7 +31,7 @@ class CusumIncDetector:
         self.quiet = 0
 
     def update(self, s):
-        self.t_raw.push(sum(s.t_back) / len(s.t_back))
+        self.t_raw.push(back_mean(s.t_back))
         if not self.t_raw.full():
             return False
         t = median3(self.t_raw.ago(0), self.t_raw.ago(1), self.t_raw.ago(2))

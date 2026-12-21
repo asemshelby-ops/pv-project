@@ -220,6 +220,12 @@ constexpr float PROBE_DEV_MAX_C = 3.0f;            // [ASSUMPTION] degC max offs
 constexpr float PROBE_LSB_C = 0.0625f;             // DS18B20 12-bit LSB (Maxim datasheet, 1/16 degC)
 constexpr float PROBE_MEDIAN_MOVE_C = 0.0625f;     // [ASSUMPTION] min median shift over 30 min before
                                                    // flagging an unchanged probe as stuck; check first week
+// Detectors on the good back-sheet probes (decision Asim 2026-12-21): a probe is bad when empty,
+// 85 / -127 degC, or flagged in probe_flag (probe_detector_inputs, pv_probe_logic.h). The
+// on-board detectors use the mean of the good T1..T5 when at least this many are good, else the
+// row gets no detector output (ST_DET_SKIPPED). MUST equal config.MIN_GOOD_PROBES (PC side;
+// tests/test_board_probe_rule.py checks it).
+constexpr int MIN_GOOD_PROBES = 3;
 
 // ---- Return-to-trend lockout (pv_washout_logic.h; behind ENABLE_WASHOUT 0) ---------------------
 // Uses the steady-state Faiman thermal model already in twin/thermal.py and CLAUDE.md:
