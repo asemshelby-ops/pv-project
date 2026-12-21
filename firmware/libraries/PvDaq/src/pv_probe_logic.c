@@ -108,3 +108,59 @@ int probe_detector_inputs(const float t[PROBE_N_PANEL], uint32_t flags,
 
 uint32_t probe_sizeof(void) { return (uint32_t)sizeof(probe_check_t); }
 uint32_t probe_cfg_sizeof(void) { return (uint32_t)sizeof(probe_cfg_t); }
+
+void probe_det_gate_init(det_gate_t *G, const det_gate_cfg_t *cfg) {
+  memset(G, 0, sizeof(*G));
+  G->cfg = *cfg;
+  G->det_doy = -1;
+  G->det_fails = 0u;
+  G->det_good_mask = 0u;
+}
+
+uint32_t probe_det_gate_step(det_gate_t *G, int have_time, int doy, int minute,
+                             const float t[PROBE_N_PANEL], uint32_t probe_flag,
+                             double ta, double g, double out_t[PROBE_N_PANEL],
+                             int *out_n_good, uint8_t *out_good_mask) {
+  const int n_good = probe_detector_inputs(t, probe_flag, out_t);
+  uint8_t mask = 0u;
+  for (int k = 0; k < PROBE_N_PANEL; k++) {
+    if (!isnan(out_t[k])) mask |= (uint8_t)(1u << k);
+  }
+  if (out_n_good) *out_n_good = n_good;
+  if (out_good_mask) *out_good_mask = mask;
+
+  const int complete = have_time && !isnan(ta) && !isinf(ta) && !isnan(g) && !isinf(g) &&
+                       n_good >= G->cfg.min_good_probes;
+  const int in_window = have_time && minute >= G->cfg.start_min && minute < G->cfg.end_min;
+  uint32_t act = 0u;
+
+  if (complete && in_window) {
+    G->det_fails = 0u;
+    if (doy != G->det_doy) {
+      act |= PROBE_GATE_RESET;
+      G->det_doy = doy;
+      G->det_good_mask = mask;
+    } else if (mask != G->det_good_mask) {
+      act |= PROBE_GATE_RESET | PROBE_GATE_RESET_PROBES;
+      G->det_good_mask = mask;
+    }
+    act |= PROBE_GATE_RUN;
+  } else if (have_time && !in_window) {
+    if (G->det_doy != -1) act |= PROBE_GATE_RESET;
+    G->det_doy = -1;
+    G->det_fails = 0u;
+    G->det_good_mask = 0u;
+  } else {
+    act |= PROBE_GATE_SKIPPED;
+    if (G->det_fails < 255u) G->det_fails++;
+    if (G->det_fails == G->cfg.reset_after_fails && G->det_doy != -1) {
+      act |= PROBE_GATE_RESET | PROBE_GATE_RESET_FAILS;
+      G->det_doy = -1;
+      G->det_good_mask = 0u;
+    }
+  }
+  return act;
+}
+
+uint32_t probe_det_gate_sizeof(void) { return (uint32_t)sizeof(det_gate_t); }
+uint32_t probe_det_gate_cfg_sizeof(void) { return (uint32_t)sizeof(det_gate_cfg_t); }

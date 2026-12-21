@@ -4,10 +4,10 @@ A back-sheet probe is bad on a row when it is empty, reads 85 / -127 degC (DS18B
 sentinels), or is flagged in the row's probe_flag. The detectors use the mean of the good
 T1..T5 when at least MIN_GOOD_PROBES (3) are good, else the row gets no detector output.
 
-Board side: firmware/libraries/PvDaq/src/pv_probe_logic.c (probe_detector_inputs) and the
-detectors of export/c/nasim.c (back_mean skips NaN), compiled on the PC and called through
-ctypes. The row loop of firmware/logger/logger.ino (sample(): the `complete` / in_window /
-det_fails rule) is mirrored in board_outputs() below; it cannot run on the PC.
+Board side: firmware/libraries/PvDaq/src/pv_probe_logic.c (probe_detector_inputs and
+probe_det_gate_step) and the detectors of export/c/nasim.c (back_mean skips NaN),
+compiled on the PC and called directly through ctypes. logger.ino sample() delegates its
+detector gate to probe_det_gate_step().
 PC side: analysis/ingest.py read_logger -> detector_frame -> detect/stream.py samples.
 All data is SYNTHETIC (analysis/campaign_dryrun.py, written by the firmware's own C logger).
 """
@@ -59,7 +59,8 @@ MIN_GOOD_BOARD = int(re.search(r"constexpr int MIN_GOOD_PROBES = (\d+);",
 def test_the_board_constant_equals_the_pc_constant():
     assert MIN_GOOD_BOARD == config.MIN_GOOD_PROBES == 3
     text = LOGGER_INO.read_text()
-    assert "n_good >= MIN_GOOD_PROBES" in text              # the detectors' gate
+    assert "probe_det_gate_init(&det_gate, &gate_cfg)" in text
+    assert "MIN_GOOD_PROBES" in text and "probe_det_gate_step(" in text
     assert "if (n < MIN_GOOD_PROBES) return NAN;" in text    # rowPanelMeanT, same rule
 
 
@@ -193,14 +194,18 @@ def raw_rows(folder):
 
 
 def board_outputs(so, det, rows):
-    """logger.ino sample() from `const bool have_time` to the end of the detector block,
-    row by row: {UTC second: (p, alarm bits, features)} for the rows that got an output,
-    plus the count of rows skipped for want of good probes."""
+    """Run the firmware's C detector gate (pv_probe_logic.c probe_det_gate_step) and C
+    detectors (export/c/nasim.c) row by row: {UTC second: (p, alarm bits, features)} for
+    the rows that got an output, plus the count of rows skipped for want of good probes."""
     utc_off = _ino_const("UTC_OFFSET_S")
     start, end = _ino_const("NASIM_START_MIN"), _ino_const("NASIM_END_MIN")
     reset_after = int(_define(C_DIR / "generated/nasim_config.h", "NASIM_DET_RESET_AFTER_FAILS"))
     det.b_init()
-    det_doy, det_fails, det_good_mask, got, starved = -1, 0, 0, {}, 0
+    gate_cfg = clib.DetGateCfg(start_min=start, end_min=end, min_good_probes=MIN_GOOD_BOARD,
+                               reset_after_fails=reset_after)
+    gate = clib.DetGate()
+    so.probe_det_gate_init(ctypes.byref(gate), ctypes.byref(gate_cfg))
+    got, starved = {}, 0
     nf = det.b_nfeat()
     for r in rows:
         have_time = bool(r["date"])
@@ -208,36 +213,24 @@ def board_outputs(so, det, rows):
             if have_time else None
         lt = pd.Timestamp(unix + utc_off, unit="s") if have_time else None
         minute = lt.hour * 60 + lt.minute if have_time else -1
+        doy = lt.day_of_year if have_time else -1
         T = (ctypes.c_double * 5)()
-        n_good = so.probe_detector_inputs((ctypes.c_float * 5)(*r["t"]), r["flags"], T)
-        good_mask = sum((not math.isnan(T[k])) << k for k in range(5))
-        complete = (have_time and not math.isnan(r["ta"]) and not math.isnan(r["g"])
-                    and n_good >= MIN_GOOD_BOARD)
-        in_window = start <= minute < end
-        if complete and in_window:
-            det_fails = 0
-            doy = lt.day_of_year
-            if doy != det_doy:
-                det.b_reset()
-                det_doy = doy
-                det_good_mask = good_mask
-            elif good_mask != det_good_mask:
-                det.b_reset()
-                det_good_mask = good_mask
+        n_good = ctypes.c_int(0)
+        mask = ctypes.c_uint8(0)
+        act = so.probe_det_gate_step(
+            ctypes.byref(gate), int(have_time), doy, minute,
+            (ctypes.c_float * 5)(*r["t"]), r["flags"], r["ta"], r["g"],
+            T, ctypes.byref(n_good), ctypes.byref(mask))
+        if act & clib.PROBE_GATE_RESET:
+            det.b_reset()
+        if act & clib.PROBE_GATE_RUN:
             p, f = ctypes.c_double(), (ctypes.c_double * 12)()
             a = det.b_update(T, r["ta"], r["g"], doy, minute + lt.second / 60.0,
                              ctypes.byref(p), f)
             got[unix] = (p.value, a, list(f)[:nf])
-        elif have_time and not in_window:
-            if det_doy != -1:
-                det.b_reset()
-            det_doy, det_fails, det_good_mask = -1, 0, 0
-        else:
-            starved += have_time and in_window and n_good < MIN_GOOD_BOARD
-            det_fails = min(det_fails + 1, 255)
-            if det_fails == reset_after and det_doy != -1:
-                det.b_reset()
-                det_doy, det_good_mask = -1, 0
+        elif (act & clib.PROBE_GATE_SKIPPED) and have_time and start <= minute < end \
+                and n_good.value < MIN_GOOD_BOARD:
+            starved += 1
     return got, starved
 
 
@@ -315,3 +308,107 @@ def test_the_python_detectors_agree_with_the_board_on_the_degraded_rows(stuck_da
         else:
             assert np.allclose([f[n] for n in names], c, rtol=1e-9, atol=1e-9), order[i]
     assert not np.isnan([back_mean(s.t_back) for _, s in stream.samples(frame)]).any()
+
+
+@needs_gcc
+def test_probe_det_gate_step_decisions_via_ctypes():
+    """The board's detector gate lives in pv_probe_logic.c (probe_det_gate_step) and is
+    tested directly through ctypes: windowing, >= MIN_GOOD_PROBES, 4-row bridging / 5-row
+    DET_RESET, new-day reset, and DET_RESET on any change of the good-probe bitmask."""
+    so = clib.lib()
+    cfg = clib.DetGateCfg(start_min=6 * 60, end_min=18 * 60, min_good_probes=3,
+                          reset_after_fails=5)
+    gate = clib.DetGate()
+    so.probe_det_gate_init(ctypes.byref(gate), ctypes.byref(cfg))
+
+    def step(have_time=1, doy=100, minute=600, t=(45.0, 45.2, 45.4, 45.1, 44.9),
+             flags=0, ta=30.0, g=800.0):
+        out_t = (ctypes.c_double * 5)()
+        n_good = ctypes.c_int(0)
+        mask = ctypes.c_uint8(0)
+        act = so.probe_det_gate_step(
+            ctypes.byref(gate), have_time, doy, minute,
+            (ctypes.c_float * 5)(*t), flags, ta, g,
+            out_t, ctypes.byref(n_good), ctypes.byref(mask))
+        return act, list(out_t), n_good.value, mask.value
+
+    RUN = clib.PROBE_GATE_RUN
+    RESET = clib.PROBE_GATE_RESET
+    SKIPPED = clib.PROBE_GATE_SKIPPED
+    RESET_FAILS = clib.PROBE_GATE_RESET_FAILS
+    RESET_PROBES = clib.PROBE_GATE_RESET_PROBES
+
+    # 1. Start of day: resets buffers cleanly without ST_DET_RESET, runs
+    act, out_t, n_good, mask = step(doy=100, minute=360)
+    assert act == (RESET | RUN) and n_good == 5 and mask == 0x1F
+    # 2. Steady normal row: runs with no reset
+    act, _, n_good, mask = step(doy=100, minute=360)
+    assert act == RUN and n_good == 5 and mask == 0x1F
+    # 3. Probe T3 flagged -> subset changes (0x1F -> 0x1B): RESET + RESET_PROBES + RUN
+    act, out_t, n_good, mask = step(doy=100, minute=361, flags=bit("T3_DEV"))
+    assert act == (RESET | RESET_PROBES | RUN) and n_good == 4 and mask == 0x1B
+    assert math.isnan(out_t[2])
+    # 4. Next row with same 4 good probes: runs without reset
+    act, _, n_good, mask = step(doy=100, minute=361, flags=bit("T3_DEV"))
+    assert act == RUN and n_good == 4 and mask == 0x1B
+    # 5. T3 recovers (0x1B -> 0x1F): RESET + RESET_PROBES + RUN
+    act, _, n_good, mask = step(doy=100, minute=362, flags=0)
+    assert act == (RESET | RESET_PROBES | RUN) and n_good == 5 and mask == 0x1F
+    # 6. Four unusable rows (< 3 good probes) are bridged if the same probe set resumes
+    bad_t = (85.0, -127.0, math.nan, 45.0, 45.0)
+    for _ in range(4):
+        act, _, n_good, _ = step(doy=100, minute=363, t=bad_t)
+        assert act == SKIPPED and n_good == 2
+    act, _, _, _ = step(doy=100, minute=364)
+    assert act == RUN
+    # 7. One skipped row followed by a different good-probe mask resets on resume
+    assert step(doy=100, minute=365, g=math.nan)[0] == SKIPPED
+    assert step(doy=100, minute=365, flags=bit("T1_STUCK"))[0] == (RESET | RESET_PROBES | RUN)
+    # 8. Five unusable rows trigger DET_RESET on the 5th only; resuming starts cleanly
+    for k in range(1, 7):
+        act, _, _, _ = step(have_time=0)
+        expected = (SKIPPED | RESET | RESET_FAILS) if k == 5 else SKIPPED
+        assert act == expected
+    act, _, _, _ = step(doy=100, minute=370)
+    assert act == (RESET | RUN)
+    # 9. Leaving day window resets once, then stays idle (0)
+    assert step(doy=100, minute=18 * 60)[0] == RESET
+    assert step(doy=100, minute=18 * 60 + 1)[0] == 0
+    # 10. Next day enters cleanly without ST_DET_RESET
+    assert step(doy=101, minute=6 * 60)[0] == (RESET | RUN)
+
+
+@needs_gcc
+def test_probe_det_gate_and_pc_agree_on_flag_transition_with_zero_false_alarms(tmp_path, det_lib):
+    """End-to-end parity on a biased probe flagged mid-day and unflagged later: the C gate
+    (probe_det_gate_step) and PC (analysis/ingest.py) restart on the same rows and emit
+    identical detector outputs with zero false alarms."""
+    from analysis import fake_logger
+
+    n = 300
+    ts = pd.date_range("2026-12-22 08:00:00", periods=n, freq="10s")
+    days = pd.DataFrame({
+        "date": ts.strftime("%Y-%m-%d"),
+        "time": ts.strftime("%H:%M:%S"),
+        "T1": 45.0, "T2": 45.0, "T3": 30.0, "T4": 45.0, "T5": 45.0,
+        "T_ambient": 30.0, "humidity": 35.0, "irradiance": 800.0,
+        "voltage": 18.0, "current": 4.5, "power": 81.0, "wind": np.nan,
+        "probe_flag": 0,
+    })
+    days.loc[100:199, "probe_flag"] = bit("T3_DEV")
+    days.loc[200:, "T3"] = 60.0
+    fake_logger.write_logger_files(days, tmp_path, version=7)
+
+    df = ingest.read_logger(tmp_path)
+    frame = ingest.detector_frame(df)
+    board, starved = board_outputs(clib.lib(), det_lib, raw_rows(tmp_path))
+    pc = pc_outputs(det_lib, frame)
+    assert starved == 0 and set(board) == set(pc) and len(board) == n
+    for t in board:
+        (pb, ab, fb), (pp, ap, fp) = board[t], pc[t]
+        assert ab == ap == 0, t
+        assert _same(pb, pp), t
+        if not math.isnan(pb):
+            assert fb == fp, t
+
+

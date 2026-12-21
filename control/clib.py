@@ -119,6 +119,23 @@ class ProbeCheck(ctypes.Structure):     # mirrors probe_check_t
                 ("pad", u8 * 3)]
 
 
+PROBE_GATE_RUN = 1 << 0
+PROBE_GATE_RESET = 1 << 1
+PROBE_GATE_SKIPPED = 1 << 2
+PROBE_GATE_RESET_FAILS = 1 << 3
+PROBE_GATE_RESET_PROBES = 1 << 4
+
+
+class DetGateCfg(ctypes.Structure):     # mirrors det_gate_cfg_t (pv_probe_logic.h)
+    _fields_ = [("start_min", i32), ("end_min", i32), ("min_good_probes", i32),
+                ("reset_after_fails", u8), ("pad", u8 * 3)]
+
+
+class DetGate(ctypes.Structure):        # mirrors det_gate_t (pv_probe_logic.h)
+    _fields_ = [("cfg", DetGateCfg), ("det_doy", i32), ("det_fails", u8),
+                ("det_good_mask", u8), ("pad", u8 * 2)]
+
+
 class WashoutCfg(ctypes.Structure):     # mirrors washout_cfg_t (pv_washout_logic.h)
     _fields_ = [("min_lockout_s", u32), ("max_lockout_s", u32), ("fixed_lockout_s", u32),
                 ("dt_c", f32), ("u_eff", f32)]
@@ -256,6 +273,16 @@ def lib():
     so.probe_detector_inputs.restype = ctypes.c_int
     assert so.probe_sizeof() == ctypes.sizeof(ProbeCheck)
     assert so.probe_cfg_sizeof() == ctypes.sizeof(ProbeCfg)
+    DG, DGC = ctypes.POINTER(DetGate), ctypes.POINTER(DetGateCfg)
+    so.probe_det_gate_init.argtypes = [DG, DGC]
+    so.probe_det_gate_step.argtypes = [
+        DG, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(f32), u32,
+        ctypes.c_double, ctypes.c_double, ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(u8)]
+    so.probe_det_gate_step.restype = u32
+    so.probe_det_gate_sizeof.restype = so.probe_det_gate_cfg_sizeof.restype = u32
+    assert so.probe_det_gate_sizeof() == ctypes.sizeof(DetGate)
+    assert so.probe_det_gate_cfg_sizeof() == ctypes.sizeof(DetGateCfg)
     WC = ctypes.POINTER(WashoutCfg)
     so.washout_expected_t.argtypes, so.washout_expected_t.restype = [f32, f32, f32], f32
     so.washout_eval.argtypes = [WC, u32, u32, f32, f32, f32]
