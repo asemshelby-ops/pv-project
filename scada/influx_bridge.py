@@ -26,7 +26,7 @@ INFLUX_URL, INFLUX_ORG, INFLUX_TOKEN. The token is never printed.
 
 What it writes (measurement: fields; tags):
   pv            every historian sample: all analog columns, the integer columns, the
-                derived T_module (mean of T1..T5) and dT_module_ambient, one 0/1 field per
+                derived T_module (mean of the good T1..T5, model.t_module) and dT_module_ambient, one 0/1 field per
                 on-board detector (alm_NASIM, alm_THRESHOLD, alm_CUSUM), load_mode
                 (string); tags mode, time_source.
   alarm_event   alarm_journal RAISED / CLEARED / ACKED; tags mode, code, event.
@@ -106,10 +106,11 @@ def sample_line(row, mode):
     for c in model.INT_COLUMNS:
         v = row.get(c)
         fields[c] = None if v is None else int(v)
-    temps = [float(row[s]) for s in BACK_SENSORS if row.get(s) is not None
-             and not math.isnan(float(row[s]))]
-    if temps:
-        fields["T_module"] = sum(temps) / len(temps)
+    tm = model.t_module({s: (None if row.get(s) is None or math.isnan(float(row[s]))
+                             else float(row[s])) for s in BACK_SENSORS}
+                        | {"probe_flag": row.get("probe_flag")})
+    if tm is not None:                     # the good probes only, as the HMI tile
+        fields["T_module"] = tm
         amb = row.get("T_ambient")
         if amb is not None and not math.isnan(float(amb)):
             fields["dT_module_ambient"] = fields["T_module"] - float(amb)

@@ -1,4 +1,4 @@
-# 13 - Logger field audit (branch `claude/fervent-bell-op5q3g`, from main d3b2085)
+# 15 - Logger field audit (branch `claude/fervent-bell-op5q3g`, from main d3b2085; numbered 15 after main's handovers 13 and 14)
 
 Date: 2026-12-21. Cloud session. **Report only: no firmware, analysis or test file changed.**
 
@@ -41,8 +41,8 @@ line meant (script check: 61 references, 0 bad; each line also read by eye), and
 - NOT run: anything on the board; no ESP32 build (nothing to build).
 
 ## Files changed
-`docs/LOGGER_FIELD_AUDIT.md` (new), `handover/13-logger-field-audit.md` (new),
-`docs/progress.md`, `docs/known-issues.md`, `docs/STATUS.md` (section 14).
+`docs/LOGGER_FIELD_AUDIT.md` (new), `handover/15-logger-field-audit.md` (new),
+`docs/progress.md`, `docs/known-issues.md`, `docs/STATUS.md` (section 15).
 
 ## Open questions
 - H1: lamp power and the battery cut-off are the supervisor's decision (STATUS section 6).

@@ -31,6 +31,11 @@ Daily data report of the campaign (one A4 page + a Telegram message):
 `python -m analysis.daily_report --data <folder>` or `daily-report.bat`; see
 [docs/daily-report.md](docs/daily-report.md).
 
+Campaign 1 readiness dry run (SYNTHETIC days written by the firmware's own C logger code,
+pushed through the SCADA, alarms, pvlib baseline and daily report; Telegram off):
+`python -m analysis.campaign_dryrun` -> `out/dryrun/results.json`; scenarios good,
+missing_hour, stuck85, corrupt, midnight. Needs gcc. See handover/13-campaign1-dryrun.md.
+
 Seeds 0-4 are **burned**: their test results were seen while designing the
 current NASIM-GBT, so the current version is judged on seeds 5-9 only.
 

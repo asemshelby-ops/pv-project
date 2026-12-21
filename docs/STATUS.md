@@ -1,6 +1,6 @@
 # NASIM — current status (read this first)
 
-**Updated:** 2026-12-21, by Claude Code (cloud session): §14, logger field audit (report only,
+**Updated:** 2026-12-21, by Claude Code (cloud session): §15, logger field audit (report only,
 no code changed). Before (2026-12-06, Workshop laptop), on `main`: the branches of §13 are
 merged into local `main` (not pushed). Before (2026-12-05): §13 lists
 the work done on branches since 22 Nov (then none merged to `main`; no new MAIN decision found in the
@@ -292,13 +292,29 @@ Branch `control-loop` (§2) is not in this local repo and is not touched. Push: 
 Still open: §6 unchanged (no bench test, site not chosen). "Before H4" items:
 `docs/known-issues.md`. Running log: `docs/progress.md`.
 
-## 14. Last task (2026-12-21, Claude Code cloud session): logger field audit — report only
+## 14. Last task (2026-12-20, Claude Code cloud session): Campaign 1 readiness dry run
+
+SYNTHETIC days written by the firmware's own C logger code went through SCADA (serial + folder),
+alarms, the pvlib baseline and the daily report. Six SCADA-side bugs fixed (85 °C / -127 °C stored
+as temperatures, probe_flag ignored, torn line kept, replay crash on damaged bytes, NUL-padded row
+lost, battery/box/probe columns missing from the historian); firmware untouched. Details:
+`handover/13-campaign1-dryrun.md`; open risks: `docs/known-issues.md`.
+
+**For MAIN** (paste): Campaign 1 dry run done on synthetic data: the chain logger file → SCADA →
+alarms → daily report holds on a good day, a missing hour, a probe stuck at 85 °C, a damaged card and
+a midnight rollover with the card out. Six SCADA bugs fixed, two new alarms (TEMP_SENTINEL,
+PROBE_FAULT). Decided by Asim 2026-12-21: offline detectors use the mean of the good probes when at
+least 3 of T1..T5 are good, else stop; such rows are marked degraded and counted in the daily report.
+2026-12-22 (handover/14): the ESP32's detectors follow the same rule (stacked PR on PR #6); SCADA
+tile on the good probes; T6/T7 masked. Not flashed: bench check BRINGUP §17 row 5b.
+
+## 15. Last task (2026-12-21, Claude Code cloud session): logger field audit — report only
 
 Branch `claude/fervent-bell-op5q3g` (from `main` d3b2085). **No code changed.**
 `docs/LOGGER_FIELD_AUDIT.md`: every way the logger can lose data, freeze or write wrong values
 in a multi-week outdoor campaign, ranked, with file, line and a suggested fix (4 High,
 6 Medium, 13 Low). Found by reading the code and the pinned libraries and by PC simulation
-(`[SIM]`); nothing run on the board. Handover: `handover/13-logger-field-audit.md`.
+(`[SIM]`); nothing run on the board. Handover: `handover/15-logger-field-audit.md`.
 
 **For MAIN** (paste):
 - Logger audit done (report only). Four High items before an unattended campaign:

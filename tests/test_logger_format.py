@@ -287,7 +287,7 @@ def test_absent_rows_count_like_unusable_ones(days, tmp_path):
     _, n0 = _segments(tmp_path)
     _drop(tmp_path, range(300, 304))                             # 4 rows never written: bridged
     assert _segments(tmp_path)[1] == n0
-    _edit(tmp_path, 600, T3="")
+    _edit(tmp_path, 600, T1="", T2="", T3="")                    # < MIN_GOOD_PROBES: unusable
     _edit(tmp_path, 601, T_ambient="")
     _drop(tmp_path, [602, 603])                                  # 2 unusable + 2 absent = 4
     assert _segments(tmp_path)[1] == n0

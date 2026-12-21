@@ -102,6 +102,11 @@ PROBE_FLAG_BITS = {
     **{f"T{k + 1}_DEV": k for k in range(5)},
     **{f"T{k + 1}_STUCK": k + 5 for k in range(5)},
 }
+# Values a DS18B20 returns that are not temperatures (Maxim datasheet): 85.0 degC is the
+# power-on reset value of the scratchpad (a conversion that never ran: supply dip, probe
+# restarted), -127.0 degC is what the OneWire library gives for a probe that does not answer.
+# The logger writes them as read; every reader masks them (analysis/ingest.py, scada/ingest.py).
+DS18B20_SENTINELS_C = (85.0, -127.0)
 
 # Every column appended after `status` since CSV v2, in file order, and the width of a row
 # of the current version (the 21 columns of version 1 + these).
