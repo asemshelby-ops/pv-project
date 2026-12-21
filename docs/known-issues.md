@@ -63,6 +63,16 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   the PC's USB port.
 - The detector values in the dry-run files are a stand-in, not NASIM.
 
+## Logger in the field (audit 2026-12-21, `docs/LOGGER_FIELD_AUDIT.md`)
+Found by reading the code and by PC simulation; nothing fixed yet, nothing run on the board.
+- H1 no low-battery behaviour: the FAT card is written until the supply collapses.
+- H2 RTC: `timeValid` can latch false after one failed status read (`pv_ds3231.cpp`); no time
+  fallback after a power cut with a weak backup cell; a stopped clock is accepted.
+- H3 marker presses are lost (about 10 %) or decoded as another code while a row is read
+  (default build, `ENABLE_MARKER_CODES 1`, no interrupt).
+- H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
+- M1–M6 and L1–L13: see the report.
+
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
 - LOW-2 --unlock-test can overwrite its record, and a git failure lets it go ahead (fails open).

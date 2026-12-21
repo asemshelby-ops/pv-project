@@ -13,6 +13,11 @@ Short log, newest first. Update at the end of every session. Details live in han
   `tests/test_scada_good_probes.py` (10). Full suite 913 passed / 3 skipped / 1 failed (pre-existing
   Sandia C-model test). Wrote `handover/14-board-probe-rule.md`.
 
+## 2026-12-21 — Logger field audit, report only (`claude/fervent-bell-op5q3g`)
+- `docs/LOGGER_FIELD_AUDIT.md`: every way the logger can lose data, freeze or write wrong values in a multi-week outdoor campaign; 4 High, 6 Medium, 13 Low, each with file, line and a suggested fix. No code changed.
+- High: no low-battery behaviour (FAT written until the supply collapses); RTC `timeValid` latch + no time fallback + a stopped clock accepted; marker presses lost or mis-decoded in the default build; failures silent in the field.
+- Checks: 61 file:line references verified; five `[SIM]` runs on `logger_sim.py` / the marker decoder; `tests/test_logger_robustness.py` 86 passed. Nothing run on the board. Wrote `handover/15-logger-field-audit.md`.
+
 ## 2026-12-21 — Bad probes: detectors on the mean of >= 3 good probes (same PR)
 - Decision (Asim): a back-sheet probe that is empty (failed read / 85 / -127 sentinel) or flagged
   by `probe_flag` is bad; the offline detectors use the mean of the good probes if >= 3 of T1..T5
@@ -109,6 +114,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-21 | Logger field audit, report only (`claude/fervent-bell-op5q3g`) | `docs/LOGGER_FIELD_AUDIT.md`: 4 High, 6 Medium, 13 Low with file:line and fixes; no code changed; 61 references checked, 86 robustness tests pass | handover/15-logger-field-audit.md |
 | 2026-12-14 | Daily data report of the campaign (`daily-report`) | `analysis/daily_report.py` (one A4 page + Telegram message/PDF via scada.notify), `daily-report.bat`, docs/daily-report.md; 13 new tests; full suite 835 passed, 3 skipped; 1 Windows-DLL test (`test_frozen_c_model_matches_compiled_c_bit_for_bit`) cannot compile on the Linux cloud machine, unrelated | handover/12-daily-report.md |
 | 2026-12-14 | pvlib baseline (`pvlib-baseline`) | `twin/pvlib_baseline.py`: pvlib-only expected temperature and P_mp per logger row; twin placeholder gamma is -0.462 vs GAMMA_LIT -0.40 %/degC; Faiman vs SAPM up to 7 degC apart in calm air; 44/44 targeted tests pass | handover/11-pvlib-baseline.md |
 | 2026-12-13 | Post-merge docs & Wi-Fi/OTA safety fixes (`main`) | docs/BRINGUP §16/`.gitignore` cleanup; `verifyRollbackLater()` + non-empty `PV_OTA_PASSWORD` gate; 824/824 PC tests pass, 16/16 ESP32 builds OK | handover/10-post-merge-fixes.md |
