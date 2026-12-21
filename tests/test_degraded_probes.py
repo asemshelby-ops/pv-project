@@ -78,20 +78,106 @@ def test_rows_with_fewer_than_three_good_probes_are_not_used_and_restart_the_det
     assert after == before + 1        # 20 rows > config.DET_RESET_AFTER_FAILS: a new run
 
 
-def test_the_detectors_see_the_mean_of_the_good_probes_only(df):
+def test_real_detectors_produce_zero_nan_features_with_one_bad_probe(df, tmp_path):
+    """Run the real detectors (detect/features.py, detect/cusum.py, detect/baselines.py) on
+    a full synthetic day with one bad probe (T3 flagged T3_DEV and biased +12 C): every
+    emitted feature and internal state is finite (0 NaN) and matches the 4-good-probe mean."""
+    from detect import stream
+    from detect.baselines import (IrradianceStepDetector, ShortSlopeDetector,
+                                  irradiance_step_alarms, short_slope_alarms)
+    from detect.cusum import CusumDetector
+    from detect.features import FeatureExtractor, N10, feature_names
+
+    # Check masking contract on the multi-fault fixture too (raw keeps flagged values; <3 excluded)
     w = _window(df)
-    frame = ingest.detector_frame(df)
-    f = frame.set_index("t_utc")
+    frame_multi = ingest.detector_frame(df)
+    f_idx = frame_multi.set_index("t_utc")
     for rows, bad in ((ONE_FLAGGED, ["T3"]), (TWO_FLAGGED, ["T2", "T4"]), (SENTINEL, ["T3"])):
         raw = w.iloc[rows].set_index("t_utc")
         good = [s for s in BACK_SENSORS if s not in bad]
-        seen = f.loc[raw.index]
+        seen = f_idx.loc[raw.index]
         assert seen[bad].isna().all().all()
         assert seen[good].equals(raw[good])
-        assert np.allclose(seen[BACK_SENSORS].mean(axis=1), raw[good].mean(axis=1))
-    # the raw table keeps the flagged values (the sensor checks of the report use them)
     assert w["T3"].iloc[ONE_FLAGGED].notna().all()
-    assert not f.index.isin(w["t_utc"].iloc[THREE_BAD]).any()
+    assert not f_idx.index.isin(w["t_utc"].iloc[THREE_BAD]).any()
+
+    # Full day with one bad probe (T3 biased +12 C and flagged T3_DEV) vs clean 4-probe mean ref
+    days, _ = synth.generate(seed=8, n_days=1, hard=False)
+    days = days.reset_index(drop=True)
+    good_cols = ["T1", "T2", "T4", "T5"]
+
+    bad_day = days.copy()
+    bad_day["T3"] = bad_day["T3"] + 12.0
+    bad_day["probe_flag"] = bit("T3_DEV")
+    ref_day = days.copy()
+    ref_day["T3"] = ref_day[good_cols].mean(axis=1)
+    ref_day["probe_flag"] = 0
+
+    bad_dir, ref_dir = tmp_path / "bad_t3", tmp_path / "ref_t3"
+    fake_logger.write_logger_files(bad_day, bad_dir, version=7)
+    fake_logger.write_logger_files(ref_day, ref_dir, version=7)
+    frame_bad = ingest.detector_frame(ingest.read_logger(bad_dir))
+    frame_ref = ingest.detector_frame(ingest.read_logger(ref_dir))
+    assert len(frame_bad) == len(frame_ref) > 4000
+    assert frame_bad["T3"].isna().all()
+    assert frame_bad["segment"].nunique() == 1
+
+    # 1. detect/features.py: FeatureExtractor (hybrid) -> 0 NaN across every emitted feature
+    names = feature_names(use_wind=False, hybrid=True) + ["t"]
+    fx_bad = FeatureExtractor(use_wind=False, hybrid=True)
+    fx_ref = FeatureExtractor(use_wind=False, hybrid=True)
+    feats_bad, feats_ref, t_f = [], [], []
+    for (nb, sb), (nr, sr) in zip(stream.samples(frame_bad), stream.samples(frame_ref)):
+        if nb:
+            fx_bad.reset()
+        if nr:
+            fx_ref.reset()
+        fb, fr = fx_bad.update(sb), fx_ref.update(sr)
+        if fb is not None:
+            feats_bad.append([fb[k] for k in names])
+            feats_ref.append([fr[k] for k in names])
+            t_f.append(fb["t"])
+        else:
+            assert fr is None
+            t_f.append(np.nan)
+    X_bad, X_ref = np.asarray(feats_bad, dtype=float), np.asarray(feats_ref, dtype=float)
+    assert len(X_bad) == len(frame_bad) - (config.MEDIAN_N - 1 + N10)
+    assert int(np.isnan(X_bad).sum()) == 0
+    assert np.isfinite(X_bad).all()
+    np.testing.assert_allclose(X_bad, X_ref, rtol=1e-9, atol=1e-9)
+
+    # 2. detect/cusum.py: CusumDetector -> 0 NaN internal state, identical alarms to reference
+    cus_bad, cus_ref = CusumDetector(use_wind=False), CusumDetector(use_wind=False)
+    alm_bad, alm_ref = [], []
+    for (nb, sb), (nr, sr) in zip(stream.samples(frame_bad), stream.samples(frame_ref)):
+        if nb:
+            cus_bad.reset()
+        if nr:
+            cus_ref.reset()
+        alm_bad.append(cus_bad.update(sb))
+        alm_ref.append(cus_ref.update(sr))
+        if cus_bad.core.model is not None:
+            assert np.isfinite([cus_bad.core.model, cus_bad.core.r_base,
+                                cus_bad.core.d, cus_bad.core.S]).all()
+    assert alm_bad == alm_ref and sum(alm_bad) > 0
+
+    # 3. detect/baselines.py: ShortSlopeDetector & IrradianceStepDetector (+ array forms)
+    slope_bad = stream.run(ShortSlopeDetector(rise_c=0.5), frame_bad)
+    slope_ref = stream.run(ShortSlopeDetector(rise_c=0.5), frame_ref)
+    np.testing.assert_array_equal(slope_bad, slope_ref)
+    assert slope_bad.sum() > 0
+    irr_bad = stream.run(IrradianceStepDetector(step_w_m2=100.0), frame_bad)
+    irr_ref = stream.run(IrradianceStepDetector(step_w_m2=100.0), frame_ref)
+    np.testing.assert_array_equal(irr_bad, irr_ref)
+    assert irr_bad.sum() > 0
+    seg = frame_bad["segment"].to_numpy()
+    np.testing.assert_array_equal(
+        irradiance_step_alarms(frame_bad["irradiance"].to_numpy(), seg, step_w_m2=100.0), irr_bad)
+    # Array short_slope_alarms on causal 3-sample median matches ShortSlopeDetector
+    t_med = (frame_bad[BACK_SENSORS].mean(axis=1)
+             .groupby(frame_bad["segment"]).transform(lambda s: s.rolling(3).median()).to_numpy())
+    assert int(np.isnan(t_med[2:]).sum()) == 0
+    np.testing.assert_array_equal(short_slope_alarms(t_med, seg, rise_c=0.5), slope_bad)
 
 
 def test_the_daily_report_counts_degraded_and_stopped_rows(folder, df, tmp_path):
