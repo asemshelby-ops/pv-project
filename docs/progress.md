@@ -2,6 +2,16 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-21 — Logger RTC clock handling fixes H2(a)–(d) (`h2-rtc-clock`, from main `ce94139`)
+- Four separate fixes for `docs/LOGGER_FIELD_AUDIT.md` section H2, each committed with PC tests that fail before the fix and pass after (`tests/test_h2_rtc_clock.py`, 8 tests):
+  - **H2(a) (`fd817aa`):** `pv_ds3231.cpp/.h` drops RTClib `lostPower()` (uninitialised byte on failed read) and reads DS3231 status register `0x0F` directly with byte-count check in both `begin()` and `read()` on every row; a failed status read returns `ReadError` and never latches `timeValid` false.
+  - **H2(b) (`1e358f1`):** `pv_log_logic.c` (`accept_time`) rejects an RTC timestamp that did not advance after >= 5 s of uptime; 2+ consecutive frozen rows log one `rtc_stopped` event and set `ST_RTC_STOPPED` (bit 10, `data/schema.py`, SCADA P1 alarm, `docs/scada/tag-list.md`).
+  - **H2(c) (`8db4920`):** `pv_log_logic.c` (`pvlog_read`) writes the estimated UTC from `pvlog_time_at()` with `ST_TIME_ESTIMATED` (bit 11) on a failed RTC bus read whenever a valid base time exists, keeping rows dated and detectors running; preserved in `data/schema.py`, `analysis/ingest.py` (`time_source = "estimated"`), `analysis/daily_report.py`, and SCADA (P3 alarm, `tag-list.md` now 48 tags / 19 alarms).
+  - **H2(d) (`06eff3e`):** `pv_log_logic.c` + `logger.ino` persist last accepted UTC in NVS (`"last_utc"`) at most once per hour (`pvlog_nvs_take_save`, 3600 s) and log an `rtc_boot` event at boot with the signed RTC offset from NVS (`pvlog_boot_rtc_check`); never auto-corrects the RTC from NVS.
+- Default `logger` build (`esp32:esp32:esp32wrover`): `561,150 -> 562,630 B` flash (`+1,480 B`, 42%), `36,976 -> 36,992 B` RAM (`+16 B`, 11%), 0 own warnings. Nothing flashed; nothing pushed.
+- Tests: full PC suite **929 passed, 4 skipped, 0 failed** (vs `919 passed, 4 skipped, 0 failed` on `main`: +8 in `tests/test_h2_rtc_clock.py`, +2 parametrized alarm tests in `tests/test_scada_notify.py`).
+- Docs: updated `docs/LOGGER_FIELD_AUDIT.md` (H2 marked fixed, 69 shifted `file:line` refs verified, M5 noted as partially addressed by PR #8), `docs/known-issues.md`, and wrote `handover/16-h2-rtc-clock.md`.
+
 ## 2026-12-22 — ESP32 detectors on the good probes (`claude/board-probe-rule-1797858188`, stacked on PR #6)
 - Board = PC rule: `probe_detector_inputs` (pv_probe_logic.c), `MIN_GOOD_PROBES = 3` in pv_config.h,
   `nasim.c` back_mean skips NaN; `rowPanelMeanT` (controller gates, status page) same rule.
@@ -114,6 +124,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-21 | Logger RTC clock fixes H2(a)–(d) (`h2-rtc-clock`) | 4 separate fix commits (`fd817aa`, `1e358f1`, `8db4920`, `06eff3e`); default `logger` +1,480 B flash / +16 B RAM, 0 own warnings; full suite 929 passed, 4 skipped, 0 failed (+8 H2 tests, +2 SCADA alarm tests); audit doc updated (69 refs verified) | handover/16-h2-rtc-clock.md |
 | 2026-12-21 | Logger field audit, report only (`claude/fervent-bell-op5q3g`) | `docs/LOGGER_FIELD_AUDIT.md`: 4 High, 6 Medium, 13 Low with file:line and fixes; no code changed; 61 references checked, 86 robustness tests pass | handover/15-logger-field-audit.md |
 | 2026-12-14 | Daily data report of the campaign (`daily-report`) | `analysis/daily_report.py` (one A4 page + Telegram message/PDF via scada.notify), `daily-report.bat`, docs/daily-report.md; 13 new tests; full suite 835 passed, 3 skipped; 1 Windows-DLL test (`test_frozen_c_model_matches_compiled_c_bit_for_bit`) cannot compile on the Linux cloud machine, unrelated | handover/12-daily-report.md |
 | 2026-12-14 | pvlib baseline (`pvlib-baseline`) | `twin/pvlib_baseline.py`: pvlib-only expected temperature and P_mp per logger row; twin placeholder gamma is -0.462 vs GAMMA_LIT -0.40 %/degC; Faiman vs SAPM up to 7 degC apart in calm air; 44/44 targeted tests pass | handover/11-pvlib-baseline.md |

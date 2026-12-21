@@ -64,10 +64,9 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 - The detector values in the dry-run files are a stand-in, not NASIM.
 
 ## Logger in the field (audit 2026-12-21, `docs/LOGGER_FIELD_AUDIT.md`)
-Found by reading the code and by PC simulation; nothing fixed yet, nothing run on the board.
+Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done on `h2-rtc-clock` (`fd817aa`, `1e358f1`, `8db4920`, `06eff3e`), nothing run on the board yet.
 - H1 no low-battery behaviour: the FAT card is written until the supply collapses.
-- H2 RTC: `timeValid` can latch false after one failed status read (`pv_ds3231.cpp`); no time
-  fallback after a power cut with a weak backup cell; a stopped clock is accepted.
+- H2 RTC (hardware items only — firmware fixes (a)–(d) done on `h2-rtc-clock`, `handover/16-h2-rtc-clock.md`): check fresh LIR2032 cell and DS3231 temperature grade on the bench; optional NTP sync when `HAS_WIFI 1`.
 - H3 marker presses are lost (about 10 %) or decoded as another code while a row is read
   (default build, `ENABLE_MARKER_CODES 1`, no interrupt).
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
