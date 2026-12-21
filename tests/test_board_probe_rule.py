@@ -200,7 +200,7 @@ def board_outputs(so, det, rows):
     start, end = _ino_const("NASIM_START_MIN"), _ino_const("NASIM_END_MIN")
     reset_after = int(_define(C_DIR / "generated/nasim_config.h", "NASIM_DET_RESET_AFTER_FAILS"))
     det.b_init()
-    det_doy, det_fails, got, starved = -1, 0, {}, 0
+    det_doy, det_fails, det_good_mask, got, starved = -1, 0, 0, {}, 0
     nf = det.b_nfeat()
     for r in rows:
         have_time = bool(r["date"])
@@ -210,15 +210,20 @@ def board_outputs(so, det, rows):
         minute = lt.hour * 60 + lt.minute if have_time else -1
         T = (ctypes.c_double * 5)()
         n_good = so.probe_detector_inputs((ctypes.c_float * 5)(*r["t"]), r["flags"], T)
+        good_mask = sum((not math.isnan(T[k])) << k for k in range(5))
         complete = (have_time and not math.isnan(r["ta"]) and not math.isnan(r["g"])
                     and n_good >= MIN_GOOD_BOARD)
         in_window = start <= minute < end
         if complete and in_window:
             det_fails = 0
-            doy = lt.dayofyear
+            doy = lt.day_of_year
             if doy != det_doy:
                 det.b_reset()
                 det_doy = doy
+                det_good_mask = good_mask
+            elif good_mask != det_good_mask:
+                det.b_reset()
+                det_good_mask = good_mask
             p, f = ctypes.c_double(), (ctypes.c_double * 12)()
             a = det.b_update(T, r["ta"], r["g"], doy, minute + lt.second / 60.0,
                              ctypes.byref(p), f)
@@ -226,13 +231,13 @@ def board_outputs(so, det, rows):
         elif have_time and not in_window:
             if det_doy != -1:
                 det.b_reset()
-            det_doy, det_fails = -1, 0
+            det_doy, det_fails, det_good_mask = -1, 0, 0
         else:
             starved += have_time and in_window and n_good < MIN_GOOD_BOARD
             det_fails = min(det_fails + 1, 255)
             if det_fails == reset_after and det_doy != -1:
                 det.b_reset()
-                det_doy = -1
+                det_doy, det_good_mask = -1, 0
     return got, starved
 
 

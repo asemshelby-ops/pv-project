@@ -192,6 +192,7 @@ thr_detector_t det_thr;           // baseline: temperature-rise threshold
 cusum_inc_t det_cusum;            // baseline: CUSUM on the temperature increment
 int det_doy = -1;                 // day the state of the three detectors belongs to
 uint8_t det_fails = 0;            // rows skipped by the detector in a row
+uint8_t det_good_mask = 0;        // 5-bit mask of good T1..T5 in the active detector run
 
 PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // battery V every row (bat_V);
                                   // with ENABLE_PUMP 1 also the pump protection's current
@@ -573,6 +574,10 @@ void sample(uint32_t n) {
   // detectors average the rest. Same rule as the PC (config.MIN_GOOD_PROBES, 2026-12-21).
   double T[5];
   const int n_good = probe_detector_inputs(row.t, row.probe_flag, T);
+  uint8_t good_mask = 0;
+  for (int k = 0; k < 5; k++) {
+    if (!isnan(T[k])) good_mask |= (uint8_t)(1u << k);
+  }
   const double ta = row.ta, g = row.g;
   uint32_t status = row.status;  // the sensor bits; the detector bits are added below
 
@@ -589,6 +594,15 @@ void sample(uint32_t n) {
     if (doy != det_doy) {  // a new day starts with empty buffers, as in training
       resetDetectors();
       det_doy = doy;
+      det_good_mask = good_mask;
+    } else if (good_mask != det_good_mask) {
+      // Good back-sheet probe set changed (probe flagged, dropped, or back): restart
+      // detectors cleanly so a step in the subset mean cannot cause a false alarm.
+      resetDetectors();
+      det_good_mask = good_mask;
+      status |= ST_DET_RESET;
+      Serial.printf("# detector reset: good back-sheet probe set changed (mask 0x%02X)\n",
+                    (unsigned)good_mask);
     }
     sample_t s;
     for (int k = 0; k < N_BACK; k++) s.t_back[k] = T[k];
@@ -605,12 +619,14 @@ void sample(uint32_t n) {
     if (det_doy != -1) resetDetectors();
     det_doy = -1;
     det_fails = 0;
+    det_good_mask = 0;
   } else {  // invalid row (input or time missing): skip it, keep the detector state
     status |= ST_DET_SKIPPED;
     if (det_fails < 255) det_fails++;
     if (det_fails == DET_RESET_AFTER_FAILS && det_doy != -1) {
       resetDetectors();  // too long a hole in the 10 s sequence the features assume
       det_doy = -1;
+      det_good_mask = 0;
       status |= ST_DET_RESET;
       Serial.printf("# detector reset: %u rows in a row without valid inputs\n",
                     (unsigned)DET_RESET_AFTER_FAILS);

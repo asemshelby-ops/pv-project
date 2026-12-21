@@ -133,3 +133,57 @@ def test_the_historian_gives_the_same_degraded_and_stopped_rows(folder, df, tmp_
     assert (a["segment"].to_numpy() == b["segment"].to_numpy()).all()
     date = str(a["date"].iloc[0])
     assert dr.build_summary(h, date)[0]["detector"] == dr.build_summary(df, date)[0]["detector"]
+
+
+def test_good_probe_set_transition_restarts_detectors_and_prevents_false_alarm(tmp_path):
+    """When a biased probe is flagged (or unflagged), the subset mean steps abruptly;
+    restarting the segment at any good-probe set change prevents a false alarm on PC
+    and matches the board's DET_RESET transition rule."""
+    import pandas as pd
+    from detect import stream
+    from detect.cusum_inc import CusumIncDetector
+    from detect.threshold import ThresholdDetector
+
+    # Flat steady day (zero real spikes): T1,T2,T4,T5 = 45 C, T3 biased at 30 C until flagged,
+    # then T3 biased at 60 C when unflagged -> +3 C mean step at BOTH transitions if not reset!
+    n = 300
+    ts = pd.date_range("2026-12-22 08:00:00", periods=n, freq="10s")
+    days = pd.DataFrame({
+        "date": ts.strftime("%Y-%m-%d"),
+        "time": ts.strftime("%H:%M:%S"),
+        "T1": 45.0, "T2": 45.0, "T3": 30.0, "T4": 45.0, "T5": 45.0,
+        "T_ambient": 30.0, "humidity": 35.0, "irradiance": 800.0,
+        "voltage": 18.0, "current": 4.5, "power": 81.0, "wind": np.nan,
+        "probe_flag": 0,
+    })
+    # Transition 1 at row 100: T3 flagged (5 -> 4 good probes, mean jumps 42 -> 45 C)
+    days.loc[100:199, "probe_flag"] = bit("T3_DEV")
+    # Transition 2 at row 200: T3 returns hot at 60 C (4 -> 5 good probes, mean jumps 45 -> 48 C)
+    days.loc[200:, "T3"] = 60.0
+
+    fake_logger.write_logger_files(days, tmp_path, version=7)
+    df = ingest.read_logger(tmp_path)
+    frame = ingest.detector_frame(df)
+
+    # Segments must split at BOTH transitions (row 100 and row 200) -> 3 segments total
+    assert frame["segment"].nunique() == 3
+    assert df["segment"].iloc[100] == df["segment"].iloc[99] + 1
+    assert df["segment"].iloc[200] == df["segment"].iloc[199] + 1
+
+    # Neither threshold nor CUSUM may false-alarm on the steady temperature with probe steps
+    thr_alarms = stream.run(ThresholdDetector(rise_c=2.5, gate=None), frame)
+    cus_alarms = stream.run(CusumIncDetector(kappa=0.02, h=1.0), frame)
+    assert not thr_alarms.any()
+    assert not cus_alarms.any()
+
+    # Also verify detector_frame() itself splits if probe_flag changes inside a single segment
+    df_direct = df.copy()
+    df_direct["segment"] = 0
+    direct_frame = ingest.detector_frame(df_direct)
+    assert direct_frame["segment"].nunique() == 3
+
+    # Board firmware logger.ino must also reset detectors on good-probe set change with ST_DET_RESET
+    import pathlib
+    ino = (pathlib.Path(__file__).resolve().parents[1] / "firmware/logger/logger.ino").read_text()
+    assert "det_good_mask" in ino or "probe_det_gate_step" in ino
+

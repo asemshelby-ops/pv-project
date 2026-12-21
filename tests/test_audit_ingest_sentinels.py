@@ -81,7 +81,7 @@ def test_sentinel_masking_runs_before_calibration_and_splits_segment_after_five(
     for r in range(50, 55):     # 3 of 5 masked -> 2 good < config.MIN_GOOD_PROBES: not usable
         _edit_csv(d, r, T1="85.0000", T2="85.0000", T3="-127.0000")
     _edit_csv(d, 60, irradiance="65535")
-    for r in range(70, 75):     # only T1 masked: 4 good, usable (degraded), no new segment
+    for r in range(70, 75):     # only T1 masked: 4 good, usable (degraded); subset change splits segment
         _edit_csv(d, r, T1="85.0000")
 
     df = ingest.read_logger(d, calib={"T1": 0.5})
@@ -89,7 +89,8 @@ def test_sentinel_masking_runs_before_calibration_and_splits_segment_after_five(
     assert (df.loc[50:54, "segment"] == -1).all()
     assert df.loc[55, "segment"] == df.loc[49, "segment"] + 1
     assert (df.loc[70:74, "probe_degraded"] == 1).all()
-    assert (df.loc[69:75, "segment"] == df.loc[69, "segment"]).all()
+    assert (df.loc[70:74, "segment"] == df.loc[69, "segment"] + 1).all()
+    assert df.loc[75, "segment"] == df.loc[70, "segment"] + 1
     assert pd.isna(df.loc[60, "irradiance"]) and df.loc[60, "segment"] == -1
     assert df.attrs == {"rows_without_time": 0, "rows_duplicate": 0,
                         "rows_time_rebuilt": 0, "rows_malformed": 0}
