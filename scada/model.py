@@ -70,6 +70,12 @@ def _tags():
                      "Back-sheet temperature, DS18B20 (12 bit: 0.0625 degC steps). Empty = "
                      "no valid reading.", "temperature"))
     t += [
+        Tag("T6", "analog", "degC", 0, 90, 2, "csv:T6",
+            "Tank water temperature, DS18B20 (CSV v2 on). Empty = not fitted or no valid "
+            "reading; 85 / -127 degC stored as empty (ds_sentinel bit 5).", "temperature"),
+        Tag("T7", "analog", "degC", 0, 90, 2, "csv:T7",
+            "Spare DS18B20 (CSV v2 on). Empty = not fitted or no valid reading; 85 / -127 "
+            "degC stored as empty (ds_sentinel bit 6).", "temperature"),
         Tag("T_ambient", "analog", "degC", 0, 60, 2, "csv:T_ambient",
             "Ambient air temperature, BME280.", "weather"),
         Tag("humidity", "analog", "%RH", 0, 100, 1, "csv:humidity",
@@ -126,14 +132,16 @@ def _tags():
             "csv:probe_flag", "The logger's 10-min DS18B20 cross-check of T1..T5 (pv_probe_logic.c): "
             "bit k = Tk disagrees with the median of the others for 30 min, bit k+5 = Tk "
             "stuck while the others moved; 0 = all healthy. CSV v7 on.", "system"),
-        Tag("ds_sentinel", "bitfield", "-", 0, 31, 0, "derived",
-            "Bit k-1 = Tk read 85.0 or -127.0 degC, values a DS18B20 gives for a conversion "
+        Tag("ds_sentinel", "bitfield", "-", 0, 127, 0, "derived",
+            "Bit k-1 = Tk (T1..T7) read 85.0 or -127.0 degC, values a DS18B20 gives for a conversion "
             "that never ran or a probe that does not answer (data/schema.py "
             "DS18B20_SENTINELS_C). That reading is stored as empty, not as a temperature.",
             "system"),
         Tag("T_module", "analog", "degC", 0, 90, 2, "derived",
-            "Mean of the T1..T5 values present in the row (the detectors use the mean of "
-            "all five).", "temperature"),
+            "Mean of the GOOD T1..T5 values of the row: present (85 / -127 already empty) and "
+            "not flagged in probe_flag (the detectors' probe rule, 2026-12-21); empty if none is "
+            "good. The detectors themselves also need at least 3 good probes.",
+            "temperature"),
         Tag("dT_module_ambient", "analog", "K", -10, 50, 2, "derived",
             "T_module - T_ambient.", "temperature"),
     ]
@@ -203,7 +211,7 @@ ALARM_DEFS = [
     AlarmDef("IRRAD_FAIL", "PYR20: no irradiance", 1, "sensor", "status", "IRRAD_FAIL", 3),
     AlarmDef("PANEL_FAIL", "Panel INA226: no voltage, current, power", 1, "sensor", "status",
              "PANEL_FAIL", 3),
-    AlarmDef("TEMP_SENTINEL", "Back-sheet probe read 85 or -127 degC (DS18B20 reset / no "
+    AlarmDef("TEMP_SENTINEL", "DS18B20 probe read 85 or -127 degC (DS18B20 reset / no "
              "answer): reading discarded", 1, "sensor", "ds_sentinel", "probes", 3, on_at=1),
     AlarmDef("PROBE_FAULT", "Logger's probe cross-check: a back-sheet probe disagrees with the "
              "others or is stuck", 2, "sensor", "probe_flag", "bits", 1, on_at=1),
@@ -258,9 +266,24 @@ def alarm_names(value):
     return bit_names(value, ALARM_BITS)
 
 
+DS18B20_COLUMNS = BACK_SENSORS + ["T6", "T7"]     # bit k of ds_sentinel = DS18B20_COLUMNS[k]
+
+
+def good_probes(row):
+    """The back-sheet probes that count on this row: a value present (85 / -127 degC are
+    already empty, scada/ingest.py) and neither DEV nor STUCK bit set in probe_flag. The
+    rule of analysis/ingest.py good_probes and of the board (pv_probe_logic.h)."""
+    flags = int(row.get("probe_flag") or 0)
+    return [s for s in BACK_SENSORS if row.get(s) is not None
+            and not flags >> PROBE_FLAG_BITS[f"{s}_DEV"] & 1
+            and not flags >> PROBE_FLAG_BITS[f"{s}_STUCK"] & 1]
+
+
 def t_module(row):
-    """Mean of the back-sheet values present, or None if there is none."""
-    v = [row[s] for s in BACK_SENSORS if row.get(s) is not None]
+    """Mean of the good back-sheet probes, or None if none is good (the HMI tile, charts and
+    alarm texts). A display value: unlike the detectors (config.MIN_GOOD_PROBES), it is shown
+    with 1 or 2 good probes too; the probe alarms say that probes are missing."""
+    v = [row[s] for s in good_probes(row)]
     return sum(v) / len(v) if v else None
 
 
@@ -298,7 +321,7 @@ def detail(code, row):
         return "no value: " + ", ".join(s for s in BACK_SENSORS if row.get(s) is None)
     if code == "TEMP_SENTINEL":
         return "85 / -127 degC from: " + ", ".join(
-            s for k, s in enumerate(BACK_SENSORS) if (row.get("ds_sentinel") or 0) >> k & 1)
+            s for k, s in enumerate(DS18B20_COLUMNS) if (row.get("ds_sentinel") or 0) >> k & 1)
     if code == "PROBE_FAULT":
         return "probe_flag " + ", ".join(bit_names(row.get("probe_flag"), PROBE_FLAG_BITS))
     if code == "SD_OUTAGE":
@@ -339,7 +362,7 @@ def health(row):
              bool(row.get("probe_flag")) or bool(row.get("ds_sentinel")),
              text=", ".join(bit_names(row.get("probe_flag"), PROBE_FLAG_BITS)
                             + [f"{s} read a DS18B20 reset value" for k, s in
-                               enumerate(BACK_SENSORS) if (row.get("ds_sentinel") or 0) >> k & 1])),
+                               enumerate(DS18B20_COLUMNS) if (row.get("ds_sentinel") or 0) >> k & 1])),
         item("ambient", "Ambient (BME280)", "AMBIENT_FAIL", row.get("T_ambient") is None),
         item("irradiance", "Irradiance (PYR20)", "IRRAD_FAIL", row.get("irradiance") is None),
         item("panel", "Panel V/I (INA226)", "PANEL_FAIL", row.get("voltage") is None),

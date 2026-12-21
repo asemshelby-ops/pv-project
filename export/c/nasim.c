@@ -146,13 +146,27 @@ void features_reset(features_t *fx) {
     cusum_core_reset(&fx->core);
 }
 
+/* Module temperature of one sample: the mean of the back-sheet values that are not NaN
+ * (detect/features.py back_mean). A NaN is a bad probe: empty, 85 / -127 degC or flagged
+ * (firmware: probe_detector_inputs; PC: analysis/ingest.py detector_frame). With all N_BACK
+ * values present the loop and the division are the same as before 2026-12-21, bit for bit.
+ * The caller runs the detectors only with at least MIN_GOOD_PROBES good values. */
+static real back_mean(const sample_t *s) {
+    real t_mean = 0.0;
+    int n = 0;
+    for (int i = 0; i < N_BACK; i++) {
+        if (s->t_back[i] == s->t_back[i]) {
+            t_mean += s->t_back[i];
+            n++;
+        }
+    }
+    return t_mean / n;   /* n == 0: 0/0 = NaN */
+}
+
 /* Fills out[] in the order of detect/features.py feature_names(use_wind, hybrid).
  * Returns 1 when the features are valid, 0 while the buffers fill. */
 int features_update(features_t *fx, const sample_t *s, real *out) {
-    real t_mean = 0.0;
-    for (int i = 0; i < N_BACK; i++) t_mean += s->t_back[i];
-    t_mean = t_mean / N_BACK;
-    ring_push(&fx->t_raw, t_mean);
+    ring_push(&fx->t_raw, back_mean(s));
     ring_push(&fx->g, s->g);
     ring_push(&fx->wind, s->wind == s->wind ? s->wind : 0.0);
     if (!ring_full(&fx->t_raw)) return 0;
@@ -237,13 +251,7 @@ int gbt_update(gbt_detector_t *det, const sample_t *s) {
     return 0;
 }
 
-/* ---- baselines: shared signal (mean of T1..T5, then 3-sample median) ----- */
-
-static real back_mean(const sample_t *s) {
-    real t_mean = 0.0;
-    for (int i = 0; i < N_BACK; i++) t_mean += s->t_back[i];
-    return t_mean / N_BACK;
-}
+/* ---- baselines: shared signal (back_mean above, then 3-sample median) ----- */
 
 /* ---- baseline (a): threshold (detect/threshold.py, gate=None) ------------ */
 

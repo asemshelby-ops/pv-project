@@ -25,7 +25,7 @@ model structure is perfect here; on the real module the residual will be larger.
 Step 4 therefore also runs CUSUM with C, u0, u1 each off by +/-20 %.
 """
 import config
-from detect.features import N10, Ring, median3
+from detect.features import N10, Ring, back_mean, median3
 from detect.residual import CusumCore
 
 DT = config.DT_S
@@ -48,7 +48,7 @@ class CusumDetector:
         self.quiet = 0
 
     def update(self, s):
-        self.t_raw.push(sum(s.t_back) / len(s.t_back))
+        self.t_raw.push(back_mean(s.t_back))
         if not self.t_raw.full():
             return False
         t = median3(self.t_raw.ago(0), self.t_raw.ago(1), self.t_raw.ago(2))

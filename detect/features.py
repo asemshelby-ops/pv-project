@@ -64,6 +64,17 @@ class Ring:
         return self.count == self.size
 
 
+def back_mean(t_back):
+    """Module temperature of one sample: the mean of the back-sheet values that are not NaN.
+    A NaN is a bad probe (empty, 85 / -127 degC or flagged by probe_flag:
+    analysis/ingest.py detector_frame). Built-in sum(), as before 2026-12-21, so with five
+    values present the result is unchanged bit for bit (Python >= 3.12 sums floats with
+    compensation; export/c/nasim.c keeps its plain loop, as before: the two have always
+    agreed to rounding, which the C parity tests allow)."""
+    good = [x for x in t_back if x == x]
+    return sum(good) / len(good) if good else math.nan
+
+
 def median3(a, b, c):
     return max(min(a, b), min(max(a, b), c))
 
@@ -134,8 +145,7 @@ class FeatureExtractor:
     def update(self, s):
         """s: a Sample (detect/stream.py). Returns a dict of features, or None
         while the buffers are still filling (first ~10 min of a day)."""
-        t_mean = sum(s.t_back) / len(s.t_back)
-        self.t_raw.push(t_mean)
+        self.t_raw.push(back_mean(s.t_back))
         self.g.push(s.g)
         self.wind.push(s.wind if s.wind == s.wind else 0.0)   # NaN -> 0 (unused)
         if not self.t_raw.full():

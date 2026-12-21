@@ -24,7 +24,7 @@ import math
 import numpy as np
 
 import config
-from detect.features import N2, N10, Ring, median3
+from detect.features import N2, N10, Ring, back_mean, median3
 
 SILENCE_N = int(config.SILENCE_MIN * 60 / config.DT_S)
 WARMUP_N = config.MEDIAN_N - 1 + N10  # matches FeatureExtractor / CusumIncDetector
@@ -87,7 +87,7 @@ class ShortSlopeDetector:
         self.quiet = 0
 
     def update(self, s):
-        t_mean = sum(s.t_back) / len(s.t_back)
+        t_mean = back_mean(s.t_back)
         if not math.isfinite(t_mean):
             return False
         self.t_raw.push(t_mean)

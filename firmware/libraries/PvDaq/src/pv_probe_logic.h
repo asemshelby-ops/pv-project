@@ -56,6 +56,59 @@ uint32_t probe_update(probe_check_t *P, uint32_t now_s, const float t[PROBE_N_PA
 uint32_t probe_sizeof(void);
 uint32_t probe_cfg_sizeof(void);
 
+/* ---- Detector input: the good back-sheet probes (decision 2026-12-21) ------------------------
+ * A probe is bad on a row when it has no value (NaN/inf: a failed read), when it reads a
+ * DS18B20 sentinel (85.0 degC power-on reset, -127.0 degC no answer), or when `flags` (the
+ * row's probe_flag) has its DEV or STUCK bit set. The same rule as the PC
+ * (analysis/ingest.py good_probes, config.MIN_GOOD_PROBES).
+ * Writes T_k to out[k] for a good probe and NAN for a bad one, and returns the number of good
+ * probes. The detectors (export/c/nasim.c) average the non-NaN values; the logger runs them
+ * only when the count is >= MIN_GOOD_PROBES (pv_config.h). */
+int probe_is_sentinel(float t);
+int probe_detector_inputs(const float t[PROBE_N_PANEL], uint32_t flags,
+                          double out[PROBE_N_PANEL]);
+
+/* ---- Detector gate (logger.ino sample() -> pv_probe_logic.c) --------------------------------
+ * Decides for one 10 s row whether to feed, reset, or skip the on-board detectors.
+ * Mirrors analysis/ingest.py localise_and_segment():
+ *   - needs RTC time inside [start_min, end_min), finite T_ambient and irradiance, and at least
+ *     min_good_probes good back-sheet probes (via probe_detector_inputs);
+ *   - a new local day starts with a clean reset (no ST_DET_RESET);
+ *   - any change of the good-probe bitmask during an active run resets the detectors with
+ *     PROBE_GATE_RESET_PROBES (ST_DET_RESET), so a step in the subset mean never false-alarms;
+ *   - outside [start_min, end_min) the detectors rest (reset once when leaving the window);
+ *   - an unusable row is skipped (ST_DET_SKIPPED); reset_after_fails in a row clear the state
+ *     with PROBE_GATE_RESET_FAILS (ST_DET_RESET). */
+typedef struct {
+  int32_t start_min;          /* NASIM_START_MIN (e.g. 6 * 60) */
+  int32_t end_min;            /* NASIM_END_MIN (e.g. 18 * 60) */
+  int32_t min_good_probes;    /* MIN_GOOD_PROBES (3) */
+  uint8_t reset_after_fails;  /* DET_RESET_AFTER_FAILS (5) */
+  uint8_t pad[3];
+} det_gate_cfg_t;
+
+typedef struct {
+  det_gate_cfg_t cfg;
+  int32_t det_doy;            /* active local day-of-year, or -1 when idle/reset */
+  uint8_t det_fails;          /* consecutive skipped rows */
+  uint8_t det_good_mask;      /* 5-bit mask of good T1..T5 in active run (0 when idle) */
+  uint8_t pad[2];
+} det_gate_t;
+
+#define PROBE_GATE_RUN           (1u << 0)  /* feed out_t[0..4] to the detectors */
+#define PROBE_GATE_RESET         (1u << 1)  /* reset detectors BEFORE running (if RUN) */
+#define PROBE_GATE_SKIPPED       (1u << 2)  /* row unusable: set ST_DET_SKIPPED */
+#define PROBE_GATE_RESET_FAILS   (1u << 3)  /* reset from fail run: set ST_DET_RESET */
+#define PROBE_GATE_RESET_PROBES  (1u << 4)  /* reset from good-probe change: set ST_DET_RESET */
+
+void probe_det_gate_init(det_gate_t *G, const det_gate_cfg_t *cfg);
+uint32_t probe_det_gate_step(det_gate_t *G, int have_time, int doy, int minute,
+                             const float t[PROBE_N_PANEL], uint32_t probe_flag,
+                             double ta, double g, double out_t[PROBE_N_PANEL],
+                             int *out_n_good, uint8_t *out_good_mask);
+uint32_t probe_det_gate_sizeof(void);
+uint32_t probe_det_gate_cfg_sizeof(void);
+
 #ifdef __cplusplus
 }
 #endif

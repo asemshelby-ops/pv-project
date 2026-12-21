@@ -8,15 +8,18 @@ time, because the detector features (solar geometry) and the day split are local
   * `segment`           id of the detector run a usable row belongs to (>= 0), else -1.
                         Usable = in the day window, ambient and irradiance present, at
                         least config.MIN_GOOD_PROBES (3) of T1..T5 good (a value, not
-                        flagged by probe_flag), time from the RTC. The board's detectors
-                        still need all five (decision 2026-12-21, docs/known-issues.md).
+                        flagged by probe_flag), time from the RTC. The board applies the
+                        same rule (pv_probe_logic.h probe_detector_inputs, 2026-12-21).
                         The skipping rule is the board's (firmware/logger): a row
                         that is not usable, or absent from the file, is skipped and the
                         run goes on; config.DET_RESET_AFTER_FAILS (5) such rows in a row
-                        start a new segment, i.e. up to 4 are bridged. A new local day
-                        or a restart of the board (uptime_ms falls) also starts one.
-                        Skipped rows stay at -1, so inside a segment two rows can be up
-                        to 50 s apart: the detectors count samples, as on the board.
+                        start a new segment, i.e. up to 4 are bridged. A new local day,
+                        a restart of the board (uptime_ms falls), or any change of the
+                        set of good back-sheet probes (probe flagged, lost, or back)
+                        also starts one, so a step in the subset mean never triggers a
+                        false alarm. Skipped rows stay at -1, so inside a segment two
+                        rows can be up to 50 s apart: the detectors count samples, as on
+                        the board.
   * `n_good_probes`     good back-sheet probes on the row (0..5); `probe_degraded` 1 on a
                         usable row with fewer than 5: detector_frame() empties the bad ones,
                         so the detectors use the mean of the rest.
@@ -170,17 +173,21 @@ def localise_and_segment(df):
     df["t_local"] = local.dt.tz_localize(None)
 
     in_window = (df["time"] >= config.DAY_START) & (df["time"] < config.DAY_END)
-    n_good = good_probes(df).sum(axis=1)
+    good = good_probes(df)
+    n_good = good.sum(axis=1)
     df["n_good_probes"] = n_good.astype("int64")
     use = (in_window & (n_good >= config.MIN_GOOD_PROBES)
            & df[ENV_REQUIRED].notna().all(axis=1) & (df["time_source"] == "rtc"))
     df["probe_degraded"] = (use & (n_good < len(BACK_SENSORS))).astype("int64")
+    good_mask = _good_probe_mask(good)
     u = df[use]
+    u_mask = good_mask[use]
     # rows the detector did not get between two usable rows: unusable ones and absent ones
     skipped = (u["t_utc"].diff().dt.total_seconds() / config.DT_S).round() - 1
     new = (skipped.isna() | (skipped >= config.DET_RESET_AFTER_FAILS)
            | (u["date"] != u["date"].shift())
-           | (u["uptime_ms"].astype("float64").diff() < 0))
+           | (u["uptime_ms"].astype("float64").diff() < 0)
+           | (u_mask != u_mask.shift()))
     df["segment"] = -1
     df.loc[use, "segment"] = new.cumsum() - 1
     return df
@@ -210,7 +217,10 @@ def _read_blocks(path):
             tables.append(pd.read_csv(io.StringIO(text), dtype=str).assign(csv_version=version))
 
     for line in pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.replace("\x00", "").strip()   # NUL runs: a card cluster after a power cut
+        line = line.lstrip("\x00").strip()   # leading NULs: a card cluster after a power cut
+        if "\x00" in line:
+            bad += 1                         # interior NULs: damaged / spliced line
+            continue
         if line.startswith(LOGGER_VERSION_PREFIX):
             digits = line[len(LOGGER_VERSION_PREFIX):].split()
             announced = int(digits[0]) if digits and digits[0].isdigit() else None
@@ -268,12 +278,29 @@ def drop_probe_flagged(df):
     return df[ok].reset_index(drop=True)
 
 
+def _good_probe_mask(good):
+    """5-bit mask per row from a good_probes() boolean DataFrame: bit k = BACK_SENSORS[k] good."""
+    bits = good[BACK_SENSORS].to_numpy(dtype=np.int64)
+    weights = np.int64(1) << np.arange(len(BACK_SENSORS), dtype=np.int64)
+    return pd.Series((bits * weights).sum(axis=1), index=good.index, dtype="int64")
+
+
 def detector_frame(df):
     """Only the rows a detector may see, in order. A probe flagged by the logger's
     cross-check is emptied on its rows, so every detector's mean of T1..T5 is the mean of
-    the good probes (at least config.MIN_GOOD_PROBES of them: localise_and_segment)."""
+    the good probes (at least config.MIN_GOOD_PROBES of them: localise_and_segment). Any
+    change of the good-probe set starts a new segment so the detectors restart instead of
+    seeing a step in the subset mean."""
     frame = df[df["segment"] >= 0].copy()
-    frame[BACK_SENSORS] = frame[BACK_SENSORS].where(good_probes(frame))
+    good = good_probes(frame)
+    frame[BACK_SENSORS] = frame[BACK_SENSORS].where(good)
+    if len(frame):
+        mask = _good_probe_mask(good)
+        same_seg = frame["segment"] == frame["segment"].shift()
+        extra = same_seg & (mask != mask.shift())
+        if extra.any():
+            starts = (frame["segment"] != frame["segment"].shift()) | extra
+            frame["segment"] = starts.cumsum() - 1
     return frame.reset_index(drop=True)
 
 

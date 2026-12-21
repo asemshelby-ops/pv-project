@@ -111,6 +111,44 @@ def test_new_rows_under_an_old_header_are_read_by_their_own_field_count(tmp_path
     assert [tuple(r) for r in rows] == [(None, 0, None), (32, 2, 0.4)]
 
 
+def test_older_format_rows_under_a_newer_header_are_accepted_and_cutoff_lines_stay_bad(
+        tmp_path, conn):
+    """Complete rows of an older CSV format (matching model.FORMATS with valid date & time)
+    load under a newer header; cut-off lines or untimed shorter rows stay bad."""
+    v7_header = ",".join(model.FORMAT_V7)
+    # Complete rows of older formats: 14 (schema), 16 (old), 21 (new), 41 (v2)
+    r14 = "2026-11-15,03:00:00,20,21,22,23,24,25,40,800,17.9,5.1,91.3,1.5"
+    r16 = "2026-11-15,03:00:10,20,21,22,23,24,25,40,800,17.9,5.1,91.3,NaN,0.2,1"
+    r21 = "2026-11-15,03:00:20,20,21,22,23,24,25,40,800,17.9,5.1,91.3,NaN,0.4,2,NaN,controller,0,25000,0"
+    r41 = (r21.replace("03:00:20", "03:00:30").replace("25000", "35000")
+           + ",25.0,,800,0" + ",0" * 13 + ",0,0,900")
+    assert (len(r14.split(",")), len(r16.split(",")), len(r21.split(",")), len(r41.split(","))) == \
+        (14, 16, 21, 41)
+    # Cut-off / invalid shorter lines: non-format width (15, 25), older width without date/time,
+    # older width with cut-off time
+    cut_15 = ",".join(r21.split(",")[:15])                        # 15 cols: not in FORMATS
+    cut_25 = ",".join(r41.split(",")[:25])                        # 25 cols: not in FORMATS
+    untimed_21 = "," + r21[len("2026-11-15,03:00:20"):]           # 21 cols, empty date & time
+    bad_time_16 = r16.replace("03:00:10", "03:00")                # 16 cols, cut-off time
+    (tmp_path / "20261115.csv").write_text("\n".join([
+        v7_header, r14, r16, r21, r41, cut_15, cut_25, untimed_21, bad_time_16,
+    ]) + "\n")
+
+    assert FolderIngest(conn, tmp_path).poll()["rows"] == 4
+    rows = conn.execute(
+        "SELECT wind, alarm, status, T6, bat_V, probe_flag FROM samples ORDER BY t_utc"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [
+        (1.5, None, None, None, None, None),
+        (None, 1, None, None, None, None),
+        (None, 2, 0, None, None, None),
+        (None, 2, 0, 25.0, None, None),
+    ]
+    state = conn.execute("SELECT state_json FROM ingest_files").fetchone()[0]
+    assert '"bad_lines": 4' in state
+
+
+
 def test_comments_repeated_headers_and_broken_lines_are_not_rows(tmp_path, conn):
     good = "2026-11-15,03:00:{:02d},20,21,22,23,24,25,40,800,17.9,5.1,91.3,NaN,,0,NaN,none,0,{},0"
     (tmp_path / "20261115.csv").write_text("\n".join([
@@ -285,3 +323,49 @@ def test_parser_counts_boots_from_falls_of_uptime():
     anchors = [p.parse(row.format(s, up), 0.0)[2]
                for s, up in ((0, 5000), (10, 15000), (20, 3000), (30, 13000))]
     assert anchors == [True, False, True, False] and p.boot_no == 1
+
+
+def test_old_historian_unplaced_rows_missing_new_columns_place_as_null(tmp_path, conn):
+    """An unplaced_rows JSON written by an older SCADA version lacks newer SAMPLE_COLUMNS
+    (e.g. T6, T7, bat_V, T_encl, probe_flag, ds_sentinel). Placing it must fill missing
+    columns with NULL instead of crashing sqlite3.executemany."""
+    import json
+
+    old_keys = [c for c in historian.SAMPLE_COLUMNS
+                if c not in ("T6", "T7", "bat_V", "T_encl", "probe_flag", "ds_sentinel")]
+    old_row = dict.fromkeys(old_keys)
+    old_row.update({
+        "T1": 40.0, "T2": 41.0, "T3": 42.0, "T4": 43.0, "T5": 44.0,
+        "T_ambient": 28.0, "humidity": 35.0, "irradiance": 800.0,
+        "uptime_ms": 5000, "status": BIT["RTC_INVALID"],
+        "load_mode": "controller", "source": "20261115.csv", "ingested_wall": 100.0,
+    })
+    conn.execute(
+        "INSERT INTO unplaced_rows (source, boot_no, line_no, uptime_ms, row_json, ingested_wall) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        ("20261115.csv", 0, 2, 5000, json.dumps(old_row), 100.0),
+    )
+    conn.commit()
+
+    # Now a timed row of the same boot arrives, anchoring boot 0 and placing the waiting row
+    timed = "2026-11-15,03:00:10,40,41,42,43,44,28,35,800,17.9,5.1,91.3,NaN,,0,NaN,controller,0,15000,0"
+    (tmp_path / "20261115.csv").write_text("\n".join([NEW_HEADER, timed]) + "\n")
+    FolderIngest(conn, tmp_path).poll(wall=200.0)
+
+    assert _count(conn, "unplaced_rows") == 0
+    rows = [dict(r) for r in conn.execute("SELECT * FROM samples ORDER BY t_utc")]
+    assert len(rows) == 2
+    placed = rows[0]
+    assert placed["time_source"] == "uptime"
+    assert placed["t_utc"] == calendar.timegm((2026, 11, 15, 3, 0, 0))
+    assert placed["T1"] == 40.0 and placed["irradiance"] == 800.0
+    for col in ("T6", "T7", "bat_V", "T_encl", "probe_flag", "ds_sentinel"):
+        assert placed[col] is None
+
+    # Direct insert_samples() with missing columns also fills NULL cleanly
+    partial = {"t_utc": calendar.timegm((2026, 11, 15, 3, 0, 20)), "time_source": "rtc",
+               "T1": 45.0, "source": "legacy", "ingested_wall": 201.0}
+    assert historian.insert_samples(conn, [partial]) == 1
+    got = dict(conn.execute("SELECT * FROM samples WHERE t_utc = ?", (partial["t_utc"],)).fetchone())
+    assert got["T1"] == 45.0 and got["probe_flag"] is None and got["T6"] is None
+

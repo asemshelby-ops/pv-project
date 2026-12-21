@@ -98,13 +98,16 @@ def test_scada_raises_probe_fault_from_the_loggers_cross_check_and_clears_it(tmp
     assert model.ALARM_BY_CODE["PROBE_FAULT"].priority <= 2       # goes to the phone
 
 
-# --- 3. torn line ----------------------------------------------------------------------------
+# --- 3. torn line vs older CSV format --------------------------------------------------------
 
-@pytest.mark.parametrize("cut_to", sorted(n for n in model.FORMATS if n < len(V7)))
-def test_a_torn_line_shorter_than_its_header_is_not_a_row_even_at_an_old_format_width(
+@pytest.mark.parametrize("cut_to", [5, 10, 15, 18, 25, 35, 44])
+def test_a_torn_line_not_matching_an_older_format_is_bad_so_the_full_copy_wins(
         tmp_path, conn, cut_to):
     full = _row("09:00:00", 32405000, status=256, sens_fail=4096, f_sd=1, probe_flag=0)
-    torn = ",".join(full.split(",")[:cut_to])[:-1]   # cut inside its last field, as a power loss does
+    parts = full.split(",")[:cut_to]
+    parts[-1] = parts[-1][:-1]
+    torn = ",".join(parts)                            # cut off by a power loss or torn write
+    assert len(torn.split(",")) == cut_to and cut_to not in model.FORMATS
     _file(tmp_path, [torn, full, _row("09:00:10", 32415000)])
     FolderIngest(conn, tmp_path).poll(wall=1e9)
     r = conn.execute("SELECT status, sens_fail, f_sd, uptime_ms FROM samples ORDER BY t_utc")\
@@ -112,6 +115,17 @@ def test_a_torn_line_shorter_than_its_header_is_not_a_row_even_at_an_old_format_
     assert tuple(r) == (256, 4096, 1, 32405000)        # the complete copy is the one stored
     assert json.loads(conn.execute("SELECT state_json FROM ingest_files").fetchone()[0])[
         "bad_lines"] == 1
+
+
+def test_a_complete_older_format_row_under_a_newer_header_is_accepted(tmp_path, conn):
+    """Older complete CSV rows (known model.FORMATS width + valid date/time) under a v7 header."""
+    old_21 = ",".join(_row("09:00:00", 5000, status=0).split(",")[:21])
+    _file(tmp_path, [old_21, _row("09:00:10", 15000, probe_flag=4)])
+    FolderIngest(conn, tmp_path).poll(wall=1e9)
+    got = conn.execute("SELECT uptime_ms, probe_flag FROM samples ORDER BY t_utc").fetchall()
+    assert [tuple(r) for r in got] == [(5000, None), (15000, 4)]
+    assert json.loads(conn.execute("SELECT state_json FROM ingest_files").fetchone()[0])[
+        "bad_lines"] == 0
 
 
 def test_a_row_longer_than_an_old_header_is_still_read_by_its_own_width(tmp_path, conn):
@@ -147,6 +161,37 @@ def test_nul_bytes_in_front_of_a_row_lose_neither_the_row_nor_its_rtc_time(tmp_p
     assert len(df) == 3 and (df["time_source"] == "rtc").all()
     s = SerialIngest(historian.connect(":memory:"), "COMX")
     assert s.handle_line("\x00\x00" + rows[0], wall=1e9) == "row"
+
+
+def test_interior_nul_bytes_are_rejected_as_bad_in_analysis_and_scada(tmp_path, conn):
+    """Interior NULs can join two half-rows into one wrong row (e.g. T3=4.0 from 47.0 + 56.0).
+    Only leading NULs may be stripped; any NUL inside a line marks it bad."""
+    r1 = _row("09:00:00", 5000, T3="47.0000")
+    r2 = _row("09:00:10", 15000, T3="47.0000")
+    r3 = _row("09:00:20", 25000, T3="56.0000")
+    # Join prefix of r2 ("...,4") + NULs + suffix of r3 (".0000,...") -> would splice T3=4.0000
+    cut_a = r2.index("47.0000") + 1
+    cut_b = r3.index("56.0000") + 2
+    spliced = r2[:cut_a] + "\x00" * 16 + r3[cut_b:]
+    assert spliced.replace("\x00", "").split(",")[4] == "4.0000"  # sanity: old code made T3=4.0
+
+    _file(tmp_path, [r1, spliced, "\x00" * 512, "\x00" * 64 + r3])
+    FolderIngest(conn, tmp_path).poll(wall=1e9)
+    got_t3 = [r[0] for r in conn.execute("SELECT T3 FROM samples ORDER BY t_utc")]
+    assert got_t3 == [47.0, 56.0]
+    state = json.loads(conn.execute("SELECT state_json FROM ingest_files").fetchone()[0])
+    assert state["bad_lines"] == 1
+
+    s = SerialIngest(historian.connect(":memory:"), "COMX")
+    assert s.handle_line(spliced, wall=1e9) == "bad"
+    assert s.handle_line(r1 + "\x00\x00", wall=1e9) == "bad"
+    assert s.handle_line("\x00\x00" + r1, wall=1e9) == "row"
+
+    with pytest.warns(UserWarning, match="1 lines in the logger files are not complete rows"):
+        df = offline.read_logger(tmp_path)
+    assert list(df["T3"]) == [47.0, 56.0]
+    assert df.attrs["rows_malformed"] == 1
+
 
 
 # --- 6. historian columns for the daily report -----------------------------------------------

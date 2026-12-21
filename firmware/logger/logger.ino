@@ -190,8 +190,7 @@ void at(Stage s) {
 gbt_detector_t det;               // NASIM-GBT
 thr_detector_t det_thr;           // baseline: temperature-rise threshold
 cusum_inc_t det_cusum;            // baseline: CUSUM on the temperature increment
-int det_doy = -1;                 // day the state of the three detectors belongs to
-uint8_t det_fails = 0;            // rows skipped by the detector in a row
+det_gate_t det_gate;              // detector window / good-probe / fail-reset gate (pv_probe_logic.c)
 
 PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // battery V every row (bat_V);
                                   // with ENABLE_PUMP 1 also the pump protection's current
@@ -568,26 +567,31 @@ void sample(uint32_t n) {
   const bool have_time = row.have_time;
   const DateTime t(row.unix_s);                     // UTC: every logged timestamp
   const DateTime lt = t + TimeSpan(UTC_OFFSET_S);   // local time: NASIM inputs only
-  double T[5];
-  for (int k = 0; k < 5; k++) T[k] = row.t[k];
   const double ta = row.ta, g = row.g;
   uint32_t status = row.status;  // the sensor bits; the detector bits are added below
 
-  // Detectors: same input as the replay test; they need time, T1..T5, ambient, irradiance.
+  // Detectors: gated in pv_probe_logic.c (probe_det_gate_step, tested on the PC via ctypes).
   at(AT_DETECTORS);
-  double p = NAN;
+  double T[5], p = NAN;
   int alarm = 0;
-  int minute = have_time ? lt.hour() * 60 + lt.minute() : -1;
-  bool complete = have_time && !isnan(ta) && !isnan(g);
-  for (int k = 0; k < 5; k++) complete = complete && !isnan(T[k]);
-  bool in_window = minute >= NASIM_START_MIN && minute < NASIM_END_MIN;
-  if (complete && in_window) {
-    det_fails = 0;
-    int doy = dayOfYear(lt);
-    if (doy != det_doy) {  // a new day starts with empty buffers, as in training
-      resetDetectors();
-      det_doy = doy;
-    }
+  uint8_t good_mask = 0;
+  const int minute = have_time ? lt.hour() * 60 + lt.minute() : -1;
+  const int doy = have_time ? dayOfYear(lt) : -1;
+  const uint32_t gate = probe_det_gate_step(&det_gate, have_time ? 1 : 0, doy, minute,
+                                            row.t, row.probe_flag, ta, g, T, nullptr, &good_mask);
+  if (gate & PROBE_GATE_RESET) resetDetectors();
+  if (gate & PROBE_GATE_SKIPPED) status |= ST_DET_SKIPPED;
+  if (gate & PROBE_GATE_RESET_FAILS) {
+    status |= ST_DET_RESET;
+    Serial.printf("# detector reset: %u rows in a row without valid inputs\n",
+                  (unsigned)DET_RESET_AFTER_FAILS);
+  }
+  if (gate & PROBE_GATE_RESET_PROBES) {
+    status |= ST_DET_RESET;
+    Serial.printf("# detector reset: good back-sheet probe set changed (mask 0x%02X)\n",
+                  (unsigned)good_mask);
+  }
+  if (gate & PROBE_GATE_RUN) {
     sample_t s;
     for (int k = 0; k < N_BACK; k++) s.t_back[k] = T[k];
     s.ta = ta;
@@ -599,20 +603,6 @@ void sample(uint32_t n) {
     if (thr_update(&det_thr, &s)) alarm |= NASIM_ALARM_THRESHOLD;
     if (cusum_inc_update(&det_cusum, &s)) alarm |= NASIM_ALARM_CUSUM;
     p = det.p;  // NAN while the 10-min buffers fill
-  } else if (have_time && !in_window) {  // planned: the detector rests outside the window
-    if (det_doy != -1) resetDetectors();
-    det_doy = -1;
-    det_fails = 0;
-  } else {  // invalid row (input or time missing): skip it, keep the detector state
-    status |= ST_DET_SKIPPED;
-    if (det_fails < 255) det_fails++;
-    if (det_fails == DET_RESET_AFTER_FAILS && det_doy != -1) {
-      resetDetectors();  // too long a hole in the 10 s sequence the features assume
-      det_doy = -1;
-      status |= ST_DET_RESET;
-      Serial.printf("# detector reset: %u rows in a row without valid inputs\n",
-                    (unsigned)DET_RESET_AFTER_FAILS);
-    }
   }
 
   // What the sensors did not measure: the detector outputs and the load mode. D and sweep_id
@@ -839,13 +829,18 @@ void wifiFaultAlert(const char *kind, const char *detail) {
 bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault != 0; }
 uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
 
+// Module temperature for the controller gates and the status page: the mean of the good
+// back-sheet probes, the detectors' rule (probe_detector_inputs); NAN with fewer than
+// MIN_GOOD_PROBES good ones. (Until 2026-12-21: NAN if any probe was empty, 85 / -127 counted.)
 float rowPanelMeanT(const pvlog_row_t &row) {
-  float sum = 0.0f;
+  double good[5];
+  const int n = probe_detector_inputs(row.t, row.probe_flag, good);
+  if (n < MIN_GOOD_PROBES) return NAN;
+  double sum = 0.0;
   for (int k = 0; k < 5; k++) {
-    if (isnan(row.t[k])) return NAN;
-    sum += row.t[k];
+    if (!isnan(good[k])) sum += good[k];
   }
-  return sum / 5.0f;
+  return (float)(sum / n);
 }
 
 // A NASIM alarm at a row: in AUTO the next arm starts, or the alarm is logged as skipped with
@@ -1491,6 +1486,11 @@ void setup() {
            NASIM_PERSIST);
   thr_init(&det_thr, THR_RISE_C);
   cusum_inc_init(&det_cusum, CUSUM_KAPPA_C, CUSUM_H_C);
+  {
+    const det_gate_cfg_t gate_cfg = {NASIM_START_MIN, NASIM_END_MIN, MIN_GOOD_PROBES,
+                                     DET_RESET_AFTER_FAILS, {0, 0, 0}};
+    probe_det_gate_init(&det_gate, &gate_cfg);
+  }
   Serial.println("# PV Phase 0 logger. NASIM-GBT (no wind, double) trained on SYNTHETIC data.");
   Serial.printf("# alarm = %d NASIM-GBT (p >= %.3f, %d rows) + %d threshold (rise >= %.2f C in "
                 "10 min) + %d CUSUM (kappa %.3f C, h %.2f C); settings from SYNTHETIC data\n",

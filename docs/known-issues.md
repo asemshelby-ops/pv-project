@@ -45,10 +45,10 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 - Bad back-sheet probes (decided 2026-12-21, `config.MIN_GOOD_PROBES = 3`): the OFFLINE
   detectors use the mean of the good probes while >= 3 of T1..T5 are good, else stop; rows are
   marked `probe_degraded` and counted in the daily report. Still open:
-  - **PC vs board parity:** the ESP32's on-board detectors (`firmware/logger/logger.ino`, the
-    `complete` test before the detectors) still need all five probes, so on degraded rows the
-    board gives no p / alarm while the offline replay does. Not changed: it would change the
-    default firmware build. Needs MAIN's go-ahead (CLAUDE.md: feature parity is mandatory).
+  - PC vs board parity: closed 2026-12-22 (handover/14) — the board uses the same rule
+    (`probe_detector_inputs`, `MIN_GOOD_PROBES` in pv_config.h); not yet run on the board.
+  - The probe cross-check's own median (`pv_probe_logic.c` panel_median) still counts an 85 /
+    -127 reading as a valid value; with two sentinels at once it can flag the good probes.
   - When a probe drops out, the mean steps by that probe's offset from the others (up to
     ~0.2 degC with the dry run's offsets [ASSUMPTION]; real offsets after the water bath).
     Small next to the 2.5-3 degC spike size, but it can feed a rise feature at that row.

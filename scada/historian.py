@@ -144,9 +144,10 @@ def set_meta(conn, key, value):
 
 
 def insert_samples(conn, rows):
-    """rows: dicts with every SAMPLE_COLUMNS key. Returns how many were new."""
+    """rows: dicts (missing SAMPLE_COLUMNS keys are stored as NULL). Returns how many were new."""
     before = conn.total_changes
-    conn.executemany(INSERT_SAMPLE, rows)
+    full = [{c: r.get(c) for c in SAMPLE_COLUMNS} for r in rows]
+    conn.executemany(INSERT_SAMPLE, full)
     return conn.total_changes - before
 
 
