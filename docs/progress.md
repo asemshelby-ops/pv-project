@@ -2,6 +2,11 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-21 — Logger field audit, report only (`claude/fervent-bell-op5q3g`)
+- `docs/LOGGER_FIELD_AUDIT.md`: every way the logger can lose data, freeze or write wrong values in a multi-week outdoor campaign; 4 High, 6 Medium, 13 Low, each with file, line and a suggested fix. No code changed.
+- High: no low-battery behaviour (FAT written until the supply collapses); RTC `timeValid` latch + no time fallback + a stopped clock accepted; marker presses lost or mis-decoded in the default build; failures silent in the field.
+- Checks: 61 file:line references verified; five `[SIM]` runs on `logger_sim.py` / the marker decoder; `tests/test_logger_robustness.py` 86 passed. Nothing run on the board. Wrote `handover/13-logger-field-audit.md`.
+
 ## 2026-12-13 — Post-merge docs & Wi-Fi/OTA safety fixes (`main`, local, not pushed)
 - Commit 1 (`53ff10a`): deduplicated `docs/progress.md` NREL audit cleanup entry/row; updated `handover/09-firmware-free-upgrades.md` merge status (`8fac7a4`) and Part 8 commit (`acf854f`); aligned `firmware/BRINGUP.md` §16 marker instructions with Part 4 press codes; added `data/raw/` to `.gitignore`.
 - Commit 2 (`b429710`, `HAS_WIFI=1` only): added `extern "C" bool verifyRollbackLater() { return true; }` inside `#if HAS_WIFI` in `firmware/logger/logger.ino` (confirmed `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` in `out/firmware_build/logger_wifi/sdkconfig` and strong `T verifyRollbackLater` in `logger_wifi` ELF while `logger` stays `W`); added pure-C `wifi_ota_password_ok()` and required non-empty `PV_OTA_PASSWORD` in `wifi_ota_allowed()` / `updateOtaGate()` with boot Serial notice and unit tests (`tests/test_wifi_logic.py`); updated `docs/decisions.md`, `docs/known-issues.md`, and `firmware/BRINGUP.md` §17 (added deliberate-crash OTA rollback bench test).
@@ -73,6 +78,7 @@ Short log, newest first. Update at the end of every session. Details live in han
 ## Log
 | Date | Step | Result | Handover |
 |---|---|---|---|
+| 2026-12-21 | Logger field audit, report only (`claude/fervent-bell-op5q3g`) | `docs/LOGGER_FIELD_AUDIT.md`: 4 High, 6 Medium, 13 Low with file:line and fixes; no code changed; 61 references checked, 86 robustness tests pass | handover/13-logger-field-audit.md |
 | 2026-12-14 | Daily data report of the campaign (`daily-report`) | `analysis/daily_report.py` (one A4 page + Telegram message/PDF via scada.notify), `daily-report.bat`, docs/daily-report.md; 13 new tests; full suite 835 passed, 3 skipped; 1 Windows-DLL test (`test_frozen_c_model_matches_compiled_c_bit_for_bit`) cannot compile on the Linux cloud machine, unrelated | handover/12-daily-report.md |
 | 2026-12-14 | pvlib baseline (`pvlib-baseline`) | `twin/pvlib_baseline.py`: pvlib-only expected temperature and P_mp per logger row; twin placeholder gamma is -0.462 vs GAMMA_LIT -0.40 %/degC; Faiman vs SAPM up to 7 degC apart in calm air; 44/44 targeted tests pass | handover/11-pvlib-baseline.md |
 | 2026-12-13 | Post-merge docs & Wi-Fi/OTA safety fixes (`main`) | docs/BRINGUP §16/`.gitignore` cleanup; `verifyRollbackLater()` + non-empty `PV_OTA_PASSWORD` gate; 824/824 PC tests pass, 16/16 ESP32 builds OK | handover/10-post-merge-fixes.md |
