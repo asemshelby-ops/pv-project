@@ -11,11 +11,12 @@ Formats: a row is read by the column names of its file's header, so the new (21 
 old (16) and bare-schema (14) formats all load; a column a format lacks is stored as NULL.
 Without a header (serial stream joined after boot) the format is taken from the number of
 fields. A row LONGER than its header (an old file continued by new firmware: columns are
-only ever appended) is read by its own count. A row SHORTER than its header is a line cut
-off by a power loss or a torn card write: not a row (counted in bad_lines), even when its
-count happens to match an older format, so that the complete copy the logger writes again
-afterwards is the one stored. Leading NUL bytes (a card cluster allocated but never written
-before a power cut) are stripped; a line with NUL bytes inside is a bad line.
+only ever appended) is read by its own count. A row SHORTER than its header is accepted
+only if its field count matches a known older format (scada/model.py FORMATS) AND it has a
+valid date and time (complete rows of an older CSV version under a newer header); any other
+cut-off or untimed shorter line is a bad line (counted in bad_lines). Leading NUL bytes (a
+card cluster allocated but never written before a power cut) are stripped; a line with NUL
+bytes inside is a bad line.
 DS18B20 readings of 85.0 / -127.0 degC (data/schema.py DS18B20_SENTINELS_C) are stored as
 NULL, like analysis/ingest.py does, for all seven probes (T1..T5 back sheet, T6 tank water,
 T7 spare), and marked in the derived column ds_sentinel (bit k-1 = Tk), which raises the
@@ -57,7 +58,7 @@ def _utc_seconds(date, clock):
     """'2026-11-15', '03:00:00' -> Unix seconds. ValueError if malformed."""
     y, m, d = (int(x) for x in date.split("-"))
     hh, mm, ss = (int(x) for x in clock.split(":"))
-    if not (1 <= m <= 12 and 1 <= d <= 31 and hh < 24 and mm < 60 and ss < 60):
+    if not (1 <= m <= 12 and 1 <= d <= 31 and 0 <= hh < 24 and 0 <= mm < 60 and 0 <= ss < 60):
         raise ValueError("date or time out of range")
     return calendar.timegm((y, m, d, hh, mm, ss))
 
@@ -98,9 +99,8 @@ class RowParser:
         if fields[0] == "date":
             self.header = fields
             return "skip", None, False
-        if self.header and len(fields) < len(self.header):
-            names = None                      # cut off: a power loss or a torn card write
-        elif self.header and len(fields) == len(self.header):
+        shorter = bool(self.header and len(fields) < len(self.header))
+        if self.header and len(fields) == len(self.header):
             names = self.header
         else:
             names = model.FORMATS.get(len(fields))
@@ -119,6 +119,9 @@ class RowParser:
             t_rtc = (_utc_seconds(raw["date"], raw["time"])
                      if raw.get("date") and raw.get("time") else None)
         except ValueError:
+            self.bad_lines += 1
+            return "bad", None, False
+        if shorter and t_rtc is None:
             self.bad_lines += 1
             return "bad", None, False
         if any(c in raw for c in BACK_SENSORS):
