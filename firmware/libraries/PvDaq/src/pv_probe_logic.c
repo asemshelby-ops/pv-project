@@ -87,5 +87,24 @@ uint32_t probe_update(probe_check_t *P, uint32_t now_s, const float t[PROBE_N_PA
   return prev_flags ^ next_flags;
 }
 
+int probe_is_sentinel(float t) {
+  /* DS18B20 values are multiples of 1/16 degC, so 85.0 and -127.0 are exact; the tolerance
+   * matches the PC readers (1e-4 degC). */
+  return fabsf(t - 85.0f) <= 1e-4f || fabsf(t + 127.0f) <= 1e-4f;
+}
+
+int probe_detector_inputs(const float t[PROBE_N_PANEL], uint32_t flags,
+                          double out[PROBE_N_PANEL]) {
+  int n = 0;
+  for (int k = 0; k < PROBE_N_PANEL; k++) {
+    const uint32_t bad_bits = PROBE_DEV_BIT(k) | PROBE_STUCK_BIT(k);
+    const int good = !isnan(t[k]) && !isinf(t[k]) && !probe_is_sentinel(t[k]) &&
+                     (flags & bad_bits) == 0u;
+    out[k] = good ? (double)t[k] : (double)NAN;
+    n += good;
+  }
+  return n;
+}
+
 uint32_t probe_sizeof(void) { return (uint32_t)sizeof(probe_check_t); }
 uint32_t probe_cfg_sizeof(void) { return (uint32_t)sizeof(probe_cfg_t); }

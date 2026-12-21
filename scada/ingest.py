@@ -17,8 +17,9 @@ count happens to match an older format, so that the complete copy the logger wri
 afterwards is the one stored. NUL bytes (a card cluster allocated but never written before
 a power cut) are removed before a line is read.
 DS18B20 readings of 85.0 / -127.0 degC (data/schema.py DS18B20_SENTINELS_C) are stored as
-NULL, like analysis/ingest.py does, and marked in the derived column ds_sentinel (bit k-1 =
-Tk), which raises the TEMP_SENTINEL alarm.
+NULL, like analysis/ingest.py does, for all seven probes (T1..T5 back sheet, T6 tank water,
+T7 spare), and marked in the derived column ds_sentinel (bit k-1 = Tk), which raises the
+TEMP_SENTINEL alarm.
 
 Rows without RTC time (date and time empty) are never dropped:
   * same boot has a timed row -> time = that row's time - its uptime_ms + this uptime_ms
@@ -119,8 +120,8 @@ class RowParser:
             return "bad", None, False
         if any(c in raw for c in BACK_SENSORS):
             row["ds_sentinel"] = 0
-            for k, c in enumerate(BACK_SENSORS):
-                if row[c] is not None and row[c] in DS18B20_SENTINELS_C:
+            for k, c in enumerate(model.DS18B20_COLUMNS):
+                if row.get(c) is not None and row[c] in DS18B20_SENTINELS_C:
                     row[c] = None
                     row["ds_sentinel"] |= 1 << k
         if "load_mode" in raw:

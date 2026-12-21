@@ -56,6 +56,18 @@ uint32_t probe_update(probe_check_t *P, uint32_t now_s, const float t[PROBE_N_PA
 uint32_t probe_sizeof(void);
 uint32_t probe_cfg_sizeof(void);
 
+/* ---- Detector input: the good back-sheet probes (decision 2026-12-21) ------------------------
+ * A probe is bad on a row when it has no value (NaN/inf: a failed read), when it reads a
+ * DS18B20 sentinel (85.0 degC power-on reset, -127.0 degC no answer), or when `flags` (the
+ * row's probe_flag) has its DEV or STUCK bit set. The same rule as the PC
+ * (analysis/ingest.py good_probes, config.MIN_GOOD_PROBES).
+ * Writes T_k to out[k] for a good probe and NAN for a bad one, and returns the number of good
+ * probes. The detectors (export/c/nasim.c) average the non-NaN values; the logger runs them
+ * only when the count is >= MIN_GOOD_PROBES (pv_config.h). */
+int probe_is_sentinel(float t);
+int probe_detector_inputs(const float t[PROBE_N_PANEL], uint32_t flags,
+                          double out[PROBE_N_PANEL]);
+
 #ifdef __cplusplus
 }
 #endif

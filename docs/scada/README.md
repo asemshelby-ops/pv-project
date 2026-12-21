@@ -249,7 +249,9 @@ live historian and the other way round (`--db` selects another file).
   raises `PROBE_FAULT`. `bat_V`, `T_encl` and `probe_flag` are now kept in the historian.
   The daily report made from the historian applies the offline rule of 2026-12-21: the
   detectors use the mean of the good probes while at least 3 are good (`probe_degraded`).
-  The HMI's T_module tile is still the mean of every value present (flagged ones included).
+  The HMI's T_module tile (and the Grafana copy) uses the same rule since 2026-12-22: the mean of
+  the good probes (shown even with 1-2 good, empty only with none; the detectors need 3). T6 (tank water) and T7 are kept in the historian, their
+  85 / -127 values stored empty (`ds_sentinel` bits 5, 6).
 - **Damaged card lines:** a line shorter than its file's header is a cut-off write and is
   counted as bad (the logger writes the full row again); NUL bytes in front of a row are
   dropped. A row with a damaged number or date is still counted as bad and left out (the

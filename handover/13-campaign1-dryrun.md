@@ -95,8 +95,8 @@ is [ASSUMPTION]; the detector values are a stand-in.
   `tests/test_audit_ingest_sentinels.py`: one masked probe now leaves the row usable and
   degraded; the "split after five" test masks 3 probes (2 good) to keep testing the split, and
   checks that 5 rows with one masked probe do NOT split.
-- NOT changed: the ESP32 on-board detectors still need all five probes (`logger.ino`), and the
-  SCADA HMI's T_module still averages every value present. Parity gap in known-issues.
+- NOT changed here: the ESP32 on-board detectors and the SCADA HMI's T_module. Both done in
+  handover/14 (2026-12-22).
 
 ## Open questions
 - Change the firmware's on-board detectors to the same 3-of-5 rule (keeps PC/board parity)?

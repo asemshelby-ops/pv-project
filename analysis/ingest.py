@@ -8,8 +8,8 @@ time, because the detector features (solar geometry) and the day split are local
   * `segment`           id of the detector run a usable row belongs to (>= 0), else -1.
                         Usable = in the day window, ambient and irradiance present, at
                         least config.MIN_GOOD_PROBES (3) of T1..T5 good (a value, not
-                        flagged by probe_flag), time from the RTC. The board's detectors
-                        still need all five (decision 2026-12-21, docs/known-issues.md).
+                        flagged by probe_flag), time from the RTC. The board applies the
+                        same rule (pv_probe_logic.h probe_detector_inputs, 2026-12-21).
                         The skipping rule is the board's (firmware/logger): a row
                         that is not usable, or absent from the file, is skipped and the
                         run goes on; config.DET_RESET_AFTER_FAILS (5) such rows in a row

@@ -568,8 +568,11 @@ void sample(uint32_t n) {
   const bool have_time = row.have_time;
   const DateTime t(row.unix_s);                     // UTC: every logged timestamp
   const DateTime lt = t + TimeSpan(UTC_OFFSET_S);   // local time: NASIM inputs only
+  // Detector input: the good back-sheet probes (pv_probe_logic.h probe_detector_inputs): a bad
+  // probe (empty, 85 / -127 degC, or flagged in this row's probe_flag) becomes NAN and the
+  // detectors average the rest. Same rule as the PC (config.MIN_GOOD_PROBES, 2026-12-21).
   double T[5];
-  for (int k = 0; k < 5; k++) T[k] = row.t[k];
+  const int n_good = probe_detector_inputs(row.t, row.probe_flag, T);
   const double ta = row.ta, g = row.g;
   uint32_t status = row.status;  // the sensor bits; the detector bits are added below
 
@@ -578,8 +581,7 @@ void sample(uint32_t n) {
   double p = NAN;
   int alarm = 0;
   int minute = have_time ? lt.hour() * 60 + lt.minute() : -1;
-  bool complete = have_time && !isnan(ta) && !isnan(g);
-  for (int k = 0; k < 5; k++) complete = complete && !isnan(T[k]);
+  const bool complete = have_time && !isnan(ta) && !isnan(g) && n_good >= MIN_GOOD_PROBES;
   bool in_window = minute >= NASIM_START_MIN && minute < NASIM_END_MIN;
   if (complete && in_window) {
     det_fails = 0;
@@ -839,13 +841,18 @@ void wifiFaultAlert(const char *kind, const char *detail) {
 bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault != 0; }
 uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
 
+// Module temperature for the controller gates and the status page: the mean of the good
+// back-sheet probes, the detectors' rule (probe_detector_inputs); NAN with fewer than
+// MIN_GOOD_PROBES good ones. (Until 2026-12-21: NAN if any probe was empty, 85 / -127 counted.)
 float rowPanelMeanT(const pvlog_row_t &row) {
-  float sum = 0.0f;
+  double good[5];
+  const int n = probe_detector_inputs(row.t, row.probe_flag, good);
+  if (n < MIN_GOOD_PROBES) return NAN;
+  double sum = 0.0;
   for (int k = 0; k < 5; k++) {
-    if (isnan(row.t[k])) return NAN;
-    sum += row.t[k];
+    if (!isnan(good[k])) sum += good[k];
   }
-  return sum / 5.0f;
+  return (float)(sum / n);
 }
 
 // A NASIM alarm at a row: in AUTO the next arm starts, or the alarm is logged as skipped with

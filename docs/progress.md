@@ -2,13 +2,24 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-22 — ESP32 detectors on the good probes (`claude/board-probe-rule-1797858188`, stacked on PR #6)
+- Board = PC rule: `probe_detector_inputs` (pv_probe_logic.c), `MIN_GOOD_PROBES = 3` in pv_config.h,
+  `nasim.c` back_mean skips NaN; `rowPanelMeanT` (controller gates, status page) same rule.
+  PC `detect/` streaming detectors fixed the same way (`back_mean`). SCADA: T6/T7 tags + sentinel
+  masking; tile and Grafana copy = mean of the good probes.
+- Default logger builds: 560,282 -> 560,566 B flash (+284 B), RAM unchanged; all 5 logger builds and
+  nasim_replay OK, 0 own warnings. Nothing flashed.
+- Tests: `tests/test_board_probe_rule.py` (12, board vs PC identical on the stuck-at-85 day),
+  `tests/test_scada_good_probes.py` (10). Full suite 913 passed / 3 skipped / 1 failed (pre-existing
+  Sandia C-model test). Wrote `handover/14-board-probe-rule.md`.
+
 ## 2026-12-21 — Bad probes: detectors on the mean of >= 3 good probes (same PR)
 - Decision (Asim): a back-sheet probe that is empty (failed read / 85 / -127 sentinel) or flagged
   by `probe_flag` is bad; the offline detectors use the mean of the good probes if >= 3 of T1..T5
   are good (`config.MIN_GOOD_PROBES`), else the row is not used. New columns `n_good_probes`,
   `probe_degraded` (`analysis/ingest.py`, also on the historian path); `detector_frame()` empties
   flagged probes. Daily report: degraded / stopped row counts (check note, PDF line, Telegram).
-- Firmware NOT changed: the board's detectors still need all five (parity gap, known-issues).
+- Firmware not changed in this step; done 2026-12-22 (entry above, handover/14).
 - Full suite: 890 passed / 3 skipped / 1 failed (the pre-existing Sandia C-model test).
 - Tests: new `tests/test_degraded_probes.py` (6); `test_batch_b.py` probe test rewritten for the new
   rule (it asserted the old "drop flagged rows"); dry-run stuck85 now expects 540 degraded rows.

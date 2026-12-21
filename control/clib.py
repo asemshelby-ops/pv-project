@@ -251,6 +251,9 @@ def lib():
     so.probe_init.argtypes = [PR, PRC]
     so.probe_update.argtypes, so.probe_update.restype = [PR, u32, ctypes.POINTER(f32)], u32
     so.probe_sizeof.restype = so.probe_cfg_sizeof.restype = u32
+    so.probe_is_sentinel.argtypes, so.probe_is_sentinel.restype = [f32], ctypes.c_int
+    so.probe_detector_inputs.argtypes = [ctypes.POINTER(f32), u32, ctypes.POINTER(ctypes.c_double)]
+    so.probe_detector_inputs.restype = ctypes.c_int
     assert so.probe_sizeof() == ctypes.sizeof(ProbeCheck)
     assert so.probe_cfg_sizeof() == ctypes.sizeof(ProbeCfg)
     WC = ctypes.POINTER(WashoutCfg)
