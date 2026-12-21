@@ -180,6 +180,72 @@ int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s) {
   return 1;
 }
 
+static void utc_space(uint32_t unix_s, char *out, int size) {
+  pvlog_utc_text(unix_s, out, size);
+  char *comma = strchr(out, ',');
+  if (comma) *comma = ' ';
+}
+
+void pvlog_boot_rtc_check(pvlog_t *L, uint32_t nvs_unix_s, int rtc_ok, int rtc_valid,
+                          uint32_t rtc_unix_s) {
+  char text[120], nvs_s[24], rtc_s[24];
+  const int nvs_ok = nvs_unix_s >= T_MIN_UNIX && nvs_unix_s < T_MAX_UNIX;
+  const int rtc_in_range = rtc_ok && rtc_unix_s >= T_MIN_UNIX && rtc_unix_s < T_MAX_UNIX;
+  L->nvs_saved_valid = nvs_ok ? 1 : 0;
+  L->nvs_wrote_this_boot = 0;
+  L->nvs_saved_unix = nvs_ok ? nvs_unix_s : 0;
+  L->nvs_saved_ms = 0;
+  if (!nvs_ok) {
+    if (rtc_ok && rtc_valid && rtc_in_range) {
+      utc_space(rtc_unix_s, rtc_s, sizeof(rtc_s));
+      snprintf(text, sizeof(text), "no saved time in NVS; RTC %s", rtc_s);
+    } else if (rtc_ok) {
+      snprintf(text, sizeof(text), "no saved time in NVS; RTC invalid");
+    } else {
+      snprintf(text, sizeof(text), "no saved time in NVS; RTC unreadable");
+    }
+    pvlog_event(L, "rtc_boot", text);
+    return;
+  }
+  utc_space(nvs_unix_s, nvs_s, sizeof(nvs_s));
+  if (!rtc_ok) {
+    snprintf(text, sizeof(text), "RTC unreadable at boot; last NVS time %s", nvs_s);
+    pvlog_event(L, "rtc_boot", text);
+    return;
+  }
+  const int neg = rtc_unix_s < nvs_unix_s;
+  const uint32_t mag = neg ? (nvs_unix_s - rtc_unix_s) : (rtc_unix_s - nvs_unix_s);
+  if (rtc_valid && rtc_in_range) {
+    utc_space(rtc_unix_s, rtc_s, sizeof(rtc_s));
+    snprintf(text, sizeof(text), "RTC is %c%lu s from NVS (RTC %s; NVS %s)",
+             neg ? '-' : '+', (unsigned long)mag, rtc_s, nvs_s);
+  } else {
+    snprintf(text, sizeof(text), "RTC invalid (%s); %c%lu s from NVS (%s)",
+             !rtc_valid ? "time not set" : "out of range",
+             neg ? '-' : '+', (unsigned long)mag, nvs_s);
+  }
+  pvlog_event(L, "rtc_boot", text);
+}
+
+int pvlog_nvs_take_save(pvlog_t *L, uint32_t now_ms, uint32_t *unix_s_out) {
+  if (!L->base_valid) return 0;
+  if (L->nvs_saved_valid && L->base_unix == L->nvs_saved_unix) return 0;
+  if (L->nvs_wrote_this_boot) {
+    if ((uint32_t)(now_ms - L->nvs_saved_ms) < PVLOG_NVS_SAVE_INTERVAL_S * 1000u) return 0;
+  } else if (L->nvs_saved_valid) {
+    const uint32_t diff = L->base_unix >= L->nvs_saved_unix
+                              ? (L->base_unix - L->nvs_saved_unix)
+                              : (L->nvs_saved_unix - L->base_unix);
+    if (diff < PVLOG_NVS_SAVE_INTERVAL_S) return 0;
+  }
+  if (unix_s_out) *unix_s_out = L->base_unix;
+  L->nvs_saved_valid = 1;
+  L->nvs_wrote_this_boot = 1;
+  L->nvs_saved_unix = L->base_unix;
+  L->nvs_saved_ms = now_ms;
+  return 1;
+}
+
 void pvlog_init(pvlog_t *L, const pvlog_cfg_t *cfg) {
   memset(L, 0, sizeof(*L));
   L->cfg = *cfg;

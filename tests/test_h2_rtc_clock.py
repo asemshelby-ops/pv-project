@@ -552,3 +552,124 @@ def test_fix_c_time_estimated_bit_preserved_in_schema_analysis_and_scada(tmp_pat
         assert srows[3]["status"] == st_est and srows[3]["time_source"] == "estimated"
     finally:
         sconn.close()
+
+
+# =============================================================================================
+# Fix (d): NVS last accepted time (<= 1/hour) + boot drift event, NEVER auto-correct RTC
+# =============================================================================================
+
+@needs_gcc
+def test_fix_d_nvs_saves_at_most_once_per_hour_and_never_saves_unaccepted_time():
+    """Fix (d): last accepted RTC time is saved to NVS at most once per hour (3600 s),
+    unaccepted/estimated times are never saved, and rapid reboots do not rewrite NVS early."""
+    ls = _load_logger_sim()
+    so = ls.lib()
+    assert hasattr(so, "pvlog_nvs_take_save")
+
+    # 1. Fresh boot (empty NVS), run 725 rows (2 h 0 min 50 s): saves at rows 0, 360, 720 only
+    rig = ls.Rig()
+    rig.convert_ms = 0
+    sim = ls.Sim(rig, scan_every=10**6)
+    saved_at = []
+    for k in range(725):
+        r = sim.cycle()
+        out = ctypes.c_uint32(0)
+        if so.pvlog_nvs_take_save(sim.L, int(r["uptime_ms"]), ctypes.byref(out)):
+            saved_at.append((k, out.value))
+    assert len(saved_at) == 3
+    assert [k for k, _ in saved_at] == [0, 360, 720]
+    assert [t for _, t in saved_at] == [ls.T0_UNIX, ls.T0_UNIX + 3600, ls.T0_UNIX + 7200]
+
+    # 2. Invalid/failing RTC never saves anything to NVS
+    rig_bad = ls.Rig()
+    rig_bad.rtc_valid = False
+    rig_bad.convert_ms = 0
+    sim_bad = ls.Sim(rig_bad, scan_every=10**6)
+    for _ in range(400):
+        r = sim_bad.cycle()
+        out = ctypes.c_uint32(0)
+        assert so.pvlog_nvs_take_save(sim_bad.L, int(r["uptime_ms"]), ctypes.byref(out)) == 0
+
+    # 3. Reboot 5 minutes after an NVS save: NVS must NOT be rewritten until >= 1 h past NVS
+    rig_r = ls.Rig()
+    rig_r.convert_ms = 0
+    rig_r.rtc_offset_s = 300  # 5 min ahead of saved NVS time T0_UNIX
+    sim_r = ls.Sim(rig_r, scan_every=10**6)
+    so.pvlog_boot_rtc_check(sim_r.L, ls.T0_UNIX, 1, 1, ls.T0_UNIX + 300)
+    writes = []
+    for k in range(365):
+        r = sim_r.cycle()
+        out = ctypes.c_uint32(0)
+        if so.pvlog_nvs_take_save(sim_r.L, int(r["uptime_ms"]), ctypes.byref(out)):
+            writes.append((k, out.value))
+    assert len(writes) == 1
+    assert writes[0][0] == 330  # 300 s + 330*10 s = 3600 s past T0_UNIX
+    assert writes[0][1] == ls.T0_UNIX + 3600
+
+
+@needs_gcc
+def test_fix_d_boot_logs_rtc_drift_from_nvs_without_autocorrecting():
+    """Fix (d): at boot log an event saying how far the RTC is from NVS (+, -, invalid,
+    unreadable, or no saved time). Never auto-correct the RTC or seed base_valid from NVS."""
+    ls = _load_logger_sim()
+    so = ls.lib()
+    assert hasattr(so, "pvlog_boot_rtc_check")
+
+    def boot_events(nvs_utc, rtc_ok, rtc_valid, rtc_unix):
+        sim = ls.Sim()
+        so.pvlog_boot_rtc_check(sim.L, nvs_utc, rtc_ok, rtc_valid, rtc_unix)
+        line = ctypes.create_string_buffer(400)
+        evs = []
+        while so.pvlog_next_event(sim.L, 5000, line, 400):
+            parts = line.value.decode().split(",", 4)
+            evs.append((parts[3], parts[4]))
+        return sim, evs
+
+    # 1. No saved time in NVS (first boot)
+    _, evs = boot_events(0, 1, 1, ls.T0_UNIX)
+    assert len(evs) == 1 and evs[0][0] == "rtc_boot"
+    assert "no saved" in evs[0][1].lower()
+
+    # 2. RTC ahead of NVS by +7200 s (2 hours power off)
+    _, evs = boot_events(ls.T0_UNIX, 1, 1, ls.T0_UNIX + 7200)
+    assert len(evs) == 1 and evs[0][0] == "rtc_boot"
+    assert "+7200 s" in evs[0][1]
+
+    # 3. RTC behind NVS by -1800 s
+    _, evs = boot_events(ls.T0_UNIX, 1, 1, ls.T0_UNIX - 1800)
+    assert len(evs) == 1 and evs[0][0] == "rtc_boot"
+    assert "-1800 s" in evs[0][1]
+
+    # 4. Dead backup battery at boot (OSF=1, RTC reset to 2000-01-01):
+    #    logs how far RTC is from NVS AND must NOT auto-correct or set base_valid!
+    rig_dead = ls.Rig()
+    rig_dead.rtc_valid = False
+    rig_dead.rtc_offset_s = 946684800 - ls.T0_UNIX  # 2000-01-01 00:00:00 UTC
+    sim_dead = ls.Sim(rig_dead)
+    so.pvlog_boot_rtc_check(sim_dead.L, ls.T0_UNIX, 1, 0, 946684800)
+    r0 = sim_dead.cycle()
+    # Must NOT have auto-corrected or seeded time from NVS!
+    assert r0["date"] == "" and r0["time"] == ""
+    assert int(r0["status"]) == (1 << STATUS_BITS["RTC_INVALID"])
+    assert r0["_path"] == "/nodate.csv"
+    boot_ev = [d for e, d in sim_dead.events() if e == "rtc_boot"]
+    assert len(boot_ev) == 1
+    assert f"-{ls.T0_UNIX - 946684800} s" in boot_ev[0]
+
+    # 5. RTC unreadable at boot: logs event with saved NVS time, still no auto-correct!
+    rig_gone = ls.Rig()
+    rig_gone.rtc.present = False
+    sim_gone = ls.Sim(rig_gone)
+    so.pvlog_boot_rtc_check(sim_gone.L, ls.T0_UNIX, 0, 0, 0)
+    r0 = sim_gone.cycle()
+    assert r0["date"] == "" and r0["time"] == ""
+    assert int(r0["status"]) == (1 << STATUS_BITS["RTC_INVALID"])
+    boot_ev = [d for e, d in sim_gone.events() if e == "rtc_boot"]
+    assert len(boot_ev) == 1 and "2026-11-25" in boot_ev[0]
+
+    # 6. logger.ino wires NVS boot check + hourly save, and NEVER calls rtc.set()
+    sketch = (ROOT / "firmware/logger/logger.ino").read_text(encoding="utf-8")
+    assert "pvlog_boot_rtc_check(" in sketch
+    assert "pvlog_nvs_take_save(" in sketch
+    assert '"last_utc"' in sketch
+    assert "rtc.set(" not in sketch and "rtc_.adjust(" not in sketch

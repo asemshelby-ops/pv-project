@@ -224,6 +224,7 @@ uint32_t anchor_ms = 0;
 // the command is kept so old files stay readable, but R is unused). Kept in NVS (namespace "pvdaq", key
 // "load_mode"), so it survives a reboot or a watchdog reset; 'C' when nothing was saved.
 Preferences nvs;
+bool nvs_ready = false;
 char load_mode = 'C';
 const char *loadModeText(char m) { return m == 'R' ? "resistor" : "controller"; }
 
@@ -532,6 +533,12 @@ void sample(uint32_t n) {
   // again here, at this row. uptime_ms is taken with the timestamp.
   pvlog_row_t row;
   pvlog_read(&plog, &PIO, &row);
+  {
+    uint32_t nvs_t = 0;
+    if (nvs_ready && pvlog_nvs_take_save(&plog, row.uptime_ms, &nvs_t)) {
+      nvs.putUInt("last_utc", nvs_t);
+    }
+  }
   background();  // service pump safety before battery read
   // Battery voltage from the pump unit (started again here if needed, never while the pump
   // runs: begin() resets the chip, and the protection reads it).
@@ -1407,7 +1414,8 @@ void setup() {
   bootEvent();
   // The load mode saved before the reset ('C' if none): one event per boot says which.
   {
-    const bool nvs_ok = nvs.begin("pvdaq", false);
+    nvs_ready = nvs.begin("pvdaq", false);
+    const bool nvs_ok = nvs_ready;
     const char m = nvs_ok ? nvs.getChar("load_mode", 'C') : 'C';
     load_mode = (m == 'R') ? 'R' : 'C';
     char text[80];
@@ -1506,6 +1514,12 @@ void setup() {
   }
   if (hub.ok()) panel.begin();  // the INA226 needs the PaHub
   feedLoopWDT();
+  {
+    const uint32_t nvs_utc = nvs_ready ? nvs.getUInt("last_utc", 0) : 0;
+    const bool rtc_ok = rtc.ok() && rtc.read();
+    pvlog_boot_rtc_check(&plog, nvs_utc, rtc_ok ? 1 : 0, (rtc_ok && rtc.timeValid) ? 1 : 0,
+                         rtc_ok ? rtc.time().unixtime() : 0);
+  }
   if (flash_ring.formatted) pvlog_event(&plog, "ring_formatted", "internal flash had no LittleFS: formatted (first use)");
   // The store finds what an earlier run left in the ring and mounts the card (no format).
   pvstore_init(&store, pvlog_file_head(), PVLOG_EVENTS_HEADER, MARKERS_HEADER);
