@@ -14,6 +14,8 @@
 #define RTC_JUMP_S 60
 /* A suspect time is accepted when the next read confirms it to within this. */
 #define RTC_CONFIRM_S 3
+/* Reject a clock that did not advance once at least this much uptime has passed (H2(b)). */
+#define RTC_STOPPED_MS 5000u
 
 static const char *const SENSOR_NAME[PV_SENSOR_COUNT] = {
     "T1", "T2", "T3", "T4", "T5", "T6", "T7", "env", "rtc", "hub", "ina", "pyr", "sd"};
@@ -178,6 +180,72 @@ int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s) {
   return 1;
 }
 
+static void utc_space(uint32_t unix_s, char *out, int size) {
+  pvlog_utc_text(unix_s, out, size);
+  char *comma = strchr(out, ',');
+  if (comma) *comma = ' ';
+}
+
+void pvlog_boot_rtc_check(pvlog_t *L, uint32_t nvs_unix_s, int rtc_ok, int rtc_valid,
+                          uint32_t rtc_unix_s) {
+  char text[120], nvs_s[24], rtc_s[24];
+  const int nvs_ok = nvs_unix_s >= T_MIN_UNIX && nvs_unix_s < T_MAX_UNIX;
+  const int rtc_in_range = rtc_ok && rtc_unix_s >= T_MIN_UNIX && rtc_unix_s < T_MAX_UNIX;
+  L->nvs_saved_valid = nvs_ok ? 1 : 0;
+  L->nvs_wrote_this_boot = 0;
+  L->nvs_saved_unix = nvs_ok ? nvs_unix_s : 0;
+  L->nvs_saved_ms = 0;
+  if (!nvs_ok) {
+    if (rtc_ok && rtc_valid && rtc_in_range) {
+      utc_space(rtc_unix_s, rtc_s, sizeof(rtc_s));
+      snprintf(text, sizeof(text), "no saved time in NVS; RTC %s", rtc_s);
+    } else if (rtc_ok) {
+      snprintf(text, sizeof(text), "no saved time in NVS; RTC invalid");
+    } else {
+      snprintf(text, sizeof(text), "no saved time in NVS; RTC unreadable");
+    }
+    pvlog_event(L, "rtc_boot", text);
+    return;
+  }
+  utc_space(nvs_unix_s, nvs_s, sizeof(nvs_s));
+  if (!rtc_ok) {
+    snprintf(text, sizeof(text), "RTC unreadable at boot; last NVS time %s", nvs_s);
+    pvlog_event(L, "rtc_boot", text);
+    return;
+  }
+  const int neg = rtc_unix_s < nvs_unix_s;
+  const uint32_t mag = neg ? (nvs_unix_s - rtc_unix_s) : (rtc_unix_s - nvs_unix_s);
+  if (rtc_valid && rtc_in_range) {
+    utc_space(rtc_unix_s, rtc_s, sizeof(rtc_s));
+    snprintf(text, sizeof(text), "RTC is %c%lu s from NVS (RTC %s; NVS %s)",
+             neg ? '-' : '+', (unsigned long)mag, rtc_s, nvs_s);
+  } else {
+    snprintf(text, sizeof(text), "RTC invalid (%s); %c%lu s from NVS (%s)",
+             !rtc_valid ? "time not set" : "out of range",
+             neg ? '-' : '+', (unsigned long)mag, nvs_s);
+  }
+  pvlog_event(L, "rtc_boot", text);
+}
+
+int pvlog_nvs_take_save(pvlog_t *L, uint32_t now_ms, uint32_t *unix_s_out) {
+  if (!L->base_valid) return 0;
+  if (L->nvs_saved_valid && L->base_unix == L->nvs_saved_unix) return 0;
+  if (L->nvs_wrote_this_boot) {
+    if ((uint32_t)(now_ms - L->nvs_saved_ms) < PVLOG_NVS_SAVE_INTERVAL_S * 1000u) return 0;
+  } else if (L->nvs_saved_valid) {
+    const uint32_t diff = L->base_unix >= L->nvs_saved_unix
+                              ? (L->base_unix - L->nvs_saved_unix)
+                              : (L->nvs_saved_unix - L->base_unix);
+    if (diff < PVLOG_NVS_SAVE_INTERVAL_S) return 0;
+  }
+  if (unix_s_out) *unix_s_out = L->base_unix;
+  L->nvs_saved_valid = 1;
+  L->nvs_wrote_this_boot = 1;
+  L->nvs_saved_unix = L->base_unix;
+  L->nvs_saved_ms = now_ms;
+  return 1;
+}
+
 void pvlog_init(pvlog_t *L, const pvlog_cfg_t *cfg) {
   memset(L, 0, sizeof(*L));
   L->cfg = *cfg;
@@ -303,16 +371,41 @@ static void scan_for_unknown(pvlog_t *L, const pvlog_io_t *io) {
 
 /* ---- one row ------------------------------------------------------------------------------ */
 
-/* Is this RTC time believable? It must be in range and agree with the last accepted time
- * plus the uptime that passed. One odd read is refused; two that agree are accepted. */
-static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **why) {
+/* Is this RTC time believable? It must be in range, advance once >= 5 s of uptime have
+ * passed, and agree with the last accepted time plus the elapsed uptime. One odd read is
+ * refused; two that agree are accepted. Two consecutive non-advancing reads log
+ * "rtc_stopped" and set *stopped = 1 (ST_RTC_STOPPED). */
+static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **why, int *stopped) {
+  *stopped = 0;
   if (unix_s < T_MIN_UNIX || unix_s >= T_MAX_UNIX) {
+    L->rtc_stopped_run = 0;
     *why = "time out of range (RTC not set?)";
     return 0;
   }
   if (L->base_valid) {
-    const int32_t expect_off = (int32_t)(ms - L->base_ms) / 1000;
+    const int32_t dt_ms = (int32_t)(ms - L->base_ms);
+    const int32_t expect_off = dt_ms / 1000;
     const int32_t diff = (int32_t)(unix_s - L->base_unix) - expect_off;
+    const int stuck_base = (dt_ms >= (int32_t)RTC_STOPPED_MS) && (unix_s == L->base_unix);
+    const int stuck_cand = L->cand_valid &&
+                           ((int32_t)(ms - L->cand_ms) >= (int32_t)RTC_STOPPED_MS) &&
+                           (unix_s == L->cand_unix);
+    if (stuck_base || stuck_cand) {
+      L->cand_valid = 0;
+      if (L->rtc_stopped_run < 0xFFFFFFFFu) L->rtc_stopped_run++;
+      if (L->rtc_stopped_run >= 2u) {
+        *stopped = 1;
+        if (!L->rtc_stopped_reported) {
+          char utc[24], text[80];
+          pvlog_utc_text(unix_s, utc, sizeof(utc));
+          snprintf(text, sizeof(text), "RTC clock did not advance (stuck at %s)", utc);
+          pvlog_event(L, "rtc_stopped", text);
+          L->rtc_stopped_reported = 1;
+        }
+      }
+      *why = "RTC clock not advancing";
+      return 0;
+    }
     if (diff > RTC_JUMP_S || diff < -RTC_JUMP_S) {
       int confirmed = 0;
       if (L->cand_valid) {
@@ -323,6 +416,7 @@ static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **wh
       L->cand_unix = unix_s;
       L->cand_ms = ms;
       if (!confirmed) {
+        L->rtc_stopped_run = 0;
         *why = "time jump not accepted (waits for a second read that agrees)";
         return 0;
       }
@@ -333,6 +427,8 @@ static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **wh
     }
   }
   L->cand_valid = 0;
+  L->rtc_stopped_run = 0;
+  L->rtc_stopped_reported = 0;
   L->base_valid = 1;
   L->base_unix = unix_s;
   L->base_ms = ms;
@@ -353,16 +449,33 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
   {
     uint32_t unix_s = 0;
     int valid = 0;
+    int stopped = 0;
     const char *why = NULL;
-    ok = ready(L, io, PV_SENSOR_RTC) && io->rtc_read(io->ctx, &unix_s, &valid);
-    L->up[PV_SENSOR_RTC] = ok ? 1 : 0;
-    if (!ok) why = io->detail(io->ctx, PV_SENSOR_RTC);
-    else if (!valid) why = "time not set (run firmware/tools/set_rtc.py)";
-    ok = ok && valid && accept_time(L, unix_s, r->uptime_ms, &why);
+    const int read_ok = ready(L, io, PV_SENSOR_RTC) && io->rtc_read(io->ctx, &unix_s, &valid);
+    L->up[PV_SENSOR_RTC] = read_ok ? 1 : 0;
+    if (!read_ok) {
+      why = io->detail(io->ctx, PV_SENSOR_RTC);
+      L->rtc_stopped_run = 0;
+    } else if (!valid) {
+      why = "time not set (run firmware/tools/set_rtc.py)";
+      L->rtc_stopped_run = 0;
+    }
+    ok = read_ok && valid && accept_time(L, unix_s, r->uptime_ms, &why, &stopped);
     mask |= note(L, PV_SENSOR_RTC, ok, why);
-    r->have_time = ok;
-    r->unix_s = ok ? unix_s : 0;
-    if (!ok) st |= ST_RTC_INVALID;
+    if (stopped) st |= ST_RTC_STOPPED;
+    if (ok) {
+      r->have_time = 1;
+      r->unix_s = unix_s;
+    } else if (!read_ok && (uint32_t)(r->uptime_ms - L->base_ms) < 0x80000000u &&
+               pvlog_time_at(L, r->uptime_ms, &unix_s)) {
+      r->have_time = 1;
+      r->unix_s = unix_s;
+      st |= ST_TIME_ESTIMATED;
+    } else {
+      r->have_time = 0;
+      r->unix_s = 0;
+      st |= ST_RTC_INVALID;
+    }
   }
 
   /* 2. Irradiance at once: the fastest-changing input. Then its analog output (ADC). */

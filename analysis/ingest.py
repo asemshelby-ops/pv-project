@@ -27,9 +27,11 @@ time, because the detector features (solar geometry) and the day split are local
                         appends since 2026-11-12 (docs/paper/07 sec. 7). Files written
                         before that load too; the columns are then empty (NaN / <NA>).
                         Decode `status` with data.schema.decode_status / has_status.
-  * `time_source`       "rtc", or "uptime" for a row the logger wrote without RTC time:
-                        its time is rebuilt from `uptime_ms` and the nearest row of the
-                        same boot that has a time (good to about 1 s, the RTC's step).
+  * `time_source`       "rtc", "estimated" (firmware estimated the row's UTC from the last
+                        accepted RTC time + uptime_ms after a failed RTC read, status bit
+                        TIME_ESTIMATED), or "uptime" for a row the logger wrote without
+                        RTC time: its time is rebuilt from `uptime_ms` and the nearest row
+                        of the same boot that has a time (good to about 1 s, the RTC's step).
   * `csv_version`       format of the block the row was read from: 3 = the logger since
                         2026-11-21 evening (bat_V added), 2 = CSV v2 (its blocks start with
                         "# nasim-logger-csv v2"), 1 = the
@@ -71,7 +73,7 @@ from data.schema import (BACK_SENSORS, DS18B20_SENTINELS_C, FAIL_COUNTER_COLUMNS
                          LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
                          LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS, LOGGER_V7_COLUMNS,
-                         LOGGER_VERSION_PREFIX, PROBE_FLAG_BITS)
+                         LOGGER_VERSION_PREFIX, PROBE_FLAG_BITS, STATUS_BITS)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
 ENV_REQUIRED = ["T_ambient", "irradiance"]                # needed on every usable row; of
@@ -177,7 +179,8 @@ def localise_and_segment(df):
     n_good = good.sum(axis=1)
     df["n_good_probes"] = n_good.astype("int64")
     use = (in_window & (n_good >= config.MIN_GOOD_PROBES)
-           & df[ENV_REQUIRED].notna().all(axis=1) & (df["time_source"] == "rtc"))
+           & df[ENV_REQUIRED].notna().all(axis=1)
+           & df["time_source"].isin(["rtc", "estimated"]))
     df["probe_degraded"] = (use & (n_good < len(BACK_SENSORS))).astype("int64")
     good_mask = _good_probe_mask(good)
     u = df[use]
@@ -240,19 +243,28 @@ def _read_blocks(path):
 
 
 def _row_times(raw):
-    """UTC time of every row and where it comes from ("rtc" / "uptime" / "none").
-    A row without RTC time takes it from uptime_ms: within one boot (uptime_ms rising, in
-    one file) `time - uptime` is constant, so it is copied from the nearest earlier row
-    that has both, else the nearest later one."""
+    """UTC time of every row and where it comes from ("rtc" / "estimated" / "uptime" / "none").
+    Rows stamped by the firmware from uptime after a failed RTC read carry status bit
+    TIME_ESTIMATED and are labelled "estimated". A row without any written time takes it
+    from uptime_ms: within one boot (uptime_ms rising, in one file) `time - uptime` is
+    constant, so it is copied from the nearest earlier row that has both, else the nearest
+    later one."""
     rtc = pd.to_datetime(raw["date"].fillna("") + " " + raw["time"].fillna(""), utc=True,
                          errors="coerce")
     up = pd.to_numeric(raw["uptime_ms"], errors="coerce")
+    st = pd.to_numeric(raw["status"], errors="coerce").fillna(0).astype("int64")
+    estimated = (st & (1 << STATUS_BITS["TIME_ESTIMATED"])) != 0
     boot = (up.ffill().diff() < 0).groupby(raw["_file"]).cumsum()   # uptime fell = reboot
-    boot_start = rtc - pd.to_timedelta(up, unit="ms")               # NaT where either is missing
-    boot_start = boot_start.groupby([raw["_file"], boot]).transform(lambda s: s.ffill().bfill())
+    # Prefer direct RTC reads as the boot-start anchor; fall back to estimated rows if needed.
+    direct_start = rtc.where(~estimated) - pd.to_timedelta(up, unit="ms")
+    any_start = rtc - pd.to_timedelta(up, unit="ms")
+    boot_start = direct_start.groupby([raw["_file"], boot]).transform(lambda s: s.ffill().bfill())
+    boot_start = boot_start.fillna(
+        any_start.groupby([raw["_file"], boot]).transform(lambda s: s.ffill().bfill()))
     rebuilt = (boot_start + pd.to_timedelta(up, unit="ms")).dt.round("s")
     t = rtc.fillna(rebuilt)
-    source = np.where(rtc.notna(), "rtc", np.where(t.notna(), "uptime", "none"))
+    source = np.where(rtc.notna(), np.where(estimated, "estimated", "rtc"),
+                      np.where(t.notna(), "uptime", "none"))
     return t, source
 
 

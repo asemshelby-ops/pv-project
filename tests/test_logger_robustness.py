@@ -417,7 +417,7 @@ def test_rtc_not_set_gives_rows_without_time_in_nodate_csv():
 
 def test_a_row_without_time_goes_to_the_file_of_the_last_row_that_had_one():
     sim = ls.Sim()
-    rows = sim.run(6, lambda k, rig: setattr(rig.rtc, "present", k not in (2, 3)))
+    rows = sim.run(6, lambda k, rig: setattr(rig, "rtc_valid", k not in (2, 3)))
     assert [r["_path"] for r in rows] == ["/20261125.csv"] * 6
     assert [r["time"] for r in rows] == ["06:00:00", "06:00:10", "", "", "06:00:40", "06:00:50"]
 

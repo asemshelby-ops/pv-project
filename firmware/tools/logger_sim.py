@@ -123,6 +123,8 @@ def lib():
     so.pvlog_end_cycle.argtypes = [ptr, u32]
     so.pvlog_utc_text.argtypes = [u32, ctypes.c_char_p, ctypes.c_int]
     so.pvlog_time_at.argtypes = [ptr, u32, ctypes.POINTER(u32)]
+    so.pvlog_boot_rtc_check.argtypes = [ptr, u32, ctypes.c_int, ctypes.c_int, u32]
+    so.pvlog_nvs_take_save.argtypes = [ptr, u32, ctypes.POINTER(u32)]
     so.pvlog_sensor_name.argtypes = [ctypes.c_int]
     so.pvlog_sensor_name.restype = ctypes.c_char_p
     so.pvlog_rom_text.argtypes = [PU8, ctypes.c_char_p]

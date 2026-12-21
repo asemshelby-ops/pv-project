@@ -24,7 +24,7 @@ from scada import model
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS samples (
     t_utc INTEGER PRIMARY KEY,
-    time_source TEXT NOT NULL,              -- rtc | uptime | pc
+    time_source TEXT NOT NULL,              -- rtc | estimated | uptime | pc
     {", ".join(f"{c} REAL" for c in model.REAL_COLUMNS)},
     {", ".join(f"{c} INTEGER" for c in model.INT_COLUMNS)},
     load_mode TEXT,

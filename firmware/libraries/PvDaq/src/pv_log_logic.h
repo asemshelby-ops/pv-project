@@ -49,6 +49,7 @@ extern "C" {
 #define PVLOG_EVENT_MAX 128    /* "event,detail" text of one event */
 #define PVLOG_EVENT_QUEUE 16   /* events waiting to be written (every sensor can fail in the
                                   same row); more than this in one row are counted, not kept */
+#define PVLOG_NVS_SAVE_INTERVAL_S 3600u  /* save last accepted RTC time to NVS at most once/h */
 
 /* The driver table. ctx is passed back unchanged. dev is a PV_SENSOR_* number
  * (pv_status.h); only RTC, ENV, HUB, INA and PYR have a begin(). */
@@ -112,6 +113,13 @@ typedef struct {
   /* time base: the last accepted RTC time and the uptime it was read at */
   uint8_t base_valid, cand_valid;
   uint32_t base_unix, base_ms, cand_unix, cand_ms;
+  uint32_t rtc_stopped_run;                /* consecutive rows where RTC did not advance */
+  uint8_t rtc_stopped_reported;            /* 1 once "rtc_stopped" was logged for this episode */
+  /* NVS last-accepted-time tracking (H2(d)): persisted at most once per hour */
+  uint8_t nvs_saved_valid;
+  uint8_t nvs_wrote_this_boot;
+  uint32_t nvs_saved_unix;
+  uint32_t nvs_saved_ms;
   char day_path[PVLOG_PATH_MAX];           /* file of the last row that had a time */
   uint8_t prev_row_lost;                   /* the row before reached neither card nor flash */
   uint32_t cycle_start_ms, cycle_ms;       /* cycle_ms: what the row before this one took */
@@ -167,6 +175,15 @@ const char *pvlog_file_head(void);
 void pvlog_utc_text(uint32_t unix_s, char *out, int size);
 /* UTC estimate for an uptime from the last accepted RTC time: 1, or 0 if there is none. */
 int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s);
+
+/* Boot clock check (H2(d)): compare the RTC at boot against the last accepted UTC time
+ * saved in NVS and queue one "rtc_boot" event with the signed offset. Never auto-corrects
+ * the RTC or seeds base_valid from NVS. */
+void pvlog_boot_rtc_check(pvlog_t *L, uint32_t nvs_unix_s, int rtc_ok, int rtc_valid,
+                          uint32_t rtc_unix_s);
+/* Returns 1 and writes *unix_s_out when the last accepted RTC time should be saved to NVS
+ * (at most once per PVLOG_NVS_SAVE_INTERVAL_S seconds); 0 otherwise. */
+int pvlog_nvs_take_save(pvlog_t *L, uint32_t now_ms, uint32_t *unix_s_out);
 
 const char *pvlog_sensor_name(int sensor);
 int pvlog_rom_is_zero(const uint8_t *rom);
