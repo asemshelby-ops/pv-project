@@ -149,6 +149,37 @@ def test_nul_bytes_in_front_of_a_row_lose_neither_the_row_nor_its_rtc_time(tmp_p
     assert s.handle_line("\x00\x00" + rows[0], wall=1e9) == "row"
 
 
+def test_interior_nul_bytes_are_rejected_as_bad_in_analysis_and_scada(tmp_path, conn):
+    """Interior NULs can join two half-rows into one wrong row (e.g. T3=4.0 from 47.0 + 56.0).
+    Only leading NULs may be stripped; any NUL inside a line marks it bad."""
+    r1 = _row("09:00:00", 5000, T3="47.0000")
+    r2 = _row("09:00:10", 15000, T3="47.0000")
+    r3 = _row("09:00:20", 25000, T3="56.0000")
+    # Join prefix of r2 ("...,4") + NULs + suffix of r3 (".0000,...") -> would splice T3=4.0000
+    cut_a = r2.index("47.0000") + 1
+    cut_b = r3.index("56.0000") + 2
+    spliced = r2[:cut_a] + "\x00" * 16 + r3[cut_b:]
+    assert spliced.replace("\x00", "").split(",")[4] == "4.0000"  # sanity: old code made T3=4.0
+
+    _file(tmp_path, [r1, spliced, "\x00" * 512, "\x00" * 64 + r3])
+    FolderIngest(conn, tmp_path).poll(wall=1e9)
+    got_t3 = [r[0] for r in conn.execute("SELECT T3 FROM samples ORDER BY t_utc")]
+    assert got_t3 == [47.0, 56.0]
+    state = json.loads(conn.execute("SELECT state_json FROM ingest_files").fetchone()[0])
+    assert state["bad_lines"] == 1
+
+    s = SerialIngest(historian.connect(":memory:"), "COMX")
+    assert s.handle_line(spliced, wall=1e9) == "bad"
+    assert s.handle_line(r1 + "\x00\x00", wall=1e9) == "bad"
+    assert s.handle_line("\x00\x00" + r1, wall=1e9) == "row"
+
+    with pytest.warns(UserWarning, match="1 lines in the logger files are not complete rows"):
+        df = offline.read_logger(tmp_path)
+    assert list(df["T3"]) == [47.0, 56.0]
+    assert df.attrs["rows_malformed"] == 1
+
+
+
 # --- 6. historian columns for the daily report -----------------------------------------------
 
 def test_the_historian_keeps_battery_box_temperature_and_probe_flag(tmp_path):

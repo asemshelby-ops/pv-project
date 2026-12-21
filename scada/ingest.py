@@ -14,8 +14,8 @@ fields. A row LONGER than its header (an old file continued by new firmware: col
 only ever appended) is read by its own count. A row SHORTER than its header is a line cut
 off by a power loss or a torn card write: not a row (counted in bad_lines), even when its
 count happens to match an older format, so that the complete copy the logger writes again
-afterwards is the one stored. NUL bytes (a card cluster allocated but never written before
-a power cut) are removed before a line is read.
+afterwards is the one stored. Leading NUL bytes (a card cluster allocated but never written
+before a power cut) are stripped; a line with NUL bytes inside is a bad line.
 DS18B20 readings of 85.0 / -127.0 degC (data/schema.py DS18B20_SENTINELS_C) are stored as
 NULL, like analysis/ingest.py does, for all seven probes (T1..T5 back sheet, T6 tank water,
 T7 spare), and marked in the derived column ds_sentinel (bit k-1 = Tk), which raises the
@@ -88,7 +88,10 @@ class RowParser:
         blank) or "bad" (not a row: counted). new_anchor is True when this row is the first
         timed row of its boot: rows of that boot waiting in unplaced_rows can now be placed."""
         self.line_no += 1
-        line = line.replace("\x00", "").strip()
+        line = line.lstrip("\x00").strip()
+        if "\x00" in line:
+            self.bad_lines += 1
+            return "bad", None, False
         if not line or line.startswith(("#", "//", "static ", "{", "}")):
             return "skip", None, False        # comments, and the T_ROM block of the ROMS command
         fields = line.split(",")

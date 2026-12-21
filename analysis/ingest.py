@@ -217,7 +217,10 @@ def _read_blocks(path):
             tables.append(pd.read_csv(io.StringIO(text), dtype=str).assign(csv_version=version))
 
     for line in pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.replace("\x00", "").strip()   # NUL runs: a card cluster after a power cut
+        line = line.lstrip("\x00").strip()   # leading NULs: a card cluster after a power cut
+        if "\x00" in line:
+            bad += 1                         # interior NULs: damaged / spliced line
+            continue
         if line.startswith(LOGGER_VERSION_PREFIX):
             digits = line[len(LOGGER_VERSION_PREFIX):].split()
             announced = int(digits[0]) if digits and digits[0].isdigit() else None
