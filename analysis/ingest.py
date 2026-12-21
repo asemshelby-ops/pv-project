@@ -6,14 +6,20 @@ time, because the detector features (solar geometry) and the day split are local
   * `date_utc`, `time_utc`, `t_utc`   the logger's own timestamps, kept
   * `t_local`           naive local timestamp
   * `segment`           id of the detector run a usable row belongs to (>= 0), else -1.
-                        Usable = in the day window, every detector input present, time
-                        from the RTC. The rule is the board's (firmware/logger): a row
+                        Usable = in the day window, ambient and irradiance present, at
+                        least config.MIN_GOOD_PROBES (3) of T1..T5 good (a value, not
+                        flagged by probe_flag), time from the RTC. The board's detectors
+                        still need all five (decision 2026-12-21, docs/known-issues.md).
+                        The skipping rule is the board's (firmware/logger): a row
                         that is not usable, or absent from the file, is skipped and the
                         run goes on; config.DET_RESET_AFTER_FAILS (5) such rows in a row
                         start a new segment, i.e. up to 4 are bridged. A new local day
                         or a restart of the board (uptime_ms falls) also starts one.
                         Skipped rows stay at -1, so inside a segment two rows can be up
                         to 50 s apart: the detectors count samples, as on the board.
+  * `n_good_probes`     good back-sheet probes on the row (0..5); `probe_degraded` 1 on a
+                        usable row with fewer than 5: detector_frame() empties the bad ones,
+                        so the detectors use the mean of the rest.
   * `D`, `load_mode`, `sweep_id`, `uptime_ms`, `status`   the five columns the logger
                         appends since 2026-11-12 (docs/paper/07 sec. 7). Files written
                         before that load too; the columns are then empty (NaN / <NA>).
@@ -62,9 +68,11 @@ from data.schema import (BACK_SENSORS, DS18B20_SENTINELS_C, FAIL_COUNTER_COLUMNS
                          LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
                          LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS, LOGGER_V7_COLUMNS,
-                         LOGGER_VERSION_PREFIX)
+                         LOGGER_VERSION_PREFIX, PROBE_FLAG_BITS)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
+ENV_REQUIRED = ["T_ambient", "irradiance"]                # needed on every usable row; of
+                                                          # T1..T5, config.MIN_GOOD_PROBES
 DS18B20_COLUMNS = BACK_SENSORS + ["T6", "T7"]             # all 7 1-Wire probe columns
 PYR20_MIN_WM2 = 0.0                                       # PYR20 physical range: 0..2000 W/m2
 PYR20_MAX_WM2 = 2000.0
@@ -162,8 +170,11 @@ def localise_and_segment(df):
     df["t_local"] = local.dt.tz_localize(None)
 
     in_window = (df["time"] >= config.DAY_START) & (df["time"] < config.DAY_END)
-    probe_ok = df["probe_flag"].fillna(0) == 0
-    use = in_window & df[REQUIRED].notna().all(axis=1) & (df["time_source"] == "rtc") & probe_ok
+    n_good = good_probes(df).sum(axis=1)
+    df["n_good_probes"] = n_good.astype("int64")
+    use = (in_window & (n_good >= config.MIN_GOOD_PROBES)
+           & df[ENV_REQUIRED].notna().all(axis=1) & (df["time_source"] == "rtc"))
+    df["probe_degraded"] = (use & (n_good < len(BACK_SENSORS))).astype("int64")
     u = df[use]
     # rows the detector did not get between two usable rows: unusable ones and absent ones
     skipped = (u["t_utc"].diff().dt.total_seconds() / config.DT_S).round() - 1
@@ -235,6 +246,19 @@ def _row_times(raw):
     return t, source
 
 
+def good_probes(df):
+    """Table of T1..T5: True where the probe gave a value AND the logger's probe cross-check
+    does not flag it (probe_flag DEV bit k or STUCK bit k+5). Sentinels (85 / -127 degC) are
+    already empty here. Files without probe_flag (CSV v0..v6) only lose empty values."""
+    flags = (pd.to_numeric(df["probe_flag"], errors="coerce").fillna(0).astype("int64")
+             if "probe_flag" in df.columns else pd.Series(0, index=df.index, dtype="int64"))
+    good = df[BACK_SENSORS].notna()
+    for k, s in enumerate(BACK_SENSORS):
+        bits = (1 << PROBE_FLAG_BITS[f"{s}_DEV"]) | (1 << PROBE_FLAG_BITS[f"{s}_STUCK"])
+        good[s] &= (flags & bits) == 0
+    return good
+
+
 def drop_probe_flagged(df):
     """Drop rows flagged by the firmware's DS18B20 probe cross-check (probe_flag != 0).
     Older CSV v0..v6 files (missing or <NA> probe_flag) keep every row unchanged."""
@@ -245,8 +269,12 @@ def drop_probe_flagged(df):
 
 
 def detector_frame(df):
-    """Only the rows a detector may see, in order (excludes probe-flagged rows)."""
-    return drop_probe_flagged(df[df["segment"] >= 0])
+    """Only the rows a detector may see, in order. A probe flagged by the logger's
+    cross-check is emptied on its rows, so every detector's mean of T1..T5 is the mean of
+    the good probes (at least config.MIN_GOOD_PROBES of them: localise_and_segment)."""
+    frame = df[df["segment"] >= 0].copy()
+    frame[BACK_SENSORS] = frame[BACK_SENSORS].where(good_probes(frame))
+    return frame.reset_index(drop=True)
 
 
 def day_quality(df):

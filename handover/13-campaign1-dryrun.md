@@ -78,8 +78,28 @@ that need all five; the labeller can merge a cloud rise with a lull rise; SCADA 
 row counts differ on damaged cells; serial ingest never tried with the board; every threshold
 is [ASSUMPTION]; the detector values are a stand-in.
 
+## Follow-up 2026-12-21: bad probes (decision Asim)
+- Rule: a probe is bad when empty (failed read, 85 / -127 sentinel) or flagged by `probe_flag`
+  (DEV or STUCK bit). Offline detectors use the mean of the good probes while >= 3 of T1..T5
+  are good (`config.MIN_GOOD_PROBES = 3`); fewer -> the row is skipped (the usual
+  DET_RESET_AFTER_FAILS bridging applies). Usable rows with < 5 good: `probe_degraded = 1`.
+- Code: `analysis/ingest.py` (`good_probes`, `n_good_probes`, `probe_degraded`, segment rule,
+  `detector_frame` empties flagged probes; `drop_probe_flagged` kept unchanged for
+  `control/analyze.py`'s own filter), `analysis/daily_report.py` (`detector_rows`; T1-T5 check
+  note, PDF line, Telegram line), `config.py`.
+- stuck85 dry run: before, 540 rows lost to the detectors; now 540 degraded rows, 1 stopped
+  row (the whole-bus glitch, bridged), one detector run all day.
+- Tests: `tests/test_degraded_probes.py` (6, 7 incl. the batch-B one fail on the old code);
+  `tests/test_batch_b.py::test_pc_ingest_keeps_probe_flagged_rows_as_degraded_...` replaces the
+  old "flagged rows are dropped" assertions (the rule it checked was changed by this decision).
+  `tests/test_audit_ingest_sentinels.py`: one masked probe now leaves the row usable and
+  degraded; the "split after five" test masks 3 probes (2 good) to keep testing the split, and
+  checks that 5 rows with one masked probe do NOT split.
+- NOT changed: the ESP32 on-board detectors still need all five probes (`logger.ino`), and the
+  SCADA HMI's T_module still averages every value present. Parity gap in known-issues.
+
 ## Open questions
-- Should T_module (and the detectors) use the mean of the probes left when one is masked?
+- Change the firmware's on-board detectors to the same 3-of-5 rule (keeps PC/board parity)?
 - Run the dry run on Windows (the team PC) once: `.venv\Scripts\python -m analysis.campaign_dryrun`
   (needs gcc on PATH, as the firmware tests do).
 

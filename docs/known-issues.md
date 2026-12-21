@@ -42,9 +42,16 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
   flash ring capacity while Wi-Fi is enabled) and draws extra current from the 9 Ah AGM battery.
 
 ## Campaign 1 dry run (2026-12-20, handover/13; SYNTHETIC days, nothing outdoors yet)
-- One masked back-sheet probe (85 degC reset, stuck, unplugged) empties T_module for the
-  detectors that REQUIRE all of T1..T5 for as long as it lasts; the report and the SCADA say
-  so, but the detectors see no data. Decide: mean of the probes left, or keep strict.
+- Bad back-sheet probes (decided 2026-12-21, `config.MIN_GOOD_PROBES = 3`): the OFFLINE
+  detectors use the mean of the good probes while >= 3 of T1..T5 are good, else stop; rows are
+  marked `probe_degraded` and counted in the daily report. Still open:
+  - **PC vs board parity:** the ESP32's on-board detectors (`firmware/logger/logger.ino`, the
+    `complete` test before the detectors) still need all five probes, so on degraded rows the
+    board gives no p / alarm while the offline replay does. Not changed: it would change the
+    default firmware build. Needs MAIN's go-ahead (CLAUDE.md: feature parity is mandatory).
+  - When a probe drops out, the mean steps by that probe's offset from the others (up to
+    ~0.2 degC with the dry run's offsets [ASSUMPTION]; real offsets after the water bath).
+    Small next to the 2.5-3 degC spike size, but it can feed a rise feature at that row.
 - The spike labeller (analysis/events.py) merges a rise right after a cloud with a following
   wind-lull rise into one event labelled irradiance (seen with a lull 1.5 h after a cloud at
   noon in the dry run). Check on the first real days.

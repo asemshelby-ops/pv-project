@@ -252,6 +252,11 @@ def test_a_probe_stuck_at_85_is_masked_and_alarmed_everywhere(runs):
     assert r["analysis_ingest"]["T_max"] < 60
     assert r["daily_report_folder"]["checks"]["Module back T1-T5"] == "bad"
     assert r["daily_report_historian"]["checks"]["Module back T1-T5"] == "bad"
+    # 2026-12-21 rule: T3 out for 90 min -> 540 degraded rows on 4 probes, the detectors go on;
+    # the one row with the whole bus at 85 has no good probe -> stopped (bridged, 1 < 5 rows)
+    for rep in ("daily_report_folder", "daily_report_historian"):
+        assert r[rep]["detector"]["degraded_rows"] == 540
+        assert r[rep]["detector"]["probe_stopped_rows"] == 1
 
 
 @needs_gcc

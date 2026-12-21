@@ -302,5 +302,6 @@ lost, battery/box/probe columns missing from the historian); firmware untouched.
 **For MAIN** (paste): Campaign 1 dry run done on synthetic data: the chain logger file → SCADA →
 alarms → daily report holds on a good day, a missing hour, a probe stuck at 85 °C, a damaged card and
 a midnight rollover with the card out. Six SCADA bugs fixed, two new alarms (TEMP_SENTINEL,
-PROBE_FAULT). Open decision: when one back-sheet probe is bad, do the detectors use the mean of the
-other four, or stop until it is fixed?
+PROBE_FAULT). Decided by Asim 2026-12-21: offline detectors use the mean of the good probes when at
+least 3 of T1..T5 are good, else stop; such rows are marked degraded and counted in the daily report.
+Open: the ESP32's on-board detectors still need all five (parity gap) — change the firmware too?

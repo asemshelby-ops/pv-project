@@ -2,6 +2,17 @@
 
 Short log, newest first. Update at the end of every session. Details live in handover/.
 
+## 2026-12-21 — Bad probes: detectors on the mean of >= 3 good probes (same PR)
+- Decision (Asim): a back-sheet probe that is empty (failed read / 85 / -127 sentinel) or flagged
+  by `probe_flag` is bad; the offline detectors use the mean of the good probes if >= 3 of T1..T5
+  are good (`config.MIN_GOOD_PROBES`), else the row is not used. New columns `n_good_probes`,
+  `probe_degraded` (`analysis/ingest.py`, also on the historian path); `detector_frame()` empties
+  flagged probes. Daily report: degraded / stopped row counts (check note, PDF line, Telegram).
+- Firmware NOT changed: the board's detectors still need all five (parity gap, known-issues).
+- Full suite: 890 passed / 3 skipped / 1 failed (the pre-existing Sandia C-model test).
+- Tests: new `tests/test_degraded_probes.py` (6); `test_batch_b.py` probe test rewritten for the new
+  rule (it asserted the old "drop flagged rows"); dry-run stuck85 now expects 540 degraded rows.
+
 ## 2026-12-20 — Campaign 1 readiness dry run (`claude/determined-cerf-b7syvm`, cloud session)
 - New `analysis/campaign_dryrun.py`: SYNTHETIC days written row by row by the firmware's own C
   logger code (CSV v7, CRLF, LittleFS ring, torn writes), pushed through SCADA serial + folder

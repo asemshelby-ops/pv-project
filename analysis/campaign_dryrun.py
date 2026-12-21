@@ -425,6 +425,7 @@ def run_pipeline(folder, out, serial, truth):
         return {"verdict": summary["verdict"], "pdf": (day_dir / f"NASIM_daily_{truth['date']}.pdf").exists(),
                 "complete": summary.get("completeness", {}).get("share"),
                 "checks": {c["name"]: c["status"] for c in summary.get("checks", [])},
+                "detector": summary.get("detector"),
                 "spikes": {k: summary["spikes"].get(k) for k in ("spikes", "by_cause",
                                                                     "onboard_alarms")}}
 

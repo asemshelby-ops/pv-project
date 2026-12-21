@@ -217,6 +217,13 @@ SOIL_CHECK_REL = 0.03       # [ASSUMPTION] a change of P/G above 3 % across a cl
 # (NASIM_DET_RESET_AFTER_FAILS in nasim_config.h, used by firmware/logger) and for the
 # offline segments (analysis/ingest.py). 5 rows = 50 s; up to 4 are bridged.
 DET_RESET_AFTER_FAILS = 5   # [ASSUMPTION] Asim, 2026-11-12
+# A back-sheet probe is bad on a row when it has no value (failed read, or a DS18B20 85 /
+# -127 degC sentinel masked by the readers) or the logger's probe cross-check flags it
+# (probe_flag DEV or STUCK bit). The offline detectors then use the mean of the good probes,
+# but only while at least this many of T1..T5 are good; below that the row is not used.
+# Rows with fewer than 5 good probes are marked probe_degraded. Decision Asim, 2026-12-21.
+# (The ESP32's on-board detectors still need all five: firmware/logger/logger.ino.)
+MIN_GOOD_PROBES = 3
 # Reviewer checks (docs/paper/12 sec. 3), all [ASSUMPTION]:
 G_STEP_GRID = (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0)  # relative rise of G in 2 min
 MATCH_FA_PER_DAY = (0.05, 0.1, 0.2, 0.5)   # false-alarm budgets at which detectors are compared
