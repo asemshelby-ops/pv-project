@@ -128,7 +128,9 @@ def test_the_historian_gives_the_same_day_as_the_files(folder, tables, tmp_path)
     assert a["completeness"]["gaps"] == b["completeness"]["gaps"]
     assert a["spikes"]["spikes"] == b["spikes"]["spikes"]
     assert a["numbers"]["t_mod_max_C"] == pytest.approx(b["numbers"]["t_mod_max_C"], abs=0.01)
-    assert by_name(b)["Battery"]["status"] == dr.NA          # not stored in the historian
+    # bat_V and T_encl are kept in the historian since 2026-12-20 (handover/13): the battery
+    # check must now agree with the files (it was "na" while the historian lacked them)
+    assert by_name(b)["Battery"]["status"] == by_name(a)["Battery"]["status"] != dr.NA
 
 
 # --- Telegram, against a local fake Bot API -----------------------------------------------

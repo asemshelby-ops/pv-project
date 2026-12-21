@@ -66,7 +66,11 @@ under firmware/ changed.
   5 passed (missing hour, midnight, file format: no bug there).
 - Full suite before: 859 passed, 3 skipped, 1 failed (`test_sandia_transfer.py::
   test_frozen_c_model_matches_compiled_c_bit_for_bit`, already failing before this step).
-  Full suite after: see the PR / progress.md.
+  Full suite after: 883 passed, 3 skipped, 2 failed: the same Sandia C-model failure, and
+  `test_daily_report.py::test_the_historian_gives_the_same_day_as_the_files`, which asserted
+  the old limit ("Battery" = na because the historian had no bat_V). That line now asserts the
+  stricter thing the test is named for: the historian's battery check equals the files' one
+  (not na). After that edit: test_daily_report + SCADA + dry-run tests 69 passed.
 
 ## Still risky for real outdoor data
 See docs/known-issues.md "Campaign 1 dry run". Short: one masked probe blinds the detectors

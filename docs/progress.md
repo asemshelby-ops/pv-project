@@ -13,7 +13,8 @@ Short log, newest first. Update at the end of every session. Details live in han
   `probe_flag` not in the historian (report from `--db` could not check the battery).
   New alarms `TEMP_SENTINEL`, `PROBE_FAULT`; tag list regenerated (44 tags, 17 alarms).
 - Tests: `tests/test_campaign_dryrun.py` (23; 18 fail on the code before the fixes). Full suite
-  in handover/13. Wrote `handover/13-campaign1-dryrun.md`; risks in `docs/known-issues.md`.
+  883 passed / 3 skipped / 2 failed (the pre-existing Sandia C-model test, and one daily-report
+  test that asserted the old "no battery in the historian" limit, now made stricter and passing). Wrote `handover/13-campaign1-dryrun.md`; risks in `docs/known-issues.md`.
 
 ## 2026-12-13 — Post-merge docs & Wi-Fi/OTA safety fixes (`main`, local, not pushed)
 - Commit 1 (`53ff10a`): deduplicated `docs/progress.md` NREL audit cleanup entry/row; updated `handover/09-firmware-free-upgrades.md` merge status (`8fac7a4`) and Part 8 commit (`acf854f`); aligned `firmware/BRINGUP.md` §16 marker instructions with Part 4 press codes; added `data/raw/` to `.gitignore`.
