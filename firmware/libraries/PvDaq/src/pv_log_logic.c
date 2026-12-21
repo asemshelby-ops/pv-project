@@ -385,21 +385,31 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
     int valid = 0;
     int stopped = 0;
     const char *why = NULL;
-    ok = ready(L, io, PV_SENSOR_RTC) && io->rtc_read(io->ctx, &unix_s, &valid);
-    L->up[PV_SENSOR_RTC] = ok ? 1 : 0;
-    if (!ok) {
+    const int read_ok = ready(L, io, PV_SENSOR_RTC) && io->rtc_read(io->ctx, &unix_s, &valid);
+    L->up[PV_SENSOR_RTC] = read_ok ? 1 : 0;
+    if (!read_ok) {
       why = io->detail(io->ctx, PV_SENSOR_RTC);
       L->rtc_stopped_run = 0;
     } else if (!valid) {
       why = "time not set (run firmware/tools/set_rtc.py)";
       L->rtc_stopped_run = 0;
     }
-    ok = ok && valid && accept_time(L, unix_s, r->uptime_ms, &why, &stopped);
+    ok = read_ok && valid && accept_time(L, unix_s, r->uptime_ms, &why, &stopped);
     mask |= note(L, PV_SENSOR_RTC, ok, why);
     if (stopped) st |= ST_RTC_STOPPED;
-    r->have_time = ok;
-    r->unix_s = ok ? unix_s : 0;
-    if (!ok) st |= ST_RTC_INVALID;
+    if (ok) {
+      r->have_time = 1;
+      r->unix_s = unix_s;
+    } else if (!read_ok && (uint32_t)(r->uptime_ms - L->base_ms) < 0x80000000u &&
+               pvlog_time_at(L, r->uptime_ms, &unix_s)) {
+      r->have_time = 1;
+      r->unix_s = unix_s;
+      st |= ST_TIME_ESTIMATED;
+    } else {
+      r->have_time = 0;
+      r->unix_s = 0;
+      st |= ST_RTC_INVALID;
+    }
   }
 
   /* 2. Irradiance at once: the fastest-changing input. Then its analog output (ADC). */

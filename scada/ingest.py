@@ -38,7 +38,7 @@ import pathlib
 import re
 import time
 
-from data.schema import BACK_SENSORS, DS18B20_SENTINELS_C
+from data.schema import BACK_SENSORS, DS18B20_SENTINELS_C, STATUS_BITS
 from scada import alarms, historian, model
 
 DAY_FILE = re.compile(r"^\d{8}\.csv$")
@@ -141,8 +141,10 @@ class RowParser:
         if up is not None:
             self.last_uptime = up
         if t_rtc is not None:
-            row["t_utc"], row["time_source"] = t_rtc, "rtc"
-            if up is not None:
+            est = bool((row["status"] or 0) & (1 << STATUS_BITS["TIME_ESTIMATED"]))
+            row["t_utc"] = t_rtc
+            row["time_source"] = "estimated" if est else "rtc"
+            if up is not None and not est:
                 new_anchor = self.anchor_ms is None
                 self.anchor_ms = t_rtc * 1000 - up
         elif up is not None and self.anchor_ms is not None:

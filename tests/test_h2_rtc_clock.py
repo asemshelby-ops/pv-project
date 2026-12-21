@@ -428,3 +428,127 @@ def test_fix_b_stopped_rtc_respects_5s_uptime_threshold():
     while so.pvlog_next_event(sim.L, sim.rig.ms, line, 400):
         ev_lines.append(line.value.decode())
     assert any(",rtc_stopped," in ln for ln in ev_lines)
+
+
+# =============================================================================================
+# Fix (c): Failed RTC read with valid base time -> estimated time + ST_TIME_ESTIMATED
+# =============================================================================================
+
+@needs_gcc
+def test_fix_c_failed_rtc_read_with_base_writes_estimated_time_and_keeps_detectors_running():
+    """Fix (c): one failed RTC read after a valid base time writes the estimated UTC time
+    (pvlog_time_at) + ST_TIME_ESTIMATED instead of empty date, keeping detectors running.
+    A failed RTC read with NO base time (at boot) still writes empty date + ST_RTC_INVALID."""
+    from control import clib
+
+    ls = _load_logger_sim()
+
+    # 1. Failed RTC read at row 2 after valid base time (rows 0..1)
+    sim = ls.Sim()
+    rows = sim.run(5, lambda k, rig: setattr(rig.rtc, "fail", k == 2))
+
+    assert [r["date"] for r in rows] == ["2026-11-25"] * 5
+    assert [r["time"] for r in rows] == ["06:00:00", "06:00:10", "06:00:20", "06:00:30", "06:00:40"]
+    assert "TIME_ESTIMATED" in STATUS_BITS
+    st_est = 1 << STATUS_BITS["TIME_ESTIMATED"]
+    st_inv = 1 << STATUS_BITS["RTC_INVALID"]
+    sf_rtc = 1 << SENSOR_BITS["rtc"]
+    assert int(rows[2]["status"]) == st_est
+    assert not (int(rows[2]["status"]) & st_inv)
+    assert int(rows[2]["sens_fail"]) == sf_rtc
+    assert rows[2]["f_rtc"] == "1"
+    assert int(rows[3]["status"]) == 0 and int(rows[3]["sens_fail"]) == 0
+
+    # Feed all 5 rows through the real C detector gate (pv_probe_logic.c):
+    # row 2 stays dated -> PROBE_GATE_RUN (never skipped, detectors keep running!)
+    c_so = clib.lib()
+    cfg = clib.DetGateCfg(start_min=6 * 60, end_min=18 * 60, min_good_probes=3, reset_after_fails=5)
+    gate = clib.DetGate()
+    c_so.probe_det_gate_init(ctypes.byref(gate), ctypes.byref(cfg))
+    for k, r in enumerate(rows):
+        have_time = 1 if (r["date"] and r["time"]) else 0
+        # 06:00 UTC = 09:00 local (Makkah UTC+3), inside 06:00..18:00 window
+        t5 = (ctypes.c_float * 5)(40.0, 41.0, 42.0, 43.0, 44.0)
+        out_t = (ctypes.c_double * 5)()
+        n_good = ctypes.c_int(0)
+        mask = ctypes.c_uint8(0)
+        act = c_so.probe_det_gate_step(
+            ctypes.byref(gate), have_time, 329, 9 * 60, t5, 0, 30.0, 800.0,
+            out_t, ctypes.byref(n_good), ctypes.byref(mask))
+        assert act & clib.PROBE_GATE_RUN, f"row {k} was skipped by detector gate"
+        assert not (act & clib.PROBE_GATE_SKIPPED), f"row {k} set PROBE_GATE_SKIPPED"
+
+    # 2. Failed RTC read with NO base time yet (row 0) still leaves date empty + ST_RTC_INVALID
+    rig0 = ls.Rig()
+    rig0.rtc.fail = True
+    r0 = ls.Sim(rig0).run(1)[0]
+    assert r0["date"] == "" and r0["time"] == ""
+    assert int(r0["status"]) == st_inv
+    assert not (int(r0["status"]) & st_est)
+
+
+@needs_gcc
+def test_fix_c_time_estimated_bit_preserved_in_schema_analysis_and_scada(tmp_path):
+    """Fix (c): TIME_ESTIMATED is registered in data/schema.py and preserved end-to-end by
+    analysis/ingest.py, analysis/daily_report.py, scada/ingest.py, scada/model.py,
+    scada/alarms.py, scada/server.py, and scada/influx_bridge.py."""
+    from analysis import daily_report, ingest as a_ingest
+    from data.schema import decode_status, has_status
+    from scada import historian, influx_bridge, model, server
+    from scada.ingest import FolderIngest, SerialIngest
+
+    assert "TIME_ESTIMATED" in STATUS_BITS
+    st_est = 1 << STATUS_BITS["TIME_ESTIMATED"]
+    assert decode_status(st_est) == ["TIME_ESTIMATED"]
+
+    ls = _load_logger_sim()
+    sim = ls.Sim()
+    sim.run(6, lambda k, rig: setattr(rig.rtc, "present", k != 3))
+    for path, data in sim.rig.card.items():
+        (tmp_path / path.lstrip("/")).write_bytes(bytes(data))
+
+    # 1. analysis/ingest.py preserves status bit, sets time_source='estimated', keeps detectors running
+    df = a_ingest.read_logger(tmp_path)
+    assert len(df) == 6
+    assert has_status(df["status"], "TIME_ESTIMATED").sum() == 1
+    assert bool(has_status(df["status"], "TIME_ESTIMATED").iloc[3])
+    assert list(df["time_source"]) == ["rtc", "rtc", "rtc", "estimated", "rtc", "rtc"]
+    assert (df["segment"] == 0).all()  # estimated row stays in the detector segment
+
+    # 2. analysis/daily_report.py reports TIME_ESTIMATED in Logger health
+    checks = {c["name"]: c for c in daily_report.sensor_checks(df)}
+    assert "TIME_ESTIMATED 1" in checks["Logger health"]["note"]
+
+    # 3. SCADA FolderIngest + model + alarms + server + influx_bridge preserve bit & time_source
+    conn = historian.connect(":memory:")
+    try:
+        assert FolderIngest(conn, tmp_path).poll()["rows"] == 6
+        rows = [dict(r) for r in conn.execute("SELECT * FROM samples ORDER BY t_utc")]
+        assert len(rows) == 6
+        est_row = rows[3]
+        assert est_row["status"] == st_est
+        assert est_row["time_source"] == "estimated"
+        assert model.status_names(est_row["status"]) == ["TIME_ESTIMATED"]
+        assert "ST.TIME_ESTIMATED" in {t.name for t in model.TAGS}
+        h = {x["key"]: x for x in model.health(est_row)}
+        assert h["rtc"]["state"] == "warn"
+        assert "estimated" in h["rtc"]["detail"].lower()
+
+        ser = server.series(conn, span=3600)
+        assert ser["status"][3] == st_est
+        ln = influx_bridge.sample_line(est_row, "live")
+        assert "time_source=estimated" in ln and f"status={st_est}i" in ln
+    finally:
+        conn.close()
+
+    # 4. SCADA SerialIngest also preserves TIME_ESTIMATED and time_source='estimated'
+    sconn = historian.connect(":memory:")
+    try:
+        si = SerialIngest(sconn, "COM9")
+        for line in sim.files["/20261125.csv"]:
+            si.handle_line(line, wall=1e9)
+        srows = [dict(r) for r in sconn.execute("SELECT t_utc, status, time_source FROM samples ORDER BY t_utc")]
+        assert len(srows) == 6
+        assert srows[3]["status"] == st_est and srows[3]["time_source"] == "estimated"
+    finally:
+        sconn.close()

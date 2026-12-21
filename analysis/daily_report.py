@@ -379,7 +379,8 @@ def detector_rows(day):
     if "probe_degraded" not in w or "n_good_probes" not in w:
         return {"usable_rows": int((w["segment"] >= 0).sum()) if "segment" in w else 0,
                 "degraded_rows": 0, "probe_stopped_rows": 0}
-    rest_ok = w[ingest.ENV_REQUIRED].notna().all(axis=1) & (w["time_source"] == "rtc")
+    rest_ok = (w[ingest.ENV_REQUIRED].notna().all(axis=1)
+               & w["time_source"].isin(["rtc", "estimated"]))
     return {"usable_rows": int((w["segment"] >= 0).sum()),
             "degraded_rows": int(w["probe_degraded"].sum()),
             "probe_stopped_rows": int((rest_ok

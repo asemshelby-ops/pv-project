@@ -26,6 +26,7 @@ STATUS_BITS = {
     "SD_RETRY": 8,        # not on the card at the first attempt, or the row(s) before were lost
     "SD_BUFFERED": 9,     # CSV v2: the row waited in the LittleFS ring buffer
     "RTC_STOPPED": 10,    # DS3231 clock did not advance while >= 5 s of uptime passed (2+ rows)
+    "TIME_ESTIMATED": 11, # RTC read failed; timestamp estimated from last RTC time + uptime_ms
 }
 
 # --- CSV v2: the logger since 2026-11-21 (docs/paper/13-logger-robustness.md) -------------
