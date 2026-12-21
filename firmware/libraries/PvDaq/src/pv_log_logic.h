@@ -112,6 +112,8 @@ typedef struct {
   /* time base: the last accepted RTC time and the uptime it was read at */
   uint8_t base_valid, cand_valid;
   uint32_t base_unix, base_ms, cand_unix, cand_ms;
+  uint32_t rtc_stopped_run;                /* consecutive rows where RTC did not advance */
+  uint8_t rtc_stopped_reported;            /* 1 once "rtc_stopped" was logged for this episode */
   char day_path[PVLOG_PATH_MAX];           /* file of the last row that had a time */
   uint8_t prev_row_lost;                   /* the row before reached neither card nor flash */
   uint32_t cycle_start_ms, cycle_ms;       /* cycle_ms: what the row before this one took */

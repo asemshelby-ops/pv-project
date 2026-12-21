@@ -16,6 +16,7 @@
 #define ST_DET_RESET    (1u << 7)  // detector state cleared at this row (too many skipped in a row)
 #define ST_SD_RETRY     (1u << 8)  // SD: this row did not reach the card at the first attempt, or the row(s) before it did not reach the card
 #define ST_SD_BUFFERED  (1u << 9)  // SD: this row waited in the LittleFS ring buffer and was copied to the card later
+#define ST_RTC_STOPPED  (1u << 10) // DS3231 clock did not advance while >= 5 s of uptime passed (2+ rows in a row)
 
 // Sensor numbers (CSV v2). Bit n of the `sens_fail` column = sensor n failed at this row;
 // the fail-counter columns f_T1 ... f_sd follow the same order. Same table in

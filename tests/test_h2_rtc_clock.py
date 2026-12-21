@@ -7,6 +7,7 @@ Each fix is tested directly against the compiled firmware code via ctypes:
   (d) pv_log_logic.c + logger.ino NVS integration (hourly NVS save + boot drift event).
 """
 import ctypes
+import importlib.util
 import pathlib
 import shutil
 import subprocess
@@ -14,15 +15,29 @@ import tempfile
 
 import pytest
 
+from data.schema import SENSOR_BITS, STATUS_BITS
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PVDAQ_SRC = ROOT / "firmware/libraries/PvDaq/src"
+
+
+def _load_logger_sim():
+    spec = importlib.util.spec_from_file_location("logger_sim", ROOT / "firmware/tools/logger_sim.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _find_gxx():
     return shutil.which("g++")
 
 
+def _find_gcc():
+    return shutil.which("gcc")
+
+
 needs_gxx = pytest.mark.skipif(_find_gxx() is None, reason="no g++")
+needs_gcc = pytest.mark.skipif(_find_gcc() is None, reason="no gcc")
 
 
 # =============================================================================================
@@ -295,3 +310,121 @@ def test_fix_a_ds3231_reads_0x0f_every_row_without_lostpower(ds3231_lib):
     code_lines = [l.split("//", 1)[0]
                   for l in (PVDAQ_SRC / "pv_ds3231.cpp").read_text(encoding="utf-8").splitlines()]
     assert not any("lostPower" in l for l in code_lines)
+
+
+# =============================================================================================
+# Fix (b): pv_log_logic.c — reject stopped RTC clock (>= 5 s elapsed), 2 rows -> rtc_stopped
+# =============================================================================================
+
+def _freeze_rtc(sim, frozen_unix):
+    """Replace rig.rtc_read with a frozen clock returning `frozen_unix`; returns restore fn."""
+    orig = sim.rig.rtc_read
+
+    def frozen_read(ctx, unix_s, valid):
+        if not sim.rig._use(sim.rig.rtc):
+            return 0
+        unix_s[0] = frozen_unix
+        valid[0] = int(sim.rig.rtc_valid)
+        return 1
+
+    sim.rig.rtc_read = frozen_read
+    sim.io = sim.rig.io()
+
+    def restore():
+        sim.rig.rtc_read = orig
+        sim.io = sim.rig.io()
+
+    return restore
+
+
+@needs_gcc
+def test_fix_b_stopped_rtc_frozen_60_rows_rejected_and_logged(tmp_path):
+    """Fix (b): RTC frozen for 60 rows -> no repeated timestamps accepted, rtc_stopped event
+    logged once after 2 consecutive rows, ST_RTC_STOPPED set from 2nd frozen row onward,
+    and analysis/ingest.py recovers all rows instead of dropping 59 duplicates."""
+    from analysis import ingest
+
+    ls = _load_logger_sim()
+    sim = ls.Sim()
+    sim.run(2)  # rows 0..1: 06:00:00, 06:00:10
+    frozen_unix = ls.T0_UNIX + 10
+    restore = _freeze_rtc(sim, frozen_unix)
+    sim.run(60)  # rows 2..61: RTC frozen at 06:00:10 for 60 rows
+
+    assert "RTC_STOPPED" in STATUS_BITS
+    st_stopped = 1 << STATUS_BITS["RTC_STOPPED"]
+    st_invalid = 1 << STATUS_BITS["RTC_INVALID"]
+    sf_rtc = 1 << SENSOR_BITS["rtc"]
+
+    frozen_rows = sim.rows[2:62]
+    # No repeated timestamp accepted on any of the 60 frozen rows
+    non_empty_times = [(r["date"], r["time"]) for r in sim.rows[:62] if r["time"]]
+    assert len(non_empty_times) == len(set(non_empty_times)) == 2
+    assert all(r["date"] == "" and r["time"] == "" for r in frozen_rows)
+    assert all(int(r["sens_fail"]) & sf_rtc for r in frozen_rows)
+    assert all(int(r["status"]) & st_invalid for r in frozen_rows)
+    # 1st frozen row: rejected, not yet ST_RTC_STOPPED; 2nd..60th: ST_RTC_STOPPED set
+    assert not (int(frozen_rows[0]["status"]) & st_stopped)
+    assert all(int(r["status"]) & st_stopped for r in frozen_rows[1:])
+    assert frozen_rows[-1]["f_rtc"] == "60"
+
+    # Event "rtc_stopped" logged exactly once for the episode
+    stopped_events = [d for e, d in sim.events() if e == "rtc_stopped"]
+    assert len(stopped_events) == 1
+
+    # Unfreeze and advance normally: recovers cleanly and clears ST_RTC_STOPPED
+    restore()
+    sim.run(2)
+    assert sim.rows[62]["time"] != "" and int(sim.rows[62]["status"]) == 0
+    assert sim.rows[63]["time"] != "" and int(sim.rows[63]["status"]) == 0
+
+    # Offline analysis/ingest.py keeps all 64 rows (no duplicate-timestamp drop!)
+    for path, data in sim.rig.card.items():
+        (tmp_path / path.lstrip("/")).write_bytes(bytes(data))
+    df = ingest.read_logger(tmp_path)
+    assert len(df) == 64
+    assert df.attrs["rows_duplicate"] == 0
+
+
+@needs_gcc
+def test_fix_b_stopped_rtc_respects_5s_uptime_threshold():
+    """Fix (b): same RTC second with < 5 s uptime elapsed is NOT rejected; >= 5 s IS rejected."""
+    ls = _load_logger_sim()
+    so = ls.lib()
+    sim = ls.Sim()
+
+    # Row 0 at uptime 5000 ms -> T0 accepted
+    sim.rig.ms = 5000
+    r0 = ls.Row()
+    so.pvlog_read(sim.L, ctypes.byref(sim.io), ctypes.byref(r0))
+    assert r0.have_time == 1 and r0.unix_s == ls.T0_UNIX
+
+    # Freeze RTC at T0
+    _freeze_rtc(sim, ls.T0_UNIX)
+
+    # 4999 ms later (< 5 s): must NOT be rejected as stopped
+    sim.rig.ms = 5000 + 4999
+    r1 = ls.Row()
+    so.pvlog_read(sim.L, ctypes.byref(sim.io), ctypes.byref(r1))
+    assert r1.have_time == 1 and r1.unix_s == ls.T0_UNIX
+    # base_ms is now 9999
+
+    # 5000 ms after base_ms (== 5 s): 1st rejected row, no rtc_stopped yet
+    sim.rig.ms = 9999 + 5000
+    r2 = ls.Row()
+    so.pvlog_read(sim.L, ctypes.byref(sim.io), ctypes.byref(r2))
+    assert r2.have_time == 0
+    assert "RTC_STOPPED" in STATUS_BITS
+    assert not (r2.status & (1 << STATUS_BITS["RTC_STOPPED"]))
+
+    # Another 5000 ms later: 2nd consecutive stopped row -> ST_RTC_STOPPED + event queued
+    sim.rig.ms = 9999 + 10000
+    r3 = ls.Row()
+    so.pvlog_read(sim.L, ctypes.byref(sim.io), ctypes.byref(r3))
+    assert r3.have_time == 0
+    assert r3.status & (1 << STATUS_BITS["RTC_STOPPED"])
+    line = ctypes.create_string_buffer(400)
+    ev_lines = []
+    while so.pvlog_next_event(sim.L, sim.rig.ms, line, 400):
+        ev_lines.append(line.value.decode())
+    assert any(",rtc_stopped," in ln for ln in ev_lines)

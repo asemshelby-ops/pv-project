@@ -14,6 +14,8 @@
 #define RTC_JUMP_S 60
 /* A suspect time is accepted when the next read confirms it to within this. */
 #define RTC_CONFIRM_S 3
+/* Reject a clock that did not advance once at least this much uptime has passed (H2(b)). */
+#define RTC_STOPPED_MS 5000u
 
 static const char *const SENSOR_NAME[PV_SENSOR_COUNT] = {
     "T1", "T2", "T3", "T4", "T5", "T6", "T7", "env", "rtc", "hub", "ina", "pyr", "sd"};
@@ -303,16 +305,41 @@ static void scan_for_unknown(pvlog_t *L, const pvlog_io_t *io) {
 
 /* ---- one row ------------------------------------------------------------------------------ */
 
-/* Is this RTC time believable? It must be in range and agree with the last accepted time
- * plus the uptime that passed. One odd read is refused; two that agree are accepted. */
-static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **why) {
+/* Is this RTC time believable? It must be in range, advance once >= 5 s of uptime have
+ * passed, and agree with the last accepted time plus the elapsed uptime. One odd read is
+ * refused; two that agree are accepted. Two consecutive non-advancing reads log
+ * "rtc_stopped" and set *stopped = 1 (ST_RTC_STOPPED). */
+static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **why, int *stopped) {
+  *stopped = 0;
   if (unix_s < T_MIN_UNIX || unix_s >= T_MAX_UNIX) {
+    L->rtc_stopped_run = 0;
     *why = "time out of range (RTC not set?)";
     return 0;
   }
   if (L->base_valid) {
-    const int32_t expect_off = (int32_t)(ms - L->base_ms) / 1000;
+    const int32_t dt_ms = (int32_t)(ms - L->base_ms);
+    const int32_t expect_off = dt_ms / 1000;
     const int32_t diff = (int32_t)(unix_s - L->base_unix) - expect_off;
+    const int stuck_base = (dt_ms >= (int32_t)RTC_STOPPED_MS) && (unix_s == L->base_unix);
+    const int stuck_cand = L->cand_valid &&
+                           ((int32_t)(ms - L->cand_ms) >= (int32_t)RTC_STOPPED_MS) &&
+                           (unix_s == L->cand_unix);
+    if (stuck_base || stuck_cand) {
+      L->cand_valid = 0;
+      if (L->rtc_stopped_run < 0xFFFFFFFFu) L->rtc_stopped_run++;
+      if (L->rtc_stopped_run >= 2u) {
+        *stopped = 1;
+        if (!L->rtc_stopped_reported) {
+          char utc[24], text[80];
+          pvlog_utc_text(unix_s, utc, sizeof(utc));
+          snprintf(text, sizeof(text), "RTC clock did not advance (stuck at %s)", utc);
+          pvlog_event(L, "rtc_stopped", text);
+          L->rtc_stopped_reported = 1;
+        }
+      }
+      *why = "RTC clock not advancing";
+      return 0;
+    }
     if (diff > RTC_JUMP_S || diff < -RTC_JUMP_S) {
       int confirmed = 0;
       if (L->cand_valid) {
@@ -323,6 +350,7 @@ static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **wh
       L->cand_unix = unix_s;
       L->cand_ms = ms;
       if (!confirmed) {
+        L->rtc_stopped_run = 0;
         *why = "time jump not accepted (waits for a second read that agrees)";
         return 0;
       }
@@ -333,6 +361,8 @@ static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **wh
     }
   }
   L->cand_valid = 0;
+  L->rtc_stopped_run = 0;
+  L->rtc_stopped_reported = 0;
   L->base_valid = 1;
   L->base_unix = unix_s;
   L->base_ms = ms;
@@ -353,13 +383,20 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
   {
     uint32_t unix_s = 0;
     int valid = 0;
+    int stopped = 0;
     const char *why = NULL;
     ok = ready(L, io, PV_SENSOR_RTC) && io->rtc_read(io->ctx, &unix_s, &valid);
     L->up[PV_SENSOR_RTC] = ok ? 1 : 0;
-    if (!ok) why = io->detail(io->ctx, PV_SENSOR_RTC);
-    else if (!valid) why = "time not set (run firmware/tools/set_rtc.py)";
-    ok = ok && valid && accept_time(L, unix_s, r->uptime_ms, &why);
+    if (!ok) {
+      why = io->detail(io->ctx, PV_SENSOR_RTC);
+      L->rtc_stopped_run = 0;
+    } else if (!valid) {
+      why = "time not set (run firmware/tools/set_rtc.py)";
+      L->rtc_stopped_run = 0;
+    }
+    ok = ok && valid && accept_time(L, unix_s, r->uptime_ms, &why, &stopped);
     mask |= note(L, PV_SENSOR_RTC, ok, why);
+    if (stopped) st |= ST_RTC_STOPPED;
     r->have_time = ok;
     r->unix_s = ok ? unix_s : 0;
     if (!ok) st |= ST_RTC_INVALID;

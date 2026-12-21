@@ -171,6 +171,8 @@ STATUS_TEXT = {  # meaning of each status bit (firmware: PvDaq/src/pv_status.h)
                 "reach the card.",
     "SD_BUFFERED": "SD: the row waited in the LittleFS ring buffer and was copied to the "
                    "card later.",
+    "RTC_STOPPED": "RTC clock stopped: timestamp did not advance while >= 5 s of uptime "
+                   "passed (2+ rows in a row).",
 }
 TAGS = _tags()
 LOGGED = [t.name for t in TAGS if t.source.startswith("csv:") and t.kind != "time"]
@@ -204,6 +206,8 @@ ALARM_DEFS = [
              "CUSUM", 1),
     AlarmDef("RTC_INVALID", "RTC time invalid: rows logged without date and time", 1,
              "system", "status", "RTC_INVALID", 3),
+    AlarmDef("RTC_STOPPED", "RTC clock stopped: timestamp did not advance", 1,
+             "system", "status", "RTC_STOPPED", 3),
     AlarmDef("TEMP_FAIL", "Back-sheet temperature sensor not reading", 1, "sensor", "status",
              "TEMP_FAIL", 3),
     AlarmDef("AMBIENT_FAIL", "BME280: no ambient temperature", 2, "sensor", "status",
@@ -329,7 +333,7 @@ def detail(code, row):
                "missed the card at once"
     if code == "RING_DROPPED":
         return f"{row['ring_dropped']} lines given up"
-    if code == "RTC_INVALID":
+    if code in ("RTC_INVALID", "RTC_STOPPED"):
         return f"time of the row taken from: {row.get('time_source', '?')}"
     return ""
 
@@ -353,7 +357,11 @@ def health(row):
             state, text = "ok", ""
         return {"key": key, "label": label, "state": state, "detail": text}
 
-    out = [item("rtc", "RTC (DS3231)", "RTC_INVALID", row.get("time_source") != "rtc")]
+    if "RTC_STOPPED" in bits:
+        rtc_item = item("rtc", "RTC (DS3231)", "RTC_STOPPED", True)
+    else:
+        rtc_item = item("rtc", "RTC (DS3231)", "RTC_INVALID", row.get("time_source") != "rtc")
+    out = [rtc_item]
     for s in BACK_SENSORS:
         out.append(item(s, f"{s} back sheet (DS18B20)", None, row.get(s) is None))
     out += [

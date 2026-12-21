@@ -49,7 +49,7 @@ field and the text `NaN` are both stored as NULL.
 | `load_mode` | enum | controller/resistor/none/off/hold/sweep/trip |  | csv:load_mode | What the module feeds: 'controller' (daily, the only mode) or 'resistor' (dropped test mode, unused), set by LOAD C / LOAD R; off/hold/sweep/trip belong to the dropped PWM load. |
 | `sweep_id` | counter | - |  | csv:sweep_id | Always 0 since 2026-11-21 (no I-V sweeps: no PWM load). |
 | `uptime_ms` | counter | ms |  | csv:uptime_ms | millis() at the row. A fall = the board restarted. Wraps after 49.7 days. |
-| `status` | bitfield | - | 0 .. 1023 | csv:status | Health bits of the row; 0 = nothing to report. Decoded into the ST.* tags. Not recorded in files written before 2026-11-12. |
+| `status` | bitfield | - | 0 .. 2047 | csv:status | Health bits of the row; 0 = nothing to report. Decoded into the ST.* tags. Not recorded in files written before 2026-11-12. |
 | `sens_fail` | bitfield | - | 0 .. 8191 | csv:sens_fail | One bit per sensor that failed at this row (data/schema.py SENSOR_BITS); bit 12 (4096) = sd: the row did not reach the card at once. CSV v2 only. |
 | `f_sd` | counter | rows |  | csv:f_sd | Rows since boot that did not reach the SD card at once. CSV v2 only. |
 | `ring_rows` | counter | lines | 0 .. 4096 | csv:ring_rows | Lines (rows, events, markers) waiting in the logger's LittleFS ring because the SD card is missing or failing; 0 = the card is up to date. Grows by at least one line per row while the card is away. CSV v2 only. |
@@ -73,6 +73,7 @@ field and the text `NaN` are both stored as NULL.
 | `ST.DET_RESET` | discrete | 0/1 | 0 .. 1 | status bit 7 (value 128) | Detector state cleared at this row (5 skipped rows in a row). |
 | `ST.SD_RETRY` | discrete | 0/1 | 0 .. 1 | status bit 8 (value 256) | SD: not on the card at the first attempt, or the row(s) before did not reach the card. |
 | `ST.SD_BUFFERED` | discrete | 0/1 | 0 .. 1 | status bit 9 (value 512) | SD: the row waited in the LittleFS ring buffer and was copied to the card later. |
+| `ST.RTC_STOPPED` | discrete | 0/1 | 0 .. 1 | status bit 10 (value 1024) | RTC clock stopped: timestamp did not advance while >= 5 s of uptime passed (2+ rows in a row). |
 
 ## Load modes (`load_mode`)
 
@@ -108,6 +109,7 @@ field and the text `NaN` are both stored as NULL.
 | 7 | 128 | `DET_RESET` | Detector state cleared at this row (5 skipped rows in a row). |
 | 8 | 256 | `SD_RETRY` | SD: not on the card at the first attempt, or the row(s) before did not reach the card. |
 | 9 | 512 | `SD_BUFFERED` | SD: the row waited in the LittleFS ring buffer and was copied to the card later. |
+| 10 | 1024 | `RTC_STOPPED` | RTC clock stopped: timestamp did not advance while >= 5 s of uptime passed (2+ rows in a row). |
 
 ## Alarm definitions
 
@@ -120,6 +122,7 @@ without the condition before the alarm counts as cleared.
 | `DET_THRESHOLD` | 2 | detector | `alarm` bit `THRESHOLD` | 1 | Thermal spike detected by the threshold rule |
 | `DET_CUSUM` | 2 | detector | `alarm` bit `CUSUM` | 1 | Thermal spike detected by the CUSUM |
 | `RTC_INVALID` | 1 | system | `status` bit `RTC_INVALID` | 3 | RTC time invalid: rows logged without date and time |
+| `RTC_STOPPED` | 1 | system | `status` bit `RTC_STOPPED` | 3 | RTC clock stopped: timestamp did not advance |
 | `TEMP_FAIL` | 1 | sensor | `status` bit `TEMP_FAIL` | 3 | Back-sheet temperature sensor not reading |
 | `AMBIENT_FAIL` | 2 | sensor | `status` bit `AMBIENT_FAIL` | 3 | BME280: no ambient temperature |
 | `IRRAD_FAIL` | 1 | sensor | `status` bit `IRRAD_FAIL` | 3 | PYR20: no irradiance |
