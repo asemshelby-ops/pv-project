@@ -323,3 +323,49 @@ def test_parser_counts_boots_from_falls_of_uptime():
     anchors = [p.parse(row.format(s, up), 0.0)[2]
                for s, up in ((0, 5000), (10, 15000), (20, 3000), (30, 13000))]
     assert anchors == [True, False, True, False] and p.boot_no == 1
+
+
+def test_old_historian_unplaced_rows_missing_new_columns_place_as_null(tmp_path, conn):
+    """An unplaced_rows JSON written by an older SCADA version lacks newer SAMPLE_COLUMNS
+    (e.g. T6, T7, bat_V, T_encl, probe_flag, ds_sentinel). Placing it must fill missing
+    columns with NULL instead of crashing sqlite3.executemany."""
+    import json
+
+    old_keys = [c for c in historian.SAMPLE_COLUMNS
+                if c not in ("T6", "T7", "bat_V", "T_encl", "probe_flag", "ds_sentinel")]
+    old_row = dict.fromkeys(old_keys)
+    old_row.update({
+        "T1": 40.0, "T2": 41.0, "T3": 42.0, "T4": 43.0, "T5": 44.0,
+        "T_ambient": 28.0, "humidity": 35.0, "irradiance": 800.0,
+        "uptime_ms": 5000, "status": BIT["RTC_INVALID"],
+        "load_mode": "controller", "source": "20261115.csv", "ingested_wall": 100.0,
+    })
+    conn.execute(
+        "INSERT INTO unplaced_rows (source, boot_no, line_no, uptime_ms, row_json, ingested_wall) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        ("20261115.csv", 0, 2, 5000, json.dumps(old_row), 100.0),
+    )
+    conn.commit()
+
+    # Now a timed row of the same boot arrives, anchoring boot 0 and placing the waiting row
+    timed = "2026-11-15,03:00:10,40,41,42,43,44,28,35,800,17.9,5.1,91.3,NaN,,0,NaN,controller,0,15000,0"
+    (tmp_path / "20261115.csv").write_text("\n".join([NEW_HEADER, timed]) + "\n")
+    FolderIngest(conn, tmp_path).poll(wall=200.0)
+
+    assert _count(conn, "unplaced_rows") == 0
+    rows = [dict(r) for r in conn.execute("SELECT * FROM samples ORDER BY t_utc")]
+    assert len(rows) == 2
+    placed = rows[0]
+    assert placed["time_source"] == "uptime"
+    assert placed["t_utc"] == calendar.timegm((2026, 11, 15, 3, 0, 0))
+    assert placed["T1"] == 40.0 and placed["irradiance"] == 800.0
+    for col in ("T6", "T7", "bat_V", "T_encl", "probe_flag", "ds_sentinel"):
+        assert placed[col] is None
+
+    # Direct insert_samples() with missing columns also fills NULL cleanly
+    partial = {"t_utc": calendar.timegm((2026, 11, 15, 3, 0, 20)), "time_source": "rtc",
+               "T1": 45.0, "source": "legacy", "ingested_wall": 201.0}
+    assert historian.insert_samples(conn, [partial]) == 1
+    got = dict(conn.execute("SELECT * FROM samples WHERE t_utc = ?", (partial["t_utc"],)).fetchone())
+    assert got["T1"] == 45.0 and got["probe_flag"] is None and got["T6"] is None
+

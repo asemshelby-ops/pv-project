@@ -169,7 +169,8 @@ def _place_waiting(conn, source, boot_no, anchor_ms):
                            "AND boot_no = ? AND uptime_ms IS NOT NULL", (source, boot_no)).fetchall()
     rows = []
     for w in waiting:
-        row = json.loads(w["row_json"])
+        row = dict.fromkeys(historian.SAMPLE_COLUMNS)
+        row.update(json.loads(w["row_json"]))
         row["t_utc"], row["time_source"] = round((anchor_ms + w["uptime_ms"]) / 1000), "uptime"
         rows.append(row)
     historian.insert_samples(conn, rows)
