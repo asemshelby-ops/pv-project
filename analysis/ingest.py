@@ -73,8 +73,7 @@ from data.schema import (BACK_SENSORS, DS18B20_SENTINELS_C, FAIL_COUNTER_COLUMNS
                          LOGGER_EXTRA_COLUMNS,
                          LOGGER_V2_COLUMNS, LOGGER_V3_COLUMNS, LOGGER_V4_COLUMNS,
                          LOGGER_V5_COLUMNS, LOGGER_V6_COLUMNS, LOGGER_V7_COLUMNS,
-                         LOGGER_VERSION_PREFIX, PROBE_FLAG_BITS, PROBE_FLAG_LATE_S,
-                         STATUS_BITS)
+                         LOGGER_VERSION_PREFIX, PROBE_FLAG_BITS, STATUS_BITS)
 
 REQUIRED = BACK_SENSORS + ["T_ambient", "irradiance"]     # inputs of every detector
 ENV_REQUIRED = ["T_ambient", "irradiance"]                # needed on every usable row; of
@@ -282,14 +281,32 @@ def good_probes(df):
     return good
 
 
+def far_off(df):
+    """Table of T1..T5: True where the probe is more than config.PROBE_OFF_C from the median of
+    the five, between config.DAY_START and config.PROBE_OFF_S after config.DAY_END (so that a
+    fault in the last minutes of the day window is seen too)."""
+    end = pd.Timestamp(f"1970-01-01 {config.DAY_END}") + pd.Timedelta(seconds=config.PROBE_OFF_S)
+    in_day = (df["time"] >= config.DAY_START) & (df["time"] < f"{end:%H:%M:%S}")
+    t = df[BACK_SENSORS].where(in_day)
+    return t.sub(t.median(axis=1), axis=0).abs() > config.PROBE_OFF_C
+
+
 def counted_probes(df):
-    """Table of T1..T5: True where the probe counts for the module temperature of a report: good on the
-    row (good_probes, the board's rule) and not flagged within the next PROBE_FLAG_LATE_S."""
-    good = good_probes(df)
-    for s in BACK_SENSORS:
-        next_flag = df["t_utc"].where(df[s].notna() & ~good[s]).bfill()
-        good[s] &= ~(next_flag - df["t_utc"] <= pd.Timedelta(seconds=PROBE_FLAG_LATE_S))
-    return good
+    """Table of T1..T5: True where the probe counts in a report: good on the row (the board's
+    rule), and not far_off for config.PROBE_OFF_S or more of that local day. Such a probe is out
+    for the whole day: a mean that changes its probes in the middle of a day has a step in it that
+    looks like a spike. When that would leave fewer than config.MIN_GOOD_PROBES, none is."""
+    out = far_off(df).groupby(df["date"], dropna=False).transform("sum") * config.DT_S >= config.PROBE_OFF_S
+    out[(~out).sum(axis=1) < config.MIN_GOOD_PROBES] = False
+    return good_probes(df) & ~out
+
+
+def report_rows(df):
+    """`df` as the reports use it: the probes that do not count (counted_probes) emptied and
+    `segment` worked out again without them. The board's detectors ran on the rows of `df`."""
+    out = df.copy()
+    out[BACK_SENSORS] = out[BACK_SENSORS].where(counted_probes(df))
+    return localise_and_segment(out)
 
 
 def module_temp(df):

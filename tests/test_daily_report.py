@@ -106,15 +106,25 @@ def hot_day(tables):
     return df
 
 
-def time_above_60(df, out, monkeypatch):
-    """(value and small print of the page's tile, line of the message, summary) of `df`."""
-    tiles = {}
+def page_words(df, out, monkeypatch):
+    """What the page of `df` says: {tile: (value, small print), "foot": its first footer line}, with
+    the message and the summary."""
+    said, wrap = {}, dr._wrap
     monkeypatch.setattr(dr, "_tile", lambda fig, x, y, w, h, label, value, sub="", colour=None:
-                        tiles.update({label: (value, sub)}))
+                        said.update({label: (value, sub)}))
+    monkeypatch.setattr(dr, "_wrap", lambda text, *a: (
+        said.update(foot=text) if "Campaign so far" in text else None) or wrap(text, *a))
     s, *rest = dr.build_summary(df, CLEAN)
     dr.render(s, *rest, out)
-    line, = [x for x in dr.telegram_text(s).splitlines() if x.startswith("Module above")]
-    return tiles["Module above 60 °C"], line, s
+    monkeypatch.undo()
+    return {**said, "message": dr.telegram_text(s), "summary": s}
+
+
+def time_above_60(df, out, monkeypatch):
+    """(value and small print of the page's tile, line of the message, summary) of `df`."""
+    page = page_words(df, out, monkeypatch)
+    line, = [x for x in page["message"].splitlines() if x.startswith("Module above")]
+    return page["Module above 60 °C"], line, page["summary"]
 
 
 def test_the_time_above_60_is_the_same_on_the_page_and_in_the_message(tables, tmp_path,
@@ -132,7 +142,8 @@ def test_with_readings_missing_the_time_above_60_is_given_as_a_minimum(tables, t
     df.loc[(df["time"] >= "12:00:00") & (df["time"] < "12:10:00"), BACK_SENSORS] = np.nan
     df = df[(df["time"] < "11:05:00") | (df["time"] >= "11:40:00")]       # and a 35-min gap
     tile, line, s = time_above_60(df, tmp_path, monkeypatch)
-    assert (s["numbers"]["t_mod_hot_s"], s["numbers"]["t_mod_missing_s"]) == (110 * 60, 45 * 60)
+    n = s["numbers"]
+    assert (n["t_mod_hot_s"], n["missing_s"]["t_mod"], n["missing_s"]["sun"]) == (110 * 60, 45 * 60, 35 * 60)
     assert tile == ("≥ 1 h 50 min", "45 min not measured")
     assert line == "Module above 60 degC: at least 1 h 50 min (45 min not measured)"
 
@@ -144,30 +155,81 @@ def test_with_readings_missing_the_time_above_60_is_given_as_a_minimum(tables, t
     (6650, 300, ("≥ 1 h 50 min", "5 min not measured")),     # 1 h 50 min 50 s, rounded down
     (None, None, ("no data", ""))])
 def test_the_time_above_60_never_hides_what_was_not_measured(hot_s, missing_s, words):
-    assert dr._time_hot({"t_mod_hot_s": hot_s, "t_mod_missing_s": missing_s}, "≥ ") == words
+    assert dr._time_hot({"t_mod_hot_s": hot_s, "missing_s": {"t_mod": missing_s}}, "≥ ") == words
 
 
-@pytest.mark.parametrize("bad_from, flag_from, reads", [
-    ("00:00:00", "00:00:00", 41.25),              # marked all day
-    ("12:00:00", "12:30:00", 95.0),               # marked half an hour after it went bad
-    ("12:00:00", "12:30:00", 30.0),               # the same, fallen off: reads the air
-    ("17:50:00", "18:15:00", 95.0)])              # marked after the report's window
-def test_a_bad_probe_moves_neither_the_maximum_nor_the_time_above_60(
-        tables, tmp_path, monkeypatch, bad_from, flag_from, reads):
+def test_a_maximum_or_a_sum_with_hot_hours_missing_is_given_as_a_minimum(tables, tmp_path, monkeypatch):
+    """The hottest and sunniest 2 h 30 min are not in the file; the page and the message say so."""
+    df = tables[(tables["date"] == CLEAN) & ((tables["time"] < "11:00:00") | (tables["time"] >= "13:30:00"))]
+    for rows, sign, words in ((df, "≥ ", "at least "), (tables, "", "")):
+        page = page_words(rows, tmp_path, monkeypatch)
+        s, text = page.pop("summary"), page.pop("message")
+        n = s["numbers"]
+        assert page["Hottest module"][0] == f"{sign}{n['t_mod_max_C']:.1f} °C"
+        assert f"controller {sign}{n['energy_Wh']:.0f} Wh, sun {sign}{n['irradiation_kWh_m2']:.2f} kWh" in page["foot"]
+        assert f"Module: max {words}{n['t_mod_max_C']:.1f} degC at" in text
+        assert f"Sun: peak {words}{n['g_peak_Wm2']:.0f} W/m2, {words}{n['irradiation_kWh_m2']:.2f} kWh/m2" in text
+
+
+@pytest.mark.parametrize("start, end, on_off_min, reads, words", [
+    ("06:00", "24:00", None, 41.25, "9 h 48 min over 3 degC from the others, first at 06:00"),   # frozen
+    ("12:00", "24:00", None, 95.0, "6 h 20 min over 3 degC from the others, first at 12:00"),
+    ("12:00", "24:00", None, 20.0, "6 h 20 min over 3 degC from the others, first at 12:00"),    # fallen off
+    ("12:00", "12:20", None, 95.0, "20 min over 3 degC from the others, first at 12:00"),        # just long enough
+    ("10:00", "12:00", 5, 20.0, "60 min over 3 degC from the others, first at 10:00"),           # a loose one
+    ("17:55", "24:00", None, 95.0, "25 min over 3 degC from the others, first at 17:55")])
+def test_a_back_sensor_far_from_the_others_is_out_of_every_number_of_the_day(
+        tables, tmp_path, monkeypatch, start, end, on_off_min, reads, words):
+    """Whether the logger marks it late, now and then, or never."""
     df = tables[tables["date"] == CLEAN].reset_index(drop=True)
-    evening = df.tail(180).assign(date=CLEAN)     # 18:00-18:30, for the mark that comes late
+    evening = df.tail(180).assign(date=CLEAN)     # to 18:30, for a fault just before 18:00
     for c in ("t_utc", "t_local"):
         evening[c] += pd.Timedelta(minutes=30)
     evening["time"] = evening["t_local"].dt.strftime("%H:%M:%S")
     df = hot_day(pd.concat([df, evening], ignore_index=True))
-    df.loc[df["time"] >= bad_from, "T3"] = reads
-    df["probe_flag"] = np.where(df["time"] >= flag_from, 1 << PROBE_FLAG_BITS["T3_DEV"], 0)
+    without = dr.spikes(df.assign(T3=np.nan))[1]
+    bad = (df["time"] >= start) & (df["time"] < end)
+    if on_off_min:
+        bad &= df.index // (6 * on_off_min) % 2 == 0
+    df.loc[bad, "T3"] = reads
+    df["probe_flag"] = np.where(bad & (df["time"] >= "12:40:00"), 1 << PROBE_FLAG_BITS["T3_DEV"], 0)
     tile, line, s = time_above_60(df, tmp_path, monkeypatch)
-    assert s["numbers"]["t_mod_max_C"] == 62.0 and s["numbers"]["t_mod_left_out"] == ["T3"]
-    assert tile == ("2 h 35 min", "T3 left out") and line == "Module above 60 degC: 2 h 35 min"
+    assert s["numbers"]["t_mod_max_C"] == 62.0 and s["numbers"]["t_mod_without"] == ["T3"]
+    assert tile == ("2 h 35 min", "without T3") and line == "Module above 60 degC: 2 h 35 min"
+    assert s["spikes"] == without and s["campaign"]["spikes"] == without["spikes"]
     check = by_name(s)["Module back T1-T5"]
-    assert check["status"] == dr.CHECK
-    assert "T3 left out, marked by the logger as far from the others" in check["note"]
+    assert check["status"] == dr.CHECK and f"T3 left out all day: {words}" in check["note"]
+
+
+def test_a_back_sensor_counts_that_is_close_or_far_off_only_for_minutes(tables):
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    noon = (df["time"] >= "12:00:00") & (df["time"] < "12:19:50")
+    df.loc[noon, "T3"] = 20.0
+    mid = df[BACK_SENSORS].median(axis=1)
+    df["T5"] = mid + 3.0                                        # all day at the limit, not over it
+    df["T1"] = df["T2"] = df["T4"] = mid
+    s = dr.build_summary(df, CLEAN)[0]
+    assert s["numbers"]["t_mod_without"] == [] and s["verdict"] == "GOOD"
+
+
+def test_with_too_many_back_sensors_apart_none_is_left_out_all_day(tables):
+    """T1, T3 and T5 read 9 degC low, one after the other, and the logger marks each in time."""
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    good = df[["T2", "T4"]].mean(axis=1).max()
+    for h, s in ((9, "T1"), (11, "T3"), (13, "T5")):
+        on = (df["time"] >= f"{h:02d}:00:00") & (df["time"] < f"{h + 2:02d}:00:00")
+        df.loc[on, s] -= 9.0
+        df.loc[on, "probe_flag"] = 1 << PROBE_FLAG_BITS[f"{s}_DEV"]
+    s = dr.build_summary(dr.ingest.localise_and_segment(df), CLEAN)[0]
+    check = by_name(s)["Module back T1-T5"]
+    assert check["note"] == "T1, T3, T5 far from the others: too many to leave out all day"
+    assert s["numbers"]["t_mod_without"] == [] and s["spikes"]["usable_rows"] == 4320
+    assert s["numbers"]["t_mod_max_C"] == pytest.approx(good, abs=0.3)
+
+
+def test_a_probe_without_readings_is_not_called_part_of_the_mean(tables, tmp_path, monkeypatch):
+    df = hot_day(tables).assign(T3=np.nan)
+    assert time_above_60(df, tmp_path, monkeypatch)[0] == ("2 h 35 min", "without T3")
 
 
 def test_a_day_without_a_back_sensor_is_a_problem_and_shows_no_zeros(tables, tmp_path, monkeypatch):
@@ -196,7 +258,8 @@ def test_nothing_overlaps_on_the_fullest_page(tables, tmp_path, monkeypatch):
     s["detector"].update(degraded_rows=1240, probe_stopped_rows=60)
     s["completeness"].update(longest_gap_s=38400.0, restarts=12, gaps=[
         {"start": f"{h:02d}:10", "end": f"{h:02d}:14", "seconds": 240.0} for h in range(8, 15)])
-    s["numbers"].update(t_mod_hot_s=35000.0, t_mod_missing_s=38400.0)
+    s["numbers"].update(t_mod_hot_s=35000.0, t_mod_max_C=88.8,
+                        missing_s={"t_mod": 38400.0, "sun": 38400.0, "power": 38400.0})
     s["reasons"] = ["Logger health: " + "fault rows " * 20] * 5
     for c in s["checks"]:
         c["note"] = "fault rows " * 20
@@ -323,6 +386,27 @@ def test_a_report_sent_at_noon_does_not_hold_back_the_one_of_the_evening(folder,
     assert "of 06:00-12:30 (" in sent[0][1] and "of 06:00-18:00 (4320/4320" in sent[1][1]
 
 
+def test_a_run_after_midnight_is_about_the_day_that_ended(folder, tables, tmp_path, api):
+    """At 00:30 the newest day in the data is half an hour old: the report is the one of yesterday,
+    and the evening's still goes out."""
+    night = tables[(tables["date"] == CLEAN) | (tables["time"] < "06:30:00")].copy()
+    late = night["date"] == FAULTY
+    night.loc[late, ["t_utc", "t_local"]] -= pd.Timedelta(hours=6)            # 00:00-00:30
+    night.loc[late, "time"] = night.loc[late, "t_local"].dt.strftime("%H:%M:%S")
+    clock = pd.Timestamp(f"{FAULTY} 00:30:03")
+    assert dr.build_summary(night, now_local=clock)[0]["date"] == CLEAN
+    assert "NOTE" not in dr.telegram_text(dr.build_summary(night, now_local=clock)[0], due=dr.due_day(clock))
+    with pytest.raises(ValueError, match="nothing to report on 2026-12-16"):
+        dr.build_summary(night[late], now_local=clock)
+    with pytest.raises(ValueError, match="nothing to report on 2026-12-16"):
+        dr.build_summary(night, FAULTY, now_local=clock)
+    for now in ("00:30:03", "05:59:59", "06:00:00", "18:30:00"):
+        dr.run(data=folder, out=tmp_path, telegram=True, client=api.client,
+               now=pd.Timestamp(f"{FAULTY} {now}", tz="Asia/Riyadh"), log=lambda *_: None)
+    sent = [json.loads(c[2])["text"].splitlines()[0] for c in api.calls if c[0] == "sendMessage"]
+    assert sent == [f"PV rig daily report {CLEAN}: OK", f"PV rig daily report {FAULTY}: PROBLEM"]
+
+
 def test_test_data_is_not_sent_unless_asked_and_is_then_labelled(folder, tmp_path, api):
     (folder / dr.SENTINEL).write_text("SYNTHETIC test days\n")
     try:
@@ -338,8 +422,8 @@ def test_test_data_is_not_sent_unless_asked_and_is_then_labelled(folder, tmp_pat
 
 def test_old_data_is_called_out_in_the_message(tables):
     s = dr.build_summary(tables, FAULTY)[0]
-    assert "NOTE: the newest data is from 2026-12-16" in dr.telegram_text(s, today="2026-12-18")
-    assert "NOTE" not in dr.telegram_text(s, today=FAULTY)
+    assert "NOTE: the newest data is from 2026-12-16, not from 2026-12-18" in dr.telegram_text(s, due="2026-12-18")
+    assert "NOTE" not in dr.telegram_text(s, due=FAULTY)
 
 
 def test_a_failed_upload_never_shows_the_token_and_is_not_marked_sent(folder, tmp_path):

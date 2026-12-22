@@ -225,6 +225,13 @@ DET_RESET_AFTER_FAILS = 5   # [ASSUMPTION] Asim, 2026-11-12
 # The ESP32 applies the same rule (pv_config.h MIN_GOOD_PROBES, pv_probe_logic.h
 # probe_detector_inputs; tests/test_board_probe_rule.py checks both are equal).
 MIN_GOOD_PROBES = 3
+# The reports (daily page, morning message, Power BI table) leave a back-sheet probe out for a whole
+# day when it was more than PROBE_OFF_C from the median of the five for PROBE_OFF_S or more that day, in
+# total. The logger's own mark is not enough there: it comes 20 to 40 min after the fault, or never
+# when a loose probe comes and goes. [ASSUMPTION]: the board's limit (pv_config.h PROBE_DEV_MAX_C) and
+# the shortest time it needs to mark a probe (3 checks 10 min apart); set them together after the
+# first logging week.
+PROBE_OFF_C, PROBE_OFF_S = 3.0, 20 * 60
 # Reviewer checks (docs/paper/12 sec. 3), all [ASSUMPTION]:
 G_STEP_GRID = (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0)  # relative rise of G in 2 min
 MATCH_FA_PER_DAY = (0.05, 0.1, 0.2, 0.5)   # false-alarm budgets at which detectors are compared

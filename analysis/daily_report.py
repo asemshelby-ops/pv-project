@@ -26,7 +26,7 @@ What is checked
   * thermal spikes: analysis/events.py (the paper's reference labelling) on the day, and
     the on-board detector's alarms if the logger wrote them.
 Every limit below is a screening limit for a daily look at the data [ASSUMPTION], not a
-sensor specification and not a result. The report never changes a data file.
+sensor specification and not a result (when a back sensor is left out: config.PROBE_OFF_C). The report never changes a data file.
 
 Telegram: the text goes through scada/notify.py (same config file, same client, token never
 printed); the PDF is added with sendDocument. A report is sent once per day of data
@@ -58,8 +58,8 @@ from matplotlib.patches import FancyBboxPatch  # noqa: E402
 import config  # noqa: E402
 from analysis import events as ev_mod  # noqa: E402
 from analysis import ingest  # noqa: E402
-from data.schema import (ALARM_BITS, BACK_SENSORS, PROBE_FLAG_BITS, STATUS_BITS,  # noqa: E402
-                         has_alarm, has_status)
+from data.schema import (ALARM_BITS, BACK_SENSORS, STATUS_BITS, has_alarm,  # noqa: E402
+                         has_status)
 
 # --- screening limits [ASSUMPTION] --------------------------------------------------------
 COMPLETE_OK, COMPLETE_BAD = 0.98, 0.90      # share of the day window's rows
@@ -67,7 +67,6 @@ GAP_LIST_S = 60.0                           # gaps this long are listed
 GAP_CHECK_S, GAP_BAD_S = 5 * 60.0, 30 * 60.0
 VALID_OK, VALID_BAD = 0.98, 0.90            # share of rows with a reading, per channel
 T_BACK_RANGE_C = (-5.0, 95.0)               # plausible back-sheet temperature
-T_DEVIATION_C = 3.0                         # a back sensor's median distance from the others
 STUCK_ROWS = 180                            # 30 min without any change ...
 STUCK_OTHERS_C = 1.0                        # ... while the other sensors moved this much
 T_AMBIENT_RANGE_C = (0.0, 55.0)
@@ -123,9 +122,23 @@ def load_historian(db):
     return ingest.localise_and_segment(df), (row[0] if row else None)
 
 
-def pick_day(df, date=None):
-    """(date, rows of that local day). Default: the newest local day in the table."""
+def due_day(now_local):
+    """The local day a report made at `now_local` is about: today once its day window has begun,
+    before that the day that just ended."""
+    begun = now_local.floor("10s") > pd.Timestamp(f"{now_local:%Y-%m-%d} {config.DAY_START}")
+    return f"{now_local if begun else now_local - pd.Timedelta(days=1):%Y-%m-%d}"
+
+
+def pick_day(df, date=None, now_local=None):
+    """(date, rows of that local day). Default: the newest local day in the table. Today counts
+    only once its day window has begun; there is nothing to report on it before."""
     days = sorted(df["date"].unique())
+    today = None if now_local is None else f"{now_local:%Y-%m-%d}"
+    if today and due_day(now_local) != today:
+        days = [d for d in days if d != today]
+    if not days or date not in (None, *days):
+        raise ValueError(f"nothing to report on {date or today}: no rows, or before "
+                         f"{config.DAY_START[:5]} of that day")
     date = date or days[-1]
     return date, df[df["date"] == date].reset_index(drop=True)
 
@@ -216,13 +229,12 @@ def _stuck(w):
     return out
 
 
-def _left_out(day):
-    """{back sensor: why} for those with readings in the day window that do not count, because
-    the logger marked the sensor then or up to PROBE_FLAG_LATE_S later."""
-    w, flags = _window(day), day["probe_flag"].fillna(0).astype("int64")
-    lost = (w[BACK_SENSORS].notna() & ~ingest.counted_probes(day).loc[w.index]).any()
-    return {s: "stuck" if (flags & (1 << PROBE_FLAG_BITS[f"{s}_STUCK"])).any()
-            else "far from the others" for s in BACK_SENSORS if lost[s]}
+def _far_off(day):
+    """{back sensor: words} for those that were far from the others for config.PROBE_OFF_S or more."""
+    far = ingest.far_off(day)
+    return {s: f"{_dur(far[s].sum() * config.DT_S)} over {config.PROBE_OFF_C:.0f} degC from the others, "
+               f"first at {_hm(day.loc[far[s].idxmax(), 't_local'])}"
+            for s in BACK_SENSORS if far[s].sum() * config.DT_S >= config.PROBE_OFF_S}
 
 
 def _clear_sky(day):
@@ -257,18 +269,13 @@ def sensor_checks(day, g_clear=None):
         if lo < T_BACK_RANGE_C[0] or hi > T_BACK_RANGE_C[1]:
             status = _worst(status, CHECK)
             notes.append(f"out of range {lo:.1f}..{hi:.1f} degC")
-        marked = _left_out(day)
-        if marked:
-            status = _worst(status, CHECK)
-            notes += [f"{', '.join(s for s in marked if marked[s] == why)} left out, "
-                      f"marked by the logger as {why}" for why in dict.fromkeys(marked.values())]
-        dev = tb.sub(tb.median(axis=1), axis=0).abs().median()
-        off = [f"{s} {dev[s]:.1f} degC" for s in BACK_SENSORS
-               if dev[s] > T_DEVIATION_C and s not in marked]
+        off = _far_off(day)
         if off:
             status = _worst(status, CHECK)
-            notes.append("apart from the others: " + ", ".join(off))
-        stuck = [s for s in _stuck(w) if s not in marked]
+            notes += ([f"{s} left out all day: {how}" for s, how in off.items()]
+                      if len(BACK_SENSORS) - len(off) >= config.MIN_GOOD_PROBES else
+                      [f"{', '.join(off)} far from the others: too many to leave out all day"])
+        stuck = [s for s in _stuck(w) if s not in off]
         if stuck:
             status = _worst(status, CHECK)
             notes.append("not moving for 30 min: " + ", ".join(stuck))
@@ -426,13 +433,14 @@ def _detector_words(det):
 
 
 def spikes(day):
-    """The reference labelling on the day's usable rows: (event table, summary)."""
-    frame = ingest.detector_frame(day)
+    """The reference labelling on the day's usable rows, without the back sensors that do not
+    count: (event table, summary)."""
+    frame = ingest.detector_frame(ingest.report_rows(day))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ev = ev_mod.label(frame) if len(frame) else pd.DataFrame(columns=ev_mod.COLUMNS)
     sp = ev[(ev["class"] == "spike") & ev["valid"].astype(bool)]
-    summary = {"spikes": int(len(sp)),
+    summary = {"usable_rows": int(len(frame)), "spikes": int(len(sp)),
                "minor": int(((ev["class"] == "minor") & ev["valid"].astype(bool)).sum()),
                "by_cause": {k: int(v) for k, v in sp["cause"].value_counts().items()},
                "largest_C": float(sp["size_C"].max()) if len(sp) else None,
@@ -448,18 +456,20 @@ def spikes(day):
 
 def day_numbers(day, expected):
     """Headline numbers of the day. `expected`: rows the day window should have so far; the
-    time above T_HOT_C is DT_S per row, and what was not measured is given beside it."""
+    time above T_HOT_C is DT_S per row. "missing_s": how long each was not measured."""
     w = _window(day)
+    counted = ingest.counted_probes(day).loc[w.index]
     out = {"t_mod_max_C": None, "t_mod_max_at": None, "t_air_then_C": None,
-           "t_mod_hot_s": None, "t_mod_missing_s": None, "t_mod_left_out": list(_left_out(day)),
+           "t_mod_hot_s": None, "t_mod_without": [s for s in BACK_SENSORS if not counted[s].any()],
            "g_peak_Wm2": None, "irradiation_kWh_m2": None, "energy_Wh": None,
            "p_max_W": None}
-    tm = ingest.module_temp(day).loc[w.index]       # of the whole day: a mark after 18:00 counts too
+    tm = ingest.module_temp(day).loc[w.index]
+    out["missing_s"] = {name: float((expected - v.notna().sum()) * config.DT_S)
+                        for name, v in (("t_mod", tm), ("sun", w["irradiance"]), ("power", w["power"]))}
     if tm.notna().any():
         k = tm.idxmax()
         out.update(t_mod_max_C=float(tm[k]), t_mod_max_at=_hm(w.loc[k, "t_local"]),
-                   t_mod_hot_s=float((tm > T_HOT_C).sum() * config.DT_S),
-                   t_mod_missing_s=float((expected - tm.notna().sum()) * config.DT_S))
+                   t_mod_hot_s=float((tm > T_HOT_C).sum() * config.DT_S))
         if pd.notna(w.loc[k, "T_ambient"]):
             out["t_air_then_C"] = float(w.loc[k, "T_ambient"])
     if w["irradiance"].notna().any():
@@ -471,11 +481,17 @@ def day_numbers(day, expected):
     return out
 
 
+def _at_least(num, name, words):
+    """`words` in front of a maximum or a sum of which GAP_CHECK_S or more was not measured: the
+    real one can only be higher. Else nothing."""
+    return words if num["missing_s"][name] >= GAP_CHECK_S else ""
+
+
 def _time_hot(num, at_least):
     """(time above T_HOT_C, time not measured) in words, for the page and the message. With
     GAP_CHECK_S or more not measured the first is only what was seen: a minimum, rounded down,
     with `at_least` in front."""
-    hot, lost = num["t_mod_hot_s"], num["t_mod_missing_s"]
+    hot, lost = num["t_mod_hot_s"], num["missing_s"]["t_mod"]
     if hot is None:
         return "no data", ""
     if lost < GAP_CHECK_S:
@@ -491,7 +507,7 @@ def campaign(df, date):
     q = ingest.day_quality(past)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ev = ev_mod.label(ingest.detector_frame(past))
+        ev = ev_mod.label(ingest.detector_frame(ingest.report_rows(past)))
     sp = ev[(ev["class"] == "spike") & ev["valid"].astype(bool)]
     return {"days": int(past["date"].nunique()), "first_day": str(past["date"].min()),
             "mean_completeness": float(q["completeness"].mean()) if len(q) else 0.0,
@@ -502,9 +518,7 @@ def campaign(df, date):
 def build_summary(df, date=None, source="", test_note=None, now_local=None, notes=()):
     """Everything the page and the message show, as plain numbers. Returns
     (summary, day rows, event table, clear-sky irradiance per day row)."""
-    date, day = pick_day(df, date)
-    if day.empty:
-        raise ValueError(f"no rows on {date}")
+    date, day = pick_day(df, date, now_local)
     try:
         g_clear = _clear_sky(day)
     except Exception as e:              # the page is still worth having without it
@@ -613,19 +627,19 @@ def render(summary, day, ev, g_clear, out):
           f"{len(comp['gaps'])} gap(s), {comp['restarts']} restart(s)",
           INK if comp["gap_status"] == OK else STATUS_COLOUR[comp["gap_status"]])
     _tile(fig, x[2], y, tw[2], h, "Hottest module",
-          f"{num['t_mod_max_C']:.1f} °C" if num["t_mod_max_C"] is not None else "no data",
+          f"{_at_least(num, 't_mod', '≥ ')}{num['t_mod_max_C']:.1f} °C"
+          if num["t_mod_max_C"] is not None else "no data",
           (f"at {num['t_mod_max_at']}" + (f", air {num['t_air_then_C']:.1f} °C"
                                           if num["t_air_then_C"] is not None else ""))
           if num["t_mod_max_C"] is not None else "no back sensor")
     hot, lost = _time_hot(num, "≥ ")
-    basis = (f"{', '.join(num['t_mod_left_out'])} left out" if num["t_mod_left_out"]
-             else "mean of T1-T5")
+    basis = f"without {', '.join(num['t_mod_without'])}" if num["t_mod_without"] else "mean of T1-T5"
     _tile(fig, x[3], y, tw[3], h, f"Module above {T_HOT_C:.0f} °C", hot,
           lost or (basis if num["t_mod_hot_s"] is not None else ""))
     cause = sp["by_cause"]
     _tile(fig, x[4], y, tw[4], h, "Spikes (≥ 3 °C in 10 min)",
-          str(sp["spikes"]) if comp["usable_rows"] else "no data",
-          "" if not comp["usable_rows"]
+          str(sp["spikes"]) if sp["usable_rows"] else "no data",
+          "" if not sp["usable_rows"]
           else f"largest {sp['largest_C']:.1f} °C at {sp['largest_at']}" if sp["spikes"]
           else f"{sp['minor']} smaller rise(s)")
 
@@ -715,7 +729,7 @@ def render(summary, day, ev, g_clear, out):
     words = {"irradiance": "sun came back", "non_irradiance": "not the sun (wind?)",
              "mixed": "mixed"}
     if len(spk) == 0:
-        none = "None today." if comp["usable_rows"] else "No data."
+        none = "None today." if sp["usable_rows"] else "No data."
         fig.text(L, yl - 0.018, none + (f" {sp['minor']} smaller rise(s) of 2-3 °C."
                                         if sp["minor"] else ""), fontsize=8.5)
     for k, (_, e) in enumerate(spk.sort_values("size_C", ascending=False).head(5).iterrows()):
@@ -746,9 +760,9 @@ def render(summary, day, ev, g_clear, out):
                  fontsize=7.5, color=MUTED)
 
     # footer
-    energy = (f"Energy into the charge controller {num['energy_Wh']:.0f} Wh, "
+    energy = (f"Energy into the charge controller {_at_least(num, 'power', '≥ ')}{num['energy_Wh']:.0f} Wh, "
               if num["energy_Wh"] is not None else "")
-    sun = (f"sun {num['irradiation_kWh_m2']:.2f} kWh/m². "
+    sun = (f"sun {_at_least(num, 'sun', '≥ ')}{num['irradiation_kWh_m2']:.2f} kWh/m². "
            if num["irradiation_kWh_m2"] is not None else "")
     foot = (f"{energy}{sun}Campaign so far: {camp['days']} day(s), "
             f"{camp['mean_completeness']:.0%} complete on average, {camp['spikes']} spike(s) "
@@ -770,8 +784,8 @@ def render(summary, day, ev, g_clear, out):
 
 # --- Telegram ------------------------------------------------------------------------------
 
-def telegram_text(summary, label="PV rig", today=None):
-    """The short message. `today` (local date string) adds a line when the data is old."""
+def telegram_text(summary, label="PV rig", due=None):
+    """The short message. `due` (due_day) adds a line when the data is older than that day."""
     comp, num, sp = summary["completeness"], summary["numbers"], summary["spikes"]
     mark = {"GOOD": "OK"}.get(summary["verdict"], summary["verdict"])
     lines = []
@@ -792,11 +806,13 @@ def telegram_text(summary, label="PV rig", today=None):
     else:
         lines.append("Sensors: all checks passed")
     if num["g_peak_Wm2"] is not None:
-        lines.append(f"Sun: peak {num['g_peak_Wm2']:.0f} W/m2, "
-                     f"{num['irradiation_kWh_m2']:.2f} kWh/m2")
+        least = _at_least(num, "sun", "at least ")
+        lines.append(f"Sun: peak {least}{num['g_peak_Wm2']:.0f} W/m2, "
+                     f"{least}{num['irradiation_kWh_m2']:.2f} kWh/m2")
     if num["t_mod_max_C"] is not None:
         air = f" (air {num['t_air_then_C']:.1f})" if num["t_air_then_C"] is not None else ""
-        lines.append(f"Module: max {num['t_mod_max_C']:.1f} degC at {num['t_mod_max_at']}{air}")
+        lines.append(f"Module: max {_at_least(num, 't_mod', 'at least ')}{num['t_mod_max_C']:.1f} degC "
+                     f"at {num['t_mod_max_at']}{air}")
         hot, lost = _time_hot(num, "at least ")
         lines.append(f"Module above {T_HOT_C:.0f} degC: {hot}" + (f" ({lost})" if lost else ""))
     else:
@@ -806,7 +822,7 @@ def telegram_text(summary, label="PV rig", today=None):
         lines.append(f"Spikes: {sp['spikes']} ({c.get('irradiance', 0)} sun returning, "
                      f"{sp['spikes'] - c.get('irradiance', 0)} other), largest "
                      f"{sp['largest_C']:.1f} degC at {sp['largest_at']}")
-    elif comp["usable_rows"]:
+    elif sp["usable_rows"]:
         lines.append(f"Spikes: none ({sp['minor']} smaller rises)")
     else:
         lines.append("Spikes: no data")
@@ -814,8 +830,8 @@ def telegram_text(summary, label="PV rig", today=None):
         lines.append(_detector_words(summary["detector"]))
     camp = summary["campaign"]
     lines.append(f"Campaign: day {camp['days']}, {camp['spikes']} spikes so far")
-    if today and summary["date"] < today and not summary["test_note"]:
-        lines.append(f"NOTE: the newest data is from {summary['date']}, not today ({today}). "
+    if due and summary["date"] < due and not summary["test_note"]:
+        lines.append(f"NOTE: the newest data is from {summary['date']}, not from {due}. "
                      "Copy the SD card or check the logger.")
     return "\n".join(lines)
 
@@ -851,7 +867,7 @@ def send_document(client, path, caption=""):
     return body.get("result")
 
 
-def send(summary, pdf, out_dir, config_path=None, resend=False, client=None, today=None,
+def send(summary, pdf, out_dir, config_path=None, resend=False, client=None, due=None,
          log=print):
     """Send the message and the PDF once per day of data, and once more if the first went out
     while the day was still running. Returns True if sent."""
@@ -871,7 +887,7 @@ def send(summary, pdf, out_dir, config_path=None, resend=False, client=None, tod
         label = cfg.label
     else:
         label = "PV rig"
-    text = telegram_text(summary, label, today)
+    text = telegram_text(summary, label, due)
     client.send(text)
     send_document(client, pdf, f"{label} daily report {summary['date']}")
     marker.write_text(json.dumps({"date": summary["date"], "sent_wall":
@@ -907,7 +923,7 @@ def run(data=None, db=None, date=None, out="out/daily", telegram=False, allow_te
     summary, day, ev, g_clear = build_summary(df, date, source, test_note, now_local, notes)
     folder = pathlib.Path(out) / summary["date"]
     pdf, png = render(summary, day, ev, g_clear, folder)
-    text = telegram_text(summary, today=f"{now_local:%Y-%m-%d}")
+    text = telegram_text(summary, due=due_day(now_local))
     (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     (folder / "telegram.txt").write_text(text + "\n", encoding="utf-8")
     ev.to_csv(folder / "spikes.csv", index=False)
@@ -916,8 +932,7 @@ def run(data=None, db=None, date=None, out="out/daily", telegram=False, allow_te
     if telegram:
         if test_note and not allow_test:
             log("not sent: this is test data (add --allow-test to send it labelled TEST)")
-        elif send(summary, pdf, folder, config_path, resend, client,
-                  f"{now_local:%Y-%m-%d}", log):
+        elif send(summary, pdf, folder, config_path, resend, client, due_day(now_local), log):
             log("sent to Telegram")
     return summary, folder
 

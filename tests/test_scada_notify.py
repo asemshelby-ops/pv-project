@@ -465,46 +465,54 @@ def test_heartbeat_at_8_makkah_once_a_day_with_the_numbers(db, tg):
 
 
 def test_the_heartbeats_module_temperature_is_the_tiles(db):
-    """A probe the logger flags does not count, as in model.t_module. Rows an hour apart: the
-    minutes before a flag are the next test's."""
+    """A probe the logger marks does not count, as in model.t_module. One row a day, at noon."""
     flag = {name: 1 << bit for name, bit in PROBE_FLAG_BITS.items()}
     rows = [{"T3": 20.0, "probe_flag": flag["T3_STUCK"]},
             {"T1": 90.0, "T5": None, "probe_flag": flag["T1_DEV"]},
             {"T2": 44.0, "probe_flag": None},
             {"T4": 80.0, "probe_flag": flag["T4_DEV"] | flag["T4_STUCK"]},
             {**dict.fromkeys(("T1", "T2", "T3", "T4", "T5")), "probe_flag": 0}]
-    t0 = calendar.timegm((2026, 11, 15, 5, 0, 0))
-    feed(db, [{**r, "t_utc": t0 + 3600 * k} for k, r in enumerate(rows)], t0)
+    t0 = calendar.timegm((2026, 11, 15, 9, 0, 0))
+    feed(db, [{**r, "t_utc": t0 + 86400 * k} for k, r in enumerate(rows)], t0)
     with closing(historian.connect(db)) as conn:
         for k, r in enumerate(rows):
-            got = notify.max_module_temp(conn, t0 + 3600 * k, t0 + 3600 * k + 1)[0]
+            got = notify.max_module_temp(conn, notify.local_day(t0) + k)[0]
             full = {**{s: 40.0 for s in ("T1", "T2", "T3", "T4", "T5")}, **r}
             assert got == pytest.approx(model.t_module(full)), r
 
 
 def test_the_heartbeats_maximum_is_the_reports(db):
-    """Random probes that fail, drop out and get flagged: the same maximum, at the same row, as
-    analysis/ingest.py module_temp, which also leaves out the minutes before a flag."""
-    rng = np.random.default_rng(4)
-    n, t0, flag = 600, calendar.timegm((2026, 11, 15, 5, 0, 0)), np.zeros(600, dtype=int)
-    t = {s: np.round((40 + 10 * np.sin(np.arange(n) / 90) + rng.normal(0, 1, n)) * 16) / 16
-         for s in BACK_SENSORS}
-    for s in ("T1", "T2", "T2", "T4"):
-        k, late, end = rng.integers(0, 500), rng.integers(20, 40), rng.integers(60, 100)
-        t[s][k:k + end] = rng.choice([25.0, 90.0])
-        flag[k + late:k + end] |= 1 << PROBE_FLAG_BITS[f"{s}_{rng.choice(['DEV', 'STUCK'])}"]
-        t[s][rng.integers(0, n, 30)] = np.nan
-    df = pd.DataFrame({**t, "probe_flag": flag, "t": t0 + 60 * np.arange(n)})     # one row a minute
+    """Random days of probes that fail, drop out and get marked, by day and by night: the same
+    maximum, at the same row, as analysis/ingest.py module_temp, also of a day that still runs."""
+    rng, days, n = np.random.default_rng(4), 12, 1440                           # one row a minute
+    t0 = calendar.timegm((2026, 11, 14, 21, 0, 0))                              # 00:00 Makkah
+    k = np.arange(days * n)
+    t = {s: np.round((40 + 10 * np.sin(k / 230) + rng.normal(0, 0.5, days * n)) * 16) / 16 for s in BACK_SENSORS}
+    flag = np.zeros(days * n, dtype=int)
+    for d in range(days):
+        for s in rng.choice(BACK_SENSORS, d % 6, replace=False):                # 0 to 5 bad probes a day
+            a, m = d * n + rng.integers(0, n - 200), rng.integers(80, 200)      # 120 rows are PROBE_OFF_S
+            t[s][a:a + m] = rng.choice([20.0, 90.0])
+            flag[a + 60:a + m] |= 1 << PROBE_FLAG_BITS[f"{s}_{rng.choice(['DEV', 'STUCK'])}"]
+            t[s][rng.integers(0, days * n, 100)] = np.nan
+    df = pd.DataFrame({**t, "probe_flag": flag, "t": t0 + 60 * k})
     df["t_utc"] = pd.to_datetime(df["t"], unit="s", utc=True)
+    local = df["t_utc"].dt.tz_convert("Asia/Riyadh")
+    df["date"], df["time"] = local.dt.strftime("%Y-%m-%d"), local.dt.strftime("%H:%M:%S")
     feed(db, [{"t_utc": int(r.t), "probe_flag": int(r.probe_flag),
                **{s: None if np.isnan(getattr(r, s)) else getattr(r, s) for s in BACK_SENSORS}}
               for r in df.itertuples()], t0)
-    tm = ingest.module_temp(df)
-    assert tm.max() < df[BACK_SENSORS].where(ingest.good_probes(df)).mean(axis=1).max()
+    n_out = set()
     with closing(historian.connect(db)) as conn:
-        for a, b in ((0, n), (0, 200), (150, 400), (333, 340)):
-            top, at = notify.max_module_temp(conn, int(df["t"][a]), int(df["t"][a]) + 60 * (b - a))
-            assert top == pytest.approx(tm[a:b].max()) and at == df["t"][tm[a:b].idxmax()]
+        for d in range(days):
+            for end in (n, 500, 950):                                           # 24:00, 08:20, 15:50
+                rows = df[d * n:d * n + end]
+                tm = ingest.module_temp(rows)
+                top, at = notify.max_module_temp(conn, notify.local_day(t0) + d,
+                                                 None if end == n else int(rows["t"].iloc[-1]) + 1)
+                assert top == pytest.approx(tm.max()) and at == df["t"][tm.idxmax()], (d, end)
+                n_out.add(int((~ingest.counted_probes(rows)).all().sum()))
+    assert n_out == {0, 1, 2}
 
 
 def test_a_heartbeat_missed_while_the_scada_was_down_is_sent_late_at_restart(db, tg):

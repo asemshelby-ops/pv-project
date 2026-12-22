@@ -188,8 +188,8 @@ def test_the_daily_report_counts_degraded_and_stopped_rows(folder, df, tmp_path)
     assert summary["detector"]["degraded_rows"] == 60
     assert summary["detector"]["probe_stopped_rows"] == 20
     check = {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]
-    assert check["status"] in (dr.CHECK, dr.BAD)
-    assert check["note"]
+    assert check["status"] == dr.CHECK
+    assert check["note"] == "spike detectors short of sensors for 13 min"
     text = dr.telegram_text(summary)
     assert "Spike detectors: 10 min on only 3-4 good back sensors, 3 min off (fewer than 3 good)" in text
     pdf, png = dr.render(summary, day, ev, g_clear, tmp_path)

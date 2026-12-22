@@ -17,7 +17,8 @@ Writes four tables, all in LOCAL Makkah time (UTC+3), ISO dates, '.' as decimal 
 The `date` column links every table to daily_summary (docs/powerbi.md).
 
 Nothing is computed here that the paper pipeline does not compute: the spikes come from
-analysis.events.label (offline reference labels, NOT what the board saw), the sweep
+analysis.events.label (offline reference labels, NOT what the board saw; as in the daily report,
+without a back sensor that was far from the others that day: ingest.report_rows), the sweep
 parameters from analysis.gamma.sweep_parameters. The alarm times are the ones the ESP32
 LOGGED in its `alarm` column; nothing is re-run.
 """
@@ -156,7 +157,7 @@ def run(data, out="out/powerbi", source="logger", log=print):
     data, out = pathlib.Path(data), pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     df = ingest.read_logger(data)
-    frame = ingest.detector_frame(df)
+    frame = ingest.detector_frame(ingest.report_rows(df))
     excluded = tests = None
     if (data / "markers.csv").exists():
         m, _ = ingest.read_markers(data / "markers.csv")
