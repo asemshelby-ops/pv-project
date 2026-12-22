@@ -47,7 +47,7 @@ If two files disagree, trust the code, then `docs/STATUS.md` §2, and say so in 
 | Only documents, comments or wording | Nothing |
 | Code | `python tests/changed.py` once, after your last edit. It runs the tests that use what this branch changed. For a follow-up, use the `--since` it printed: that leaves out what already passed |
 | Firmware | The same, plus the build it names, such as `python firmware/build_all.py logger` |
-| End of a long code job, or before a merge or pull request | `python tests/changed.py --full` once; all builds once if firmware changed |
+| End of a long code job, or before a merge or pull request | `python tests/changed.py --full` once, instead of the run above; all builds once if firmware changed |
 | Pump safety, data loss, the CSV format, a bug that is hard to reproduce | As much as you need; say why. For pump safety, also give the diff to a new agent that hasn't seen the work and ask how the pump could still run when it must not |
 
 - Don't re-run a check that passed unless something it covers has changed since.
@@ -81,8 +81,11 @@ everything else as it was.
   "the system saves x %".
 - Keep the tags [EST], [ASSUMPTION], [SIM] and [MEASURED]. Pump limits stay [ASSUMPTION] until the bucket
   test.
-- TEST sets are locked: `--unlock-test` needs a yes for that one run. Committed and pre-registered results
-  are never overwritten; a re-run goes to a new folder and both are reported.
+- TEST sets are locked. A command that scores TEST days (`dl.score_all --unlock-test`,
+  `analysis.jeddah_transfer test`, `analysis.sandia_real_train --stage eval` or another Sandia scoring run)
+  needs a yes for that one run, and the yes names the set. If the set was scored before, quote the committed
+  number; never use `--force`. Committed and pre-registered results are never overwritten: a re-run goes to a
+  new folder and both are reported.
 - Say "new" only "to the authors' knowledge", next to the closest published work.
 
 ## Files and secrets
@@ -91,9 +94,12 @@ everything else as it was.
   `data/external/` or `out/`.
 - Never open or print `scada/telegram.local.json`, `scada/influx.local.json` or
   `firmware/logger/pv_secrets.h`.
+- `daily-report.bat`, and `scada.run` on live data, send to Telegram by themselves once
+  `scada/telegram.local.json` exists. To look at your own work, run `python -m analysis.daily_report --data
+  <folder>` without `--telegram`, and `scada.run` with `--no-telegram`.
 - `git fetch`, then a branch from `origin/main`; one writer per branch. Commit as you go. When the job is
-  done, read the whole diff once for secrets and personal details, then push the branch. Ask before outdoor
-  results go public, and open a pull request only when asked.
+  done, read every commit once (`git log -p origin/main..HEAD`) for secrets and personal details, then push
+  the branch. Ask before outdoor results go public, and open a pull request only when asked.
 - On the Windows laptop, Python is `.venv/Scripts/python.exe`; set `PYTHONIOENCODING=utf-8` when the
   output has symbols. Pin new packages in both `requirements.txt` and `requirements-lock.txt`.
 

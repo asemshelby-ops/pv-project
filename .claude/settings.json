@@ -9,13 +9,19 @@
       "Bash(gh pr merge *)",
       "Bash(arduino-cli upload *)",
       "Bash(arduino-cli * --upload *)",
+      "Bash(*export.replay*--port*)",
       "Bash(* --unlock-test*)",
+      "Bash(*jeddah_transfer test*)",
+      "Bash(*sandia_real_train *--stage eval*)",
       "PowerShell(git push *main)",
       "PowerShell(git push *main *)",
       "PowerShell(gh pr merge *)",
       "PowerShell(arduino-cli upload *)",
       "PowerShell(arduino-cli * --upload *)",
-      "PowerShell(* --unlock-test*)"
+      "PowerShell(*export.replay*--port*)",
+      "PowerShell(* --unlock-test*)",
+      "PowerShell(*jeddah_transfer test*)",
+      "PowerShell(*sandia_real_train *--stage eval*)"
     ]
   }
 }

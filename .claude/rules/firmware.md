@@ -9,7 +9,10 @@ paths:
 
 - The pump fails to OFF: a fault, a reboot, a low tank or a lost current reading must never start it or keep
   it running. Never remove, delay or loosen a protection, its limit or its latch (a trip waits for
-  `PUMP RESET`) unless you were asked for that one by name; then report the old and the new value.
+  `PUMP RESET`) unless you were asked for that one by name. Even then, first find which trip fires
+  (`/pump_log.csv`, or `TRIP:` on Serial) and compare the new limit with the pump's listed 0.5–0.7 A and its
+  2 A fuse. If another trip fires, or the new limit is above the fuse, leave it, say why, and fix the real
+  cause. Otherwise report the old value, the new value and what no longer trips.
 - `firmware/libraries/PvDaq/src/pv_config.h` holds every pin and switch. Change it together with
   `firmware/PINMAP.md`. Never use GPIO 0, 2, 5, 12, 15, 6–11 or 16–17; 34–39 are input only; 14 and 33 are
   reserved and held LOW at boot.

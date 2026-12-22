@@ -3,7 +3,7 @@
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
 ## 2026-12-22 — Shorter working rules and faster checks (`claude-workflow`)
-- `CLAUDE.md` holds only the working rules (109 lines, was 346). The physics, hardware and simulation numbers moved
+- `CLAUDE.md` holds only the working rules (115 lines, was 346). The physics, hardware and simulation numbers moved
   to `docs/design-basis.md`. Rules for firmware and for scoring load only with those files (`.claude/rules/`).
   `AGENTS.md` gives Antigravity the same rules; until now it read none of them.
 - One session takes a whole job: the step workflow and the "For MAIN" summaries are dropped (STATUS §1).
@@ -15,8 +15,9 @@ Short log, newest first. One short entry per finished job. Older details live in
   8 min 46 s before, 4 min 37 s and 3 min 17 s in two runs after, same results (929 passed, 3 skipped, 1 known failure).
 - Replayed on the last 157 commits, `changed.py` would have run 20 % of the test time of the whole suite.
 - New reviewer agent `.claude/agents/fresh-eyes.md` for anything people will see.
-- `.claude/settings.json`: Claude Code asks before a push to `main`, a flash of the board, or `--unlock-test`.
-- Two fresh reviewers and three trial jobs tried the rules. Found on the way: a reboot clears a pump trip
+- `.claude/settings.json`: Claude Code asks before a push to `main`, a flash of the board, or a run that scores
+  TEST days.
+- Four fresh reviewers and three trial jobs tried the rules. Found on the way: a reboot clears a pump trip
   (docs/known-issues.md).
 
 ## 2026-12-21 — Logger RTC clock handling fixes H2(a)–(d) (`h2-rtc-clock`, from main `ce94139`)
