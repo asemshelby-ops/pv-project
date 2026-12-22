@@ -6,12 +6,14 @@ import json
 import pathlib
 import threading
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from analysis import daily_report as dr
 from analysis import fake_logger
 from data import synth
+from data.schema import BACK_SENSORS, PROBE_FLAG_BITS
 from scada import historian, notify
 from scada import ingest as scada_ingest
 from scada import run as scada_run
@@ -91,6 +93,54 @@ def test_spikes_come_from_the_papers_labelling(tables):
     ref = events.label(ingest.detector_frame(day))
     assert sp["spikes"] == int(((ref["class"] == "spike") & ref["valid"]).sum()) >= 1
     assert sum(sp["by_cause"].values()) == sp["spikes"]
+
+
+def hot_day(tables):
+    """The clean day with the module at 62 degC for 2 h 35 min from 11:00, after an hour at
+    exactly 60, which is not above 60."""
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    df.loc[(df["time"] >= "10:00:00") & (df["time"] < "11:00:00"), BACK_SENSORS] = 60.0
+    df.loc[(df["time"] >= "11:00:00") & (df["time"] < "13:35:00"), BACK_SENSORS] = 62.0
+    return df
+
+
+def time_above_60(df, out, monkeypatch):
+    """(value and small print of the page's tile, line of the message, numbers) of `df`."""
+    tiles = {}
+    monkeypatch.setattr(dr, "_tile", lambda fig, x, y, w, h, label, value, sub="", colour=None:
+                        tiles.update({label: (value, sub)}))
+    s, *rest = dr.build_summary(df, CLEAN)
+    dr.render(s, *rest, out)
+    line, = [x for x in dr.telegram_text(s).splitlines() if x.startswith("Module above")]
+    return tiles["Module above 60 °C"], line, s["numbers"]
+
+
+def test_the_time_above_60_is_the_same_on_the_page_and_in_the_message(tables, tmp_path,
+                                                                      monkeypatch):
+    tile, line, num = time_above_60(hot_day(tables), tmp_path, monkeypatch)
+    assert num["t_mod_hot_s"] == (2 * 60 + 35) * 60
+    assert tile == ("2 h 35 min", "mean of T1-T5")
+    assert line == "Module above 60 degC: 2 h 35 min"
+    assert (dr._dur(0), dr._dur(20)) == ("0 min", "under 1 min")   # a short time is not "0"
+
+
+def test_with_readings_missing_the_time_above_60_is_given_as_a_minimum(tables, tmp_path,
+                                                                       monkeypatch):
+    df = hot_day(tables)
+    df.loc[(df["time"] >= "12:00:00") & (df["time"] < "12:10:00"), BACK_SENSORS] = np.nan
+    df = df[(df["time"] < "11:05:00") | (df["time"] >= "11:40:00")]       # and a 35-min gap
+    tile, line, num = time_above_60(df, tmp_path, monkeypatch)
+    assert (num["t_mod_hot_s"], num["t_mod_missing_s"]) == (110 * 60, 45 * 60)
+    assert tile == ("≥ 1 h 50 min", "45 min not measured")
+    assert line == "Module above 60 degC: at least 1 h 50 min (45 min not measured)"
+
+
+def test_a_flagged_probe_moves_neither_the_maximum_nor_the_time_above_60(tables, tmp_path,
+                                                                         monkeypatch):
+    df = hot_day(tables)
+    df["T3"], df["probe_flag"] = 41.25, 1 << PROBE_FLAG_BITS["T3_STUCK"]
+    _, line, num = time_above_60(df, tmp_path, monkeypatch)
+    assert num["t_mod_max_C"] == 62.0 and line == "Module above 60 degC: 2 h 35 min"
 
 
 def test_campaign_totals_grow_with_the_days(tables):

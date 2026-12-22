@@ -11,8 +11,9 @@ historian (scada/historian.py, opened READ-ONLY). The historian holds fewer colu
 so the checks on what it lacks say "not recorded".
 
 Output in <out>/<date>/ (default out/daily):
-  NASIM_daily_<date>.pdf / .png   one A4 page: verdict, completeness and gaps, sensor checks,
-                                  irradiance / temperature / power plots, thermal spikes
+  NASIM_daily_<date>.pdf / .png   one A4 page: verdict, completeness and gaps, hottest module
+                                  and its time above 60 degC, sensor checks, irradiance /
+                                  temperature / power plots, thermal spikes
   summary.json                    every number of the page
   telegram.txt                    the text that is (or would be) sent
 
@@ -76,6 +77,9 @@ BAT_CHECK_V, BAT_BAD_V = 11.8, 11.0         # 12 V AGM battery that also feeds t
 T_ENCL_CHECK_C, T_ENCL_BAD_C = 60.0, 70.0   # logger box
 CYCLE_CHECK_MS = 8000                       # one row should take well under the 10 s period
 
+T_HOT_C = 60.0                              # the report says how long the module was above this
+                                            # (Asim, 2026-12-22); not a limit, sets no colour
+
 OK, CHECK, BAD, NA = "ok", "check", "bad", "na"
 RANK = {NA: 0, OK: 0, CHECK: 1, BAD: 2}
 VERDICT = {0: "GOOD", 1: "CHECK", 2: "PROBLEM"}
@@ -134,9 +138,11 @@ def _hm(t):
     return pd.Timestamp(t).strftime("%H:%M")
 
 
-def _dur(seconds):
+def _dur(seconds, h_from=120):
     m = int(round(seconds / 60.0))
-    return f"{m} min" if m < 120 else f"{m // 60} h {m % 60:02d} min"
+    if m == 0 and seconds > 0:
+        return "under 1 min"
+    return f"{m} min" if m < h_from else f"{m // 60} h {m % 60:02d} min"
 
 
 def completeness(day, date, now_local=None):
@@ -408,16 +414,26 @@ def spikes(day):
     return ev, summary
 
 
-def day_numbers(day):
-    """Headline numbers of the day."""
+def module_temp(rows):
+    """Module temperature of each row: the mean of its good back sensors, the rule of the
+    SCADA tile (scada/model.py t_module). A probe the logger flags does not count."""
+    return rows[BACK_SENSORS].where(ingest.good_probes(rows)).mean(axis=1)
+
+
+def day_numbers(day, expected):
+    """Headline numbers of the day. `expected`: rows the day window should have so far; the
+    time above T_HOT_C is DT_S per row, and what was not measured is given beside it."""
     w = _window(day)
     out = {"t_mod_max_C": None, "t_mod_max_at": None, "t_air_then_C": None,
+           "t_mod_hot_s": None, "t_mod_missing_s": None,
            "g_peak_Wm2": None, "irradiation_kWh_m2": None, "energy_Wh": None,
            "p_max_W": None}
-    tm = w[BACK_SENSORS].mean(axis=1)
+    tm = module_temp(w)
     if tm.notna().any():
         k = tm.idxmax()
-        out.update(t_mod_max_C=float(tm[k]), t_mod_max_at=_hm(w.loc[k, "t_local"]))
+        out.update(t_mod_max_C=float(tm[k]), t_mod_max_at=_hm(w.loc[k, "t_local"]),
+                   t_mod_hot_s=float((tm > T_HOT_C).sum() * config.DT_S),
+                   t_mod_missing_s=float((expected - tm.notna().sum()) * config.DT_S))
         if pd.notna(w.loc[k, "T_ambient"]):
             out["t_air_then_C"] = float(w.loc[k, "T_ambient"])
     if w["irradiance"].notna().any():
@@ -427,6 +443,17 @@ def day_numbers(day):
         out["p_max_W"] = float(w["power"].max())
         out["energy_Wh"] = float(w["power"].sum() * config.DT_S / 3600.0)
     return out
+
+
+def _time_hot(num, at_least):
+    """(time above T_HOT_C, time not measured) in words, for the page and the message. With
+    GAP_LIST_S or more not measured the first is a minimum and gets `at_least` in front."""
+    hot, lost = num["t_mod_hot_s"], num["t_mod_missing_s"]
+    if hot is None:
+        return "no data", ""
+    if lost < GAP_LIST_S:
+        return _dur(hot, 60), ""
+    return (at_least if hot >= 60 else "") + _dur(hot, 60), f"{_dur(lost)} not measured"
 
 
 def campaign(df, date):
@@ -465,7 +492,7 @@ def build_summary(df, date=None, source="", test_note=None, now_local=None, note
                 if c["status"] in (CHECK, BAD)]
     summary = {"date": date, "source": source, "test_note": test_note,
                "verdict": VERDICT[level], "reasons": reasons, "completeness": comp,
-               "checks": checks, "numbers": day_numbers(day), "spikes": sp,
+               "checks": checks, "numbers": day_numbers(day, comp["expected"]), "spikes": sp,
                "detector": detector_rows(day),
                "campaign": campaign(df, date), "notes": list(notes),
                "limits": "screening limits [ASSUMPTION], see analysis/daily_report.py"}
@@ -546,22 +573,25 @@ def render(summary, day, ev, g_clear, out):
     fig.text(L, 0.905, _wrap(why, 125), fontsize=8.5, va="top")
 
     # tiles
-    y, h, gap = 0.805, 0.065, 0.012
-    tw = (W - 3 * gap) / 4
-    _tile(fig, L, y, tw, h, "Data received (06:00-18:00)", f"{comp['share']:.1%}",
+    y, h, gap = 0.805, 0.065, 0.010
+    tw = (0.194, 0.148, 0.139, 0.168, 0.171)        # each as wide as its words need
+    x = [L + sum(tw[:k]) + k * gap for k in range(5)]
+    _tile(fig, x[0], y, tw[0], h, "Data received (06:00-18:00)", f"{comp['share']:.1%}",
           f"{comp['rows']} of {comp['expected']} rows"
           + (" so far" if comp["running"] else ""), STATUS_COLOUR[comp["status"]])
-    _tile(fig, L + (tw + gap), y, tw, h, "Longest gap",
+    _tile(fig, x[1], y, tw[1], h, "Longest gap",
           _dur(comp["longest_gap_s"]) if comp["gaps"] else "none",
           f"{len(comp['gaps'])} gap(s), {comp['restarts']} restart(s)",
           STATUS_COLOUR[CHECK] if comp["longest_gap_s"] >= GAP_CHECK_S else INK)
-    _tile(fig, L + 2 * (tw + gap), y, tw, h, "Hottest module",
+    _tile(fig, x[2], y, tw[2], h, "Hottest module",
           f"{num['t_mod_max_C']:.1f} °C" if num["t_mod_max_C"] is not None else "no data",
           (f"at {num['t_mod_max_at']}" + (f", air {num['t_air_then_C']:.1f} °C"
                                           if num["t_air_then_C"] is not None else ""))
           if num["t_mod_max_C"] is not None else "")
+    hot, lost = _time_hot(num, "≥ ")
+    _tile(fig, x[3], y, tw[3], h, f"Module above {T_HOT_C:.0f} °C", hot, lost or "mean of T1-T5")
     cause = sp["by_cause"]
-    _tile(fig, L + 3 * (tw + gap), y, tw, h, "Spikes (≥ 3 °C in 10 min)",
+    _tile(fig, x[4], y, tw[4], h, "Spikes (≥ 3 °C in 10 min)",
           str(sp["spikes"]),
           (f"largest {sp['largest_C']:.1f} °C at {sp['largest_at']}" if sp["spikes"]
            else f"{sp['minor']} smaller rise(s)"))
@@ -586,7 +616,7 @@ def render(summary, day, ev, g_clear, out):
     a_g.set_ylim(bottom=0)
     a_g.legend(loc="lower right", bbox_to_anchor=(1.0, 0.98), frameon=False, fontsize=7.5,
                ncol=2, borderaxespad=0)
-    tm = day[BACK_SENSORS].mean(axis=1)
+    tm = module_temp(day)
     a_t.fill_between(t, day[BACK_SENSORS].min(axis=1), day[BACK_SENSORS].max(axis=1),
                      color=BLUE, alpha=0.22, lw=0, label="T1-T5 range")
     a_t.plot(t, tm, color=BLUE, lw=1.0, label="module (mean)")
@@ -733,6 +763,8 @@ def telegram_text(summary, label="PV rig", today=None):
     if num["t_mod_max_C"] is not None:
         air = f" (air {num['t_air_then_C']:.1f})" if num["t_air_then_C"] is not None else ""
         lines.append(f"Module: max {num['t_mod_max_C']:.1f} degC at {num['t_mod_max_at']}{air}")
+        hot, lost = _time_hot(num, "at least ")
+        lines.append(f"Module above {T_HOT_C:.0f} degC: {hot}" + (f" ({lost})" if lost else ""))
     if sp["spikes"]:
         c = sp["by_cause"]
         lines.append(f"Spikes: {sp['spikes']} ({c.get('irradiance', 0)} sun returning, "
