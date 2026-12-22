@@ -387,6 +387,30 @@ def test_no_flow_ends_the_event_and_latches_until_pump_reset(lib):
     assert c.alarm(11 * MIN)[0] == clib.STARTED
 
 
+def test_water_that_runs_out_later_in_the_event_is_a_no_flow_stop_too(lib):
+    c = clib.Controller([50, 100], seed=1, lockout_min=0)
+    c.alarm(0, flow_pulses=500)
+    t, pulses, done = 0, 500, None
+    while done is None:
+        t += 100
+        if t <= 20000 or t == 30000:                            # one drop at 30 s starts the 15 s again
+            pulses += 3
+        done = c.service(t, True, flow_pulses=pulses)
+    assert clib.END[done.end] == "no_flow" and t == 45000 and c.C.flow_fault
+
+
+def test_a_no_flow_stop_from_before_a_reset_still_blocks(lib):
+    import ctypes
+    c = clib.Controller([50, 100], seed=1, lockout_min=0)
+    lib.ctrl_restore_fault(ctypes.byref(c.C), 1)
+    r, s = c.alarm(0)
+    assert r == clib.SKIPPED and clib.SKIP[s.skip] == "flow"
+    c.clear_fault()                                             # PUMP RESET
+    assert c.alarm(MIN)[0] == clib.STARTED
+    lib.ctrl_restore_fault(ctypes.byref(c.C), 0)
+    assert not c.C.flow_fault
+
+
 def test_arm_0_needs_no_flow_and_is_not_stopped_by_it(lib):
     c = _first_arm_zero(lib)
     c.alarm(0, flow_pulses=7)

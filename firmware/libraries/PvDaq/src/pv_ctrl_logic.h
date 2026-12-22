@@ -44,11 +44,12 @@
  *   irradiance  g >= g_min
  *   battery     bat_v >= bat_min_v (NaN = not known = no)
  *   pump        not tripped (the pump protection's latch, pv_pump_logic.c)
- *   flow        flow sensor readable and no no-flow stop since the last PUMP RESET
+ *   flow        flow sensor readable and no no-flow stop since the last PUMP RESET (a reset of
+ *               the board does not count: the stop is kept in flash)
  * The gates are checked BEFORE the arm is drawn and never look at it: arm 0 events pass the
  * same gates, count in the caps and start a lockout like every other arm, so skipping can
- * not favour one arm. During an event: a pump trip ends it (pump fault); no flow pulse after
- * flow_check_ms of spraying ends it (no flow, latched until PUMP RESET). The pump's own
+ * not favour one arm. During an event: a pump trip ends it (pump fault); no flow pulse during
+ * flow_check_ms of spraying, at the start or later (the water ran out), ends it (no flow, latched until PUMP RESET). The pump's own
  * protections always win: the controller never clears a trip, and the pump driver ignores
  * a request while tripped and clamps every duty.
  * MARKER: a button press in AUTO tags the next alarm (started or skipped) as a CONTROLLED
@@ -136,7 +137,7 @@ typedef struct {
   uint32_t max_spray_s_day;
   float max_l_day;             /* daily litre cap (L); <= 0 disables litre cap */
   float pulses_per_l;          /* FLOW_PULSES_PER_L; <= 0 = uncalibrated (litre cap inactive) */
-  uint32_t flow_check_ms;      /* spraying this long without one flow pulse = no flow */
+  uint32_t flow_check_ms;      /* spraying this long without a new flow pulse = no flow */
   uint32_t mark_valid_ms;      /* a marker press tags an alarm this long after it */
   uint32_t enable_washout;     /* 1 = return-to-trend lockout (Part 6); 0 = fixed lockout_s */
   uint32_t washout_min_s;      /* hard floor before next spray (s) */
@@ -198,6 +199,8 @@ typedef struct {
   uint32_t last_ms;            /* last ctrl_service() */
   uint32_t flow_fault;         /* a no-flow stop happened; cleared by ctrl_clear_fault */
   uint32_t flow_start;         /* flow pulses (running count) at the event start */
+  uint32_t flow_last;          /* ... at the last tick */
+  uint32_t still_ms;           /* the pump has run this long without a new pulse */
   uint32_t mark_pending;       /* a marker press waits for the next alarm */
   uint32_t mark_ms;
   double energy_j;             /* pump energy of the running event, J (integral of V*I dt) */
@@ -241,6 +244,9 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done);
 void ctrl_mark(ctrl_t *C, uint32_t now_ms);
 /* PUMP RESET: a person looked at the pump; the no-flow latch is cleared too. */
 void ctrl_clear_fault(ctrl_t *C);
+/* At boot, after ctrl_init: the no-flow latch as it was before the reset (kept with the pump's
+ * trip, pv_pump_logic.h pump_latch_*). */
+void ctrl_restore_fault(ctrl_t *C, int no_flow);
 /* Water guard helpers: UTC day rollover check, today's litres (0 on a new UTC day),
  * litre-cap active flag (1 iff pulses_per_l > 0 and max_l_day > 0), and tank refill reset. */
 void ctrl_sync_day(ctrl_t *C, uint32_t unix_s);

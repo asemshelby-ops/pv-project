@@ -3,7 +3,8 @@
  *
  * Once per UTC day inside [utc_min, utc_min + window_min) (default 06:00 UTC = 09:00 Makkah),
  * ONLY when CTRL mode is AUTO, no event is running, tank is not low, battery gate is OK, pump
- * is not faulted, and flow sensor answers: the caller runs the pump at 100 % for run_ms (2 s)
+ * is not faulted (a trip or a no-flow stop that waits for PUMP RESET counts as a fault), and
+ * flow sensor answers: the caller runs the pump at 100 % for run_ms (2 s)
  * through the existing pump driver (soft start + INA226 trips remain active).
  *
  * After settle_ms (soft start), INA226 current samples are recorded; at the end (or on trip),

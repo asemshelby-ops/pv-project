@@ -217,7 +217,8 @@ static void start_running(ctrl_t *C, const ctrl_in_t *in, uint32_t duration_ms, 
   C->active = 1;
   C->active_spray_ms = duration_ms;
   C->last_ms = in->now_ms;
-  C->flow_start = in->flow_pulses;
+  C->flow_start = C->flow_last = in->flow_pulses;
+  C->still_ms = 0;
   C->energy_j = 0.0;
   C->curr_as = 0.0;
   C->energy_n = 0;
@@ -330,6 +331,9 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
     }
   }
   C->ev.flow_pulses = t->flow_pulses - C->flow_start;  /* wrap-around safe */
+  if (t->flow_pulses != C->flow_last) C->still_ms = 0;
+  else if (t->pump_on) C->still_ms += dt;
+  C->flow_last = t->flow_pulses;
   C->last_ms = t->now_ms;
   if (C->ev.pct > 0 && t->pump_fault) {
     finish(C, CTRL_END_PUMP_FAULT, done);
@@ -340,9 +344,9 @@ int ctrl_service(ctrl_t *C, const ctrl_tick_t *t, ctrl_event_t *done) {
     return 1;
   }
   if (C->ev.pct > 0 && C->cfg.has_flow &&
-      (C->ev.sprayed_ms >= C->cfg.flow_check_ms ||
-       (t->now_ms - C->ev.start_ms >= C->cfg.flow_check_ms && C->ev.sprayed_ms == 0)) &&
-      t->flow_pulses == C->flow_start) {
+      (C->still_ms >= C->cfg.flow_check_ms ||   /* from the start, or the water ran out */
+       (t->now_ms - C->ev.start_ms >= C->cfg.flow_check_ms && C->ev.sprayed_ms == 0 &&
+        t->flow_pulses == C->flow_start))) {
     C->flow_fault = 1;  /* latched: no new event until PUMP RESET */
     finish(C, CTRL_END_NO_FLOW, done);
     return 1;
@@ -358,6 +362,8 @@ void ctrl_mark(ctrl_t *C, uint32_t now_ms) {
 }
 
 void ctrl_clear_fault(ctrl_t *C) { C->flow_fault = 0; }
+
+void ctrl_restore_fault(ctrl_t *C, int no_flow) { C->flow_fault = no_flow ? 1 : 0; }
 
 int ctrl_abort(ctrl_t *C, uint32_t now_ms, uint32_t why, ctrl_event_t *done) {
   if (!C->active) return 0;

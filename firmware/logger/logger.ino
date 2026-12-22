@@ -146,8 +146,8 @@ static const uint8_t T_ROM[PVLOG_N_T][8] = {
 // the chip resets and logging starts again by itself. 30 s = three row periods, and well
 // above the longest pass that is still normal: every sensor at its time-out (about 7 s
 // [EST], doc 13 section 2) + a failed card mount + the 1 s flush + the RTC edge (1.1 s).
-// [ASSUMPTION]; check on the bench (doc 13 section 9, step 4). A reset releases the pump
-// pin and its 10 kOhm gate pull-down switches the pump off.
+// [ASSUMPTION]; check on the bench (doc 13 section 9, step 4). This reset does not stop the
+// pump by itself (pv_pump.h, SAFE STATE); pvOutputsOff() at the start of setup() does.
 static const uint32_t LOOP_WDT_MS = 30000;
 static const uint32_t HEALTH_EVERY = 360;     // rows between two "health" events (1 h)
 // Button presses: one file, one format (BRINGUP.md step 9; Part 4 appends code,meaning).
@@ -197,6 +197,8 @@ PvIna226 pump_ina("INA226 pump", &hub, PAHUB_CH_PUMP);  // battery V every row (
 bool pump_ina_single_shot = false;  // the protection put the unit in single-shot mode
 PvPump pump(pump_ina);            // serviced only with ENABLE_PUMP 1
 bool pump_ran = false;            // the pump was on at some time since the last 10 s row
+pump_latch_t pump_latch = {};     // what must stop the pump after a reset, in flash (pv_pump_logic.h)
+bool ctrl_mode_saved = true;      // false: the flash still holds another mode
 PvFlow flow;                      // read only with HAS_FLOW 1
 const char *PUMP_HEADER =
     "date,time,uptime_ms,pump_duty,pump_V,pump_I,pump_P,pump_state,flow_pulses,flow_Lmin";
@@ -238,19 +240,47 @@ selftest_t selftest;              // daily 2 s pump self-test (pv_selftest_logic
 uint32_t selftest_last_seq = 0;   // tracks pump.readSeq for fresh INA226 samples
 bool tankLow() { return HAS_FLOAT && float_guard.tank_low != 0; }
 
-void saveSelfTest() {
-  nvs.putUChar("st_fault", selftest.fault ? 1 : 0);
-  nvs.putUInt("st_day", selftest.last_day);
+void saveSelfTest() { nvs.putUInt("st_day", selftest.last_day); }  // its fault: savePumpLatch
+
+// Something the pump depends on could not be saved: no start until the flash takes writes again
+// (pumpMayStart), then it is saved after all (ctrlLoop).
+void pumpNvsFailed() {
+  if (ENABLE_PUMP) pump_latch_written(&pump_latch, 0, 0, millis());
 }
 
 // The saved part of the controller goes to NVS whenever the logic changed it: at every event
 // start (the arm is used up BEFORE the pump runs) and end, and when the arms change.
 void saveCtrl() {
-  if (!ctrl.dirty) return;
+  if (!ctrl.dirty || pump_latch.failed) return;
   ctrl.dirty = 0;
-  if (nvs.putBytes("ctrl_state", &ctrl.s, sizeof(ctrl.s)) != sizeof(ctrl.s))
-    pvlog_event(&plog, "ctrl_nvs", "controller state NOT saved: a reboot may repeat an arm");
+  if (nvs.putBytes("ctrl_state", &ctrl.s, sizeof(ctrl.s)) == sizeof(ctrl.s)) return;
+  ctrl.dirty = ENABLE_PUMP;
+  pumpNvsFailed();
+  pvlog_event(&plog, "ctrl_nvs", "controller state NOT saved: a reboot may repeat an arm");
 }
+
+// The pump's stops, and whether it runs, go to NVS (key "pump_latch") the moment they change: a
+// reset at any time later finds them there. Read back, because a write that says OK is not proof.
+bool writePumpLatch(uint32_t record) {
+  const bool ok = nvs_ready && nvs.putUInt("pump_latch", record) == sizeof(record) &&
+                  nvs.getUInt("pump_latch", 0) == record;
+  pump_latch_written(&pump_latch, record, ok ? 1 : 0, millis());
+  return ok;
+}
+uint32_t pumpLatchNow(bool runs) {
+  return pump_latch_record(&pump_latch, pump.P.trip_reason,
+                           (ctrl.flow_fault ? PUMP_KEEP_NO_FLOW : 0) |
+                               (selftest.fault ? PUMP_KEEP_SELFTEST : 0) |
+                               (runs ? PUMP_KEEP_RUNNING : 0));
+}
+// On every pass of the pump. It logs nothing: it also runs while a row is being written
+// (pumpLoop reports a failed write).
+void savePumpLatch() {
+  const uint32_t record = pumpLatchNow(pump.P.d_req > 0.0f || pump.P.d > 0.0f);
+  if (pump_latch_due(&pump_latch, record, millis())) writePumpLatch(record);
+}
+// Before every start of the pump: "running" is in the flash, or the pump does not start.
+bool pumpMayStart() { return !pump_latch.failed && writePumpLatch(pumpLatchNow(true)); }
 
 void ctrlDesignEvent(const char *why) {
   char text[120];
@@ -299,9 +329,22 @@ void background() {
   pollMarker();
   if (ENABLE_PUMP) {
     pump.service();
+    savePumpLatch();
     pump_ran |= pump.P.d > 0.0f;
     pump_ina_single_shot |= pump.P.d > 0.0f;
   }
+}
+
+// Right before and after a card write, which can block for seconds. A trip needs PUMP_I_TRIP_N readings
+// in a row (~35 ms each) and one background() takes at most one: while the pump runs, stay for a whole
+// reading, and after a bad one until it has tripped or read well again.
+void protectPump() {
+  const uint32_t t0 = millis();
+  uint32_t waited = 0;
+  do {
+    background();
+    waited = millis() - t0;
+  } while (ENABLE_PUMP && pump.P.d > 0.0f && waited < (pump.P.over_n || pump.P.fail_n ? 200u : 40u));
 }
 
 // bat_V: bus voltage of the pump INA226 (battery + line). While the pump runs the protection
@@ -411,9 +454,9 @@ const pvlog_io_t PIO = {nullptr,    ioMillis,   ioBegin,     ioDetail, ioRtcRead
 int sioMount(void *) { return sd.begin(); }  // mounts only; two attempts 100 ms apart
 int32_t sioSize(void *, const char *path) { return sd.fileSize(path); }
 int sioAppend(void *, const char *path, const char *data, int n) {
-  background();
+  protectPump();
   const int r = sd.appendBytes(path, data, (size_t)n);
-  background();
+  protectPump();
   return r;
 }
 int sioTail(void *, const char *path, char *buf, int n) { return sd.tail(path, buf, (size_t)n); }
@@ -624,13 +667,15 @@ void sample(uint32_t n) {
   }
   if (ENABLE_PUMP && ENABLE_PUMP_SELFTEST && !ctrl.active && !selftest.active) {
     if (selftest_maybe_start(&selftest, ctrl_mode, ctrl.active ? 1 : 0, row.have_time,
-                             row.unix_s, tankLow() ? 1 : 0, row.bat_v, pumpFault() ? 1 : 0,
+                             row.unix_s, tankLow() ? 1 : 0, row.bat_v,
+                             (pumpFault() || ctrl.flow_fault) ? 1 : 0,
                              (HAS_FLOW && flow.ok()) ? 1 : 0, flowCount(), millis())) {
       selftest_last_seq = pump.readSeq;
       saveSelfTest();
       pvlog_event(&plog, "pump_selftest", "daily 2 s self-test started at 100 % duty");
       pumpLog("daily self-test started (2 s at 100 %)");
-      pump.request(1.0f);  // through normal pump driver: soft start + trips active
+      if (pumpMayStart()) pump.request(1.0f);  // through normal pump driver: soft start + trips active
+      else selftest_abort(&selftest);          // pumpLoop() says why
     }
   }
   row.event_id = ctrl.active ? ctrl.ev.id : 0;  // the trigger row already carries its event
@@ -790,7 +835,9 @@ void eventLog(const char *file, const char *tag, const char *text) {
     snprintf(line, sizeof(line), ",,%lu,%s", (unsigned long)ms, text);
   }
   Serial.printf("# %s: %s\n", tag, line);
+  protectPump();
   if (sd.ok()) sd.appendLine(file, line, "date,time,uptime_ms,event");  // side file, not a row
+  protectPump();
 }
 
 void pumpLog(const char *text) { eventLog("/pump_log.csv", "pump", text); }
@@ -833,8 +880,15 @@ void wifiFaultAlert(const char *kind, const char *detail) {
     pvWifiEnqueueTelegram(msg);
 }
 
-bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault != 0; }
-uint32_t flowCount() { return HAS_FLOW && flow.ok() ? flow.runningCount() : 0; }
+// AUTO and the self-test do not pump while this is true.
+bool pumpFault() { return pump.P.state == PUMP_TRIP || !pump.ok() || !pump_ina.ok() || selftest.fault || pump_latch.failed; }
+// Never goes back: a sensor that stops answering during a spray looks like no new pulse.
+uint32_t flowCount() {
+  static uint32_t last = 0;
+  const uint32_t n = HAS_FLOW && flow.ok() ? flow.runningCount() : last;
+  if ((int32_t)(n - last) > 0) last = n;
+  return last;
+}
 
 // Module temperature for the controller gates and the status page: the mean of the good
 // back-sheet probes, the detectors' rule (probe_detector_inputs); NAN with fewer than
@@ -877,7 +931,7 @@ void ctrlAlarm(const pvlog_row_t &row, float score) {
              (unsigned long)e.seed, (double)score);
     pvlog_event(&plog, "ctrl_event", text);
     pumpLog(text);
-    if (ENABLE_PUMP && ctrl.duty > 0.0f) pump.request(ctrl.duty);  // the pump's soft start
+    if (ENABLE_PUMP && ctrl.duty > 0.0f && pumpMayStart()) pump.request(ctrl.duty);  // soft start
   } else if (r == CTRL_SKIPPED) {
     snprintf(text, sizeof(text), "alarm skipped (%s): %s; score %.3f; G %.0f; bat_V %.2f",
              e.controlled ? "controlled" : "natural", ctrl_skip_text(e.skip), (double)score,
@@ -920,7 +974,7 @@ void ctrlScheduled(const pvlog_row_t &row, const sched_entry_t &se) {
              (unsigned long)e.id, (unsigned)e.pct, (unsigned long)se.duration_s);
     pvlog_event(&plog, "ctrl_event", text);
     pumpLog(text);
-    if (ENABLE_BLOCKS && ENABLE_PUMP && ctrl.duty > 0.0f) pump.request(ctrl.duty);
+    if (ENABLE_BLOCKS && ENABLE_PUMP && ctrl.duty > 0.0f && pumpMayStart()) pump.request(ctrl.duty);
   } else if (r == CTRL_SKIPPED) {
     snprintf(text, sizeof(text), "scheduled block skipped: %s; duty %u %%",
              ctrl_skip_text(e.skip), (unsigned)se.duty_pct);
@@ -969,6 +1023,7 @@ void ctrlLoop() {
   t.now_ms = millis();
   t.pump_on = pump.P.d > 0.0f;
   t.pump_fault = pump.P.state == PUMP_TRIP;
+  if (pump_latch.failed) t.pump_fault = 1;  // the flash takes no writes: a stop would be lost
   t.flow_pulses = flowCount();
   t.pump_w = pump.powerW;  // fallback W if V/I not yet read
   t.pump_v = pump.busV;    // INA226 bus voltage for V*I J integration
@@ -977,9 +1032,14 @@ void ctrlLoop() {
   ctrl_event_t e;
   if (ctrl_service(&ctrl, &t, &e)) {
     pump.off();
+    savePumpLatch();  // a no-flow stop: in NVS before the event's lines go to the card
     ctrlEndEvent(e);
   }
   saveCtrl();
+  if (!ctrl_mode_saved && !pump_latch.failed) {
+    ctrl_mode_saved = nvs.putUChar("ctrl_mode", (uint8_t)ctrl_mode) == 1;
+    if (!ctrl_mode_saved) pumpNvsFailed();
+  }
 }
 
 // Every loop pass (ENABLE_PUMP && ENABLE_PUMP_SELFTEST): sample fresh INA226 current readings
@@ -1085,6 +1145,8 @@ void pumpCommand(const char *c) {
                   selftest.fault ? "FAULT (PUMP RESET)" :
                   selftest.last_result ? selftest_result_text(selftest.last_result) : "none",
                   pump_ina.statusText());
+    if (*pump_latch_text(pumpLatchNow(false), text, sizeof(text)))
+      Serial.printf("# pump: stopped until PUMP RESET: %s\n", text);
   } else if (!strcmp(c, "OFF")) {
     ctrlAbort(CTRL_END_OPERATOR);  // an AUTO event ends here too (nothing if none runs)
     selftest_abort(&selftest);
@@ -1094,19 +1156,21 @@ void pumpCommand(const char *c) {
     pump.clear();
     ctrl_clear_fault(&ctrl);  // the controller's no-flow latch too
     selftest_clear_fault(&selftest);
-    saveSelfTest();
+    savePumpLatch();
     pumpLog("command PUMP RESET");
   } else if (isdigit((unsigned char)*c)) {
     const float d = constrain(atol(c), 0L, 100L) / 100.0f;
     if (d > 0.0f && !ctrl_manual_pump_allowed(ctrl_mode)) {
       Serial.printf("# pump: refused in CTRL %s; typed PUMP commands run only in CTRL MANUAL\n",
                     ctrl_mode_text(ctrl_mode));
-    } else if (pump.P.state == PUMP_TRIP) {
-      Serial.println("# pump: tripped. Find the cause, then PUMP RESET");
+    } else if (d > 0.0f && *pump_latch_text(pumpLatchNow(false), text, sizeof(text))) {
+      Serial.printf("# pump: refused, stopped: %s. Find the cause, then PUMP RESET\n", text);
     } else if (d > 0.0f && tankLow()) {
       Serial.println("# pump: refused, tank low (TANK_LOW)");
     } else if (d > 0.0f && d < PUMP_D_MIN) {
       Serial.printf("# pump: refused, below the lowest running duty (%.0f %%)\n", 100.0 * PUMP_D_MIN);
+    } else if (d > 0.0f && !pumpMayStart()) {
+      Serial.println("# pump: refused, the flash (NVS) takes no writes: a stop would be lost at a reset");
     } else {
       pump.request(d);
       snprintf(text, sizeof(text), "command PUMP %.0f %%", 100.0 * d);
@@ -1119,22 +1183,29 @@ void pumpCommand(const char *c) {
 
 // One pass of the pump: the protection logic, and a log line when its state changed.
 void pumpLoop() {
-  static uint32_t state = PUMP_IDLE;
+  static uint32_t state = pump.P.state;  // after a boot with a kept trip: setup() logged it
+  static uint32_t not_saved = 0;
   background();
+  if (pump_latch.failed != not_saved) {
+    not_saved = pump_latch.failed;
+    if (not_saved)
+      pvlog_event(&plog, "pump_latch", "NVS takes no writes: the pump stays off until it does (tried every 10 s)");
+  }
   const pump_t &P = pump.P;
-  if (P.state == state) return;
+  const uint32_t now = P.state;  // a trip during the card write below is the next pass's news
+  if (now == state) return;
   char text[112];
-  if (P.state == PUMP_TRIP) {
+  if (now == PUMP_TRIP) {
     snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET",
              pump_trip_text(P.trip_reason), P.i_last);
     pumpLog(text);
     wifiFaultAlert("PUMP_FAULT", text);
-  } else if (P.state != PUMP_RUN || state != PUMP_RAMP) {  // ramp -> run is not worth a line
+  } else if (now != PUMP_RUN || state != PUMP_RAMP) {  // ramp -> run is not worth a line
     snprintf(text, sizeof(text), "%s -> %s (request %.0f %%)", pump_state_text(state),
-             pump_state_text(P.state), 100.0 * P.d_req);
+             pump_state_text(now), 100.0 * P.d_req);
     pumpLog(text);
   }
-  state = P.state;
+  state = now;
 }
 
 // One line in /PPYYYYMMDD.csv for a 10 s row in which the pump ran or water flowed: the duty
@@ -1169,7 +1240,9 @@ void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms) {
   if (have_flow) row += flow.pulses;
   addField(row, have_flow ? flow.litresPerMin : NAN, 3);
   Serial.printf("# pump row: %s\n", row.c_str());
+  protectPump();
   if (sd.ok()) sd.appendLine(pp_file, row.c_str(), PUMP_HEADER);  // side file, not a row
+  protectPump();
 }
 
 
@@ -1218,7 +1291,7 @@ void loadCommand(const char *c) {
   char text[96];
   const bool saved = nvs.putChar("load_mode", want) == 1;
   snprintf(text, sizeof(text), "%s -> %s (command)%s", loadModeText(load_mode), loadModeText(want),
-           saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
+           saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot, so cut the pump supply");
   load_mode = want;
   pvlog_event(&plog, "load_mode", text);
   Serial.printf("# load mode: %s\n", text);
@@ -1252,8 +1325,10 @@ void ctrlCommand(const char *c) {
   char text[112];
   const bool saved = nvs.putUChar("ctrl_mode", (uint8_t)want) == 1;
   snprintf(text, sizeof(text), "%s -> %s (command)%s", ctrl_mode_text(ctrl_mode),
-           ctrl_mode_text(want), saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
+           ctrl_mode_text(want), saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot, so cut the pump supply");
   ctrl_mode = want;
+  ctrl_mode_saved = saved || !ENABLE_PUMP;
+  if (!saved) pumpNvsFailed();
   pvWifiSetCtrlMode(ctrl_mode, ENABLE_PUMP && pump.P.d > 0.0f ? 1 : 0);
   pvlog_event(&plog, "ctrl_mode", text);
   Serial.printf("# ctrl mode: %s\n", text);
@@ -1267,12 +1342,13 @@ void floatLoop() {
   if (tr > 0) {
     pvlog_event(&plog, "TANK_LOW", "float switch low on GPIO39 (debounced)");
     wifiFaultAlert("TANK_LOW", "float switch low on GPIO39 (debounced)");
-    if (ENABLE_PUMP && !ctrl.active && pump.P.d > 0.0f) {
-      pump.off();
-      pumpLog("pump stopped: TANK_LOW");
-    }
   } else if (tr < 0) {
     pvlog_event(&plog, "tank_ok", "float switch recovered on GPIO39 (debounced)");
+  }
+  // On every pass, not only at the change: a run may be asked for just before it.
+  if (ENABLE_PUMP && tankLow() && !ctrl.active && pump.P.d_req > 0.0f) {
+    pump.off();
+    pumpLog("pump stopped: TANK_LOW");
   }
 }
 
@@ -1382,6 +1458,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 void setup() {
   pvOutputsOff();
+  uint32_t latch_record = 0;  // the pump's kept trip and no-flow stop, read with the other NVS keys
   Serial.begin(115200);
   delay(300);
   // The watchdog on this task (the Arduino loop task), from here on. setup() feeds it
@@ -1466,11 +1543,9 @@ void setup() {
                                   FLOW_PULSES_PER_L,
                                   CTRL_BAT_MIN_V};
     selftest_init(&selftest, &stcfg);
-    if (nvs_ok) {
-      selftest_restore(&selftest, nvs.getUChar("st_fault", 0), nvs.getUInt("st_day", 0));
-      if (selftest.fault)
-        pvlog_event(&plog, "PUMP_FAULT", "self-test fault restored from NVS: AUTO blocked until PUMP RESET");
-    }
+    latch_record = pump_latch_boot(nvs_ok ? nvs.getUInt("pump_latch", 0) : 0);
+    selftest_restore(&selftest, ENABLE_PUMP ? pump_latch_keep(latch_record) & PUMP_KEEP_SELFTEST : 0,
+                     nvs_ok ? nvs.getUInt("st_day", 0) : 0);
     // The control mode saved before the reset: kept if this build may run it (and, for AUTO,
     // if the arms allow it), else OFF.
     const int saved = nvs_ok ? (int)nvs.getUChar("ctrl_mode", CTRL_OFF) : CTRL_OFF;
@@ -1482,8 +1557,12 @@ void setup() {
       const char *why = ctrl_mode_refusal(saved, ENABLE_PUMP, BUCKET_TEST);
       if (!why && saved == CTRL_AUTO) why = ctrl_auto_refusal(&ctrl);
       if (!why && saved == CTRL_AUTO && !loaded) why = "ctrl_state missing or corrupted in NVS";
-      snprintf(ctext, sizeof(ctext), "off (saved %s refused: %s)", ctrl_mode_text(saved),
-               why ? why : "not a mode");
+      // Forgotten for good: once the reason is gone (another build, a repaired design), a later
+      // boot must not bring the old mode back by itself. Somebody types CTRL again.
+      const bool off_saved = nvs.putUChar("ctrl_mode", CTRL_OFF) == 1;
+      ctrl_mode_saved = off_saved || !ENABLE_PUMP;
+      snprintf(ctext, sizeof(ctext), "off (saved %s refused: %s)%s", ctrl_mode_text(saved),
+               why ? why : "not a mode", off_saved ? "" : "; NOT saved in NVS");
     } else {
       snprintf(ctext, sizeof(ctext), "%s (%s)", ctrl_mode_text(ctrl_mode),
                nvs_ok ? "saved mode, or the default" : "NVS not usable: default");
@@ -1540,6 +1619,19 @@ void setup() {
     if (!pump.begin()) Serial.println("# pump: LEDC attach FAILED: the pump is held off");
     Serial.printf("# pump: enabled, off. INA226 pump = %s. Commands: PUMP <percent> | PUMP OFF | "
                   "PUMP RESET | PUMP (PUMP <percent> only in CTRL MANUAL)\n", pump_ina.statusText());
+    // A stop from before the reset still stands (pv_pump_logic.h).
+    latch_record = pump_latch_begin(&pump_latch, latch_record, writePumpLatch(latch_record), millis());
+    pump.restore(pump_latch_trip(latch_record));
+    ctrl_restore_fault(&ctrl, pump_latch_keep(latch_record) & PUMP_KEEP_NO_FLOW);
+    char stops[96];
+    if (*pump_latch_text(latch_record, stops, sizeof(stops))) {
+      char text[160];
+      snprintf(text, sizeof(text), "still stopped after the reset: %s; the pump stays off until PUMP RESET",
+               stops);
+      pvlog_event(&plog, "PUMP_FAULT", text);
+      pumpLog(text);
+      wifiFaultAlert("PUMP_FAULT", text);
+    }
   }
   if (HAS_FLOW) {
     flow.begin();
