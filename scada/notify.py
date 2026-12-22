@@ -39,6 +39,7 @@ import os
 import pathlib
 import re
 import sqlite3
+import statistics
 import sys
 import time
 import urllib.error
@@ -46,8 +47,9 @@ import urllib.request
 from contextlib import closing
 from dataclasses import dataclass
 
+import config
 from data.schema import BACK_SENSORS
-from scada import historian
+from scada import historian, model
 
 CONFIG_PATH = "scada/telegram.local.json"       # git-ignored; never commit it
 API_URL = "https://api.telegram.org"
@@ -56,6 +58,8 @@ NOTIFY_PRIORITIES = (1, 2)
 RATE_LIMIT_S = 30 * 60
 GROUP_WAIT_S = 20.0
 HEARTBEAT_LOCAL_S = 8 * 3600                    # 08:00 Makkah
+DAY_START_S, DAY_END_S = (int(x[:2]) * 3600 + int(x[3:5]) * 60
+                          for x in (config.DAY_START, config.DAY_END))
 LATE_AFTER_S = 15 * 60                          # a heartbeat sent later than this is "late"
 TICK_S = 5.0
 RETRY_MIN_S, RETRY_MAX_S = 30.0, 15 * 60.0
@@ -255,17 +259,31 @@ def day_iso(day):
 
 # --- what the historian says -------------------------------------------------------------------
 
-_T_MODULE_SQL = ("(" + " + ".join(f"COALESCE({s}, 0)" for s in BACK_SENSORS) + ") / NULLIF("
-                 + " + ".join(f"({s} IS NOT NULL)" for s in BACK_SENSORS) + ", 0)")
-
-
-def max_module_temp(conn, start, end):
-    """(max of the mean back-sheet temperature, its row time) over start <= t_utc < end,
-    or (None, None)."""
-    r = conn.execute(f"SELECT {_T_MODULE_SQL} AS tm, t_utc FROM samples "
-                     "WHERE t_utc >= ? AND t_utc < ? AND tm IS NOT NULL "
-                     "ORDER BY tm DESC, t_utc LIMIT 1", (start, end)).fetchone()
-    return (r["tm"], r["t_utc"]) if r else (None, None)
+def max_module_temp(conn, day, end=None):
+    """(highest module temperature of local day `day`, its row time), or (None, None); with `end`
+    only its rows before that second. The rule of analysis/ingest.py counted_probes: the mean of
+    the good probes, without those far from the others for long that day."""
+    start = day_start(day)
+    rows = [dict(r) for r in conn.execute(
+        f"SELECT t_utc, probe_flag, {', '.join(BACK_SENSORS)} FROM samples "
+        "WHERE t_utc >= ? AND t_utc < ? ORDER BY t_utc",
+        (start, day_start(day + 1) if end is None else end))]
+    far = dict.fromkeys(BACK_SENSORS, 0)
+    for r in rows:
+        v = {s: r[s] for s in BACK_SENSORS if r[s] is not None}
+        if v and DAY_START_S <= r["t_utc"] - start < DAY_END_S + config.PROBE_OFF_S:
+            mid = statistics.median(v.values())
+            for s in v:
+                far[s] += abs(v[s] - mid) > config.PROBE_OFF_C
+    out = {s for s in far if far[s] * config.DT_S >= config.PROBE_OFF_S}
+    if len(BACK_SENSORS) - len(out) < config.MIN_GOOD_PROBES:
+        out = set()
+    best = None, None
+    for r in rows:
+        v = [r[s] for s in model.good_probes(r) if s not in out]
+        if v and (best[0] is None or sum(v) / len(v) > best[0]):
+            best = sum(v) / len(v), r["t_utc"]
+    return best
 
 
 def open_alarms(conn):
@@ -324,7 +342,7 @@ def heartbeat_text(conn, now, label="PV rig", slot=None):
     lines.append(f"Rows in the last 24 h: {n} (one row per 10 s all day would be 8640)")
     today = local_day(now)
     for name, d, end in (("today so far", today, now + 1), ("yesterday", today - 1, None)):
-        tm, t = max_module_temp(conn, day_start(d), end if end is not None else day_start(d + 1))
+        tm, t = max_module_temp(conn, d, end)
         lines.append(f"Max module temperature {name}: "
                      + (f"{tm:.1f} degC at {fmt_time(t, False)}" if tm is not None else "no data"))
     lines += sd_lines(conn, now)

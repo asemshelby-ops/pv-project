@@ -22,11 +22,11 @@ def bit(name):
     return 1 << PROBE_FLAG_BITS[name]
 
 
-# rows (in the day window) -> what goes wrong there
-ONE_FLAGGED = slice(100, 120)      # T3_DEV: 4 good -> degraded
-TWO_FLAGGED = slice(200, 220)      # T2_STUCK + T4_DEV: 3 good -> degraded
-THREE_BAD = slice(300, 320)        # T1, T5 flagged + T2 empty: 2 good -> stopped
-SENTINEL = slice(400, 420)         # T3 = 85.0, no flag: 4 good -> degraded
+# rows (in the day window, with the sun up) -> what goes wrong there
+ONE_FLAGGED = slice(700, 720)      # T3_DEV: 4 good -> degraded
+TWO_FLAGGED = slice(800, 820)      # T2_STUCK + T4_DEV: 3 good -> degraded
+THREE_BAD = slice(900, 920)        # T1, T5 flagged + T2 empty: 2 good -> stopped
+SENTINEL = slice(1000, 1020)       # T3 = 85.0, no flag: 4 good -> degraded
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +34,7 @@ def folder(tmp_path_factory):
     days, _ = synth.generate(seed=5, n_days=1, hard=False)
     days = days.reset_index(drop=True)
     day = days.index[(days["time"] >= config.DAY_START) & (days["time"] < config.DAY_END)]
-    assert len(day) > 500
+    assert len(day) > 1100
     pos = lambda s: day[s]                                   # noqa: E731
     days["probe_flag"] = 0
     days.loc[pos(ONE_FLAGGED), "probe_flag"] = bit("T3_DEV")
@@ -188,11 +188,10 @@ def test_the_daily_report_counts_degraded_and_stopped_rows(folder, df, tmp_path)
     assert summary["detector"]["degraded_rows"] == 60
     assert summary["detector"]["probe_stopped_rows"] == 20
     check = {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]
-    assert check["status"] in (dr.CHECK, dr.BAD)
-    assert "detectors on 3-4 probes: 60 rows" in check["note"]
-    assert "stopped (< 3 good): 20 rows" in check["note"]
+    assert check["status"] == dr.CHECK
+    assert check["note"] == "spike detectors short of sensors for 13 min"
     text = dr.telegram_text(summary)
-    assert "Detectors: 60 degraded rows (3-4 good probes), 20 stopped (< 3)" in text
+    assert "Spike detectors: 10 min on only 3-4 good back sensors, 3 min off (fewer than 3 good)" in text
     pdf, png = dr.render(summary, day, ev, g_clear, tmp_path)
     assert pdf.stat().st_size > 10_000 and png.exists()
 
@@ -203,8 +202,8 @@ def test_a_day_with_five_good_probes_reports_no_degraded_rows(tmp_path):
     df = ingest.read_logger(tmp_path)
     summary = dr.build_summary(df, str(_window(df)["date"].iloc[0]), test_note="synthetic")[0]
     assert summary["detector"]["degraded_rows"] == summary["detector"]["probe_stopped_rows"] == 0
-    assert "Detectors:" not in dr.telegram_text(summary)
-    assert "probes:" not in {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]["note"]
+    assert "Spike detectors" not in dr.telegram_text(summary)
+    assert {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]["note"] == ""
 
 
 def test_the_historian_gives_the_same_degraded_and_stopped_rows(folder, df, tmp_path):

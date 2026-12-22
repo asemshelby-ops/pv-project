@@ -81,11 +81,14 @@ Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done
   - `PUMP <percent>` in `CTRL MANUAL` has no time limit: it runs until `PUMP OFF`, a trip or a reset.
   - Firmware older than this record ignores it: after going back to such a build the old behaviour is back.
 
-## Daily report and dashboards (seen 2026-12-22 on SYNTHETIC days)
-- A back sensor that the logger flags as bad (`probe_flag`) still counts in the module temperature of the daily
-  report, the morning Telegram message (`scada/notify.py`) and the Power BI table (`analysis/powerbi.py`). The live
-  SCADA tile and the detectors leave it out. A stuck probe pulled a hot day's maximum from 63.0 to 58.7 °C.
-- On a day with on-board alarms or degraded rows, those two lines print over the footer of the PDF page.
+## Bad back sensors (2026-12-22, SYNTHETIC days with the board's own C code)
+- The logger marks healthy back sensors as stuck on still nights. Cause: `PROBE_MEDIAN_MOVE_C` 0.0625 degC in
+  `pv_config.h` is one step of the sensor. On 360 days it marked one on 182 (on 14 with the sun up, and then the
+  board's detectors run on 3-4 sensors). With 0.25 degC: 15 (0 with the sun up), and a sensor that is really stuck is
+  still marked after 34 min (median; longest 84 instead of 65 min). Compare with the first logging week, then change it.
+- The reference labels (`analysis/pipeline.py`) use the board's rule row by row, not the whole-day rule of the reports.
+  A bad sensor still gives false spikes there until the logger marks it: 64 real spikes became 63 to 400, by kind of
+  fault. Decide before Campaign 1 is labelled (Asim).
 
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.

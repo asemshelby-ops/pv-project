@@ -20,7 +20,7 @@ All times are local Makkah time (UTC+3), `YYYY-MM-DD HH:MM:SS`; decimal point `.
 
 | File | One row per | Main columns |
 |---|---|---|
-| `daily_summary.csv` | local day | `energy_Wh` (sweep and trip rows left out), `insolation_kWh_m2`, `peak_power_W`, `max_T_module_C` (mean of T1..T5), `max_T_sensor_C`, `mean/max_irradiance_Wm2`, `completeness`, `performance_ratio` (vs the 100 W listing), `spikes`, `spikes_<cause>`, `minor_rises`, `alarms_NASIM/THRESHOLD/CUSUM/total`, `sweeps` |
+| `daily_summary.csv` | local day | `energy_Wh` (sweep and trip rows left out), `insolation_kWh_m2`, `peak_power_W`, `max_T_module_C` (mean of the back sensors that count, the rule of `docs/daily-report.md` section 3), `max_T_sensor_C` (the hottest single sensor, good or bad), `mean/max_irradiance_Wm2`, `completeness`, `performance_ratio` (vs the 100 W listing), `spikes`, `spikes_<cause>`, `minor_rises`, `alarms_NASIM/THRESHOLD/CUSUM/total`, `sweeps` |
 | `spikes.csv` | labelled rise (`class` = spike or minor) | `start` (onset), `peak`, `size_C`, `duration_min`, `max_rate_C_per_min`, `dG_Wm2`, `f_G`, `cause` (irradiance / non_irradiance / mixed), `origin` (natural or controlled test), `valid`, `first_alarm_<detector>`, `delay_min_<detector>` |
 | `sweeps.csv` | I-V sweep | `P_mp_W`, `V_mp_V`, `V_oc_V`, `I_sc_A`, `FF`, `G_Wm2`, `G_stable`, `T_module_C`, `T_cell_C`, `flags`, `usable` |
 | `alarms.csv` | alarm onset of one on-board detector | `time_local`, `detector` |
@@ -28,7 +28,8 @@ All times are local Makkah time (UTC+3), `YYYY-MM-DD HH:MM:SS`; decimal point `.
 Where the numbers come from:
 - Spikes are the paper's offline reference labels (`analysis/events.py`, whole-day
   hindsight), not what the board saw. Count spikes with `class = spike` and `valid = TRUE`
-  (that is what `daily_summary.spikes` counts).
+  (that is what `daily_summary.spikes` counts). A back sensor that was far from the others that
+  day is left out first, as in the daily report.
 - Alarms are what the ESP32 logged in its `alarm` column (bit 0 NASIM, 1 threshold,
   2 CUSUM); nothing is re-run. An alarm is attached to a spike if it falls between 2 min
   before the onset and 10 min after the peak; `delay_min` is alarm time minus onset.

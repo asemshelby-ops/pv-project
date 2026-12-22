@@ -1,7 +1,11 @@
 """analysis/powerbi.py: alarm onsets, alarm-to-spike matching, energy without sweep rows."""
+import numpy as np
 import pandas as pd
+import pytest
 
-from analysis import powerbi
+from analysis import daily_report, fake_logger, powerbi
+from data import synth
+from data.schema import PROBE_FLAG_BITS
 
 
 def _df(alarm, mode=None, power=50.0):
@@ -37,3 +41,26 @@ def test_row_hours_cap_gaps():
     d = _df([0] * 3)
     d.loc[2, "t_utc"] += pd.Timedelta(minutes=10)       # a gap adds no energy
     assert list(powerbi._row_dt_h(d) * 3600) == [10.0, 10.0, 10.0]
+
+
+def test_a_flagged_probe_does_not_count_in_the_module_temperature(tmp_path):
+    days, _ = synth.generate(7, n_days=1, start_date="2026-12-15", hard=True)
+    days["T3"], days["probe_flag"] = 41.25, 1 << PROBE_FLAG_BITS["T3_STUCK"]
+    good = days[["T1", "T2", "T4", "T5"]].mean(axis=1).max()
+    fake_logger.write_logger_files(days, tmp_path / "card")
+    powerbi.run(tmp_path / "card", tmp_path / "out", log=lambda *a: None)
+    row = pd.read_csv(tmp_path / "out/daily_summary.csv").iloc[0]
+    assert abs(row["max_T_module_C"] - good) < 0.1 and row["max_T_module_C"] - 41.25 > 5
+
+
+def test_the_daily_table_gives_the_numbers_of_the_daily_report(tmp_path):
+    """T3 jumps 40 degC up at noon and the logger marks it half an hour later."""
+    days, _ = synth.generate(7, n_days=1, start_date="2026-12-15", hard=True)
+    days.loc[days["time"] >= "12:00:00", "T3"] += 40.0
+    days["probe_flag"] = np.where(days["time"] >= "12:30:00", 1 << PROBE_FLAG_BITS["T3_DEV"], 0)
+    fake_logger.write_logger_files(days, tmp_path / "card")
+    powerbi.run(tmp_path / "card", tmp_path / "out", log=lambda *a: None)
+    row = pd.read_csv(tmp_path / "out/daily_summary.csv").iloc[0]
+    report = daily_report.build_summary(daily_report.load_folder(tmp_path / "card")[0])[0]
+    assert row["spikes"] == report["spikes"]["spikes"] == 2
+    assert row["max_T_module_C"] == pytest.approx(report["numbers"]["t_mod_max_C"], abs=0.01) and row["max_T_module_C"] < 55
