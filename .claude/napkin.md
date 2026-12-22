@@ -61,7 +61,4 @@
    Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
 
 ## User Directives
-1. **[2026-12-22] One session takes the whole job; no stops between parts, no summaries to paste elsewhere**
-   Do instead: follow "How a job runs" in `CLAUDE.md`. (Replaces step mode and "For MAIN", 2026-12-05.)
-2. **[2026-12-22] Test what changed, once; the full suite once at the end**
-   Do instead: `python tests/changed.py`, then `python tests/changed.py --full` before the push.
+In `CLAUDE.md`. Don't repeat them here.

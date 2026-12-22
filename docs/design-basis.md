@@ -318,7 +318,7 @@ number without "simulation"; never write "the system saves x %".
 
 ## Working rules
 
-- Graduation project defended orally. Explain what you write; small reviewed steps.
+- Graduation project defended orally. Explain what you write.
 - Do not fabricate sensor specs, datasheet values, standard contents, research results
   or measurement results. Mark estimates [EST]. Flag what needs experimental checks.
 - Describe the project by the title and research question, not "net-energy

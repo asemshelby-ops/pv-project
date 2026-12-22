@@ -1,3 +1,21 @@
 {
-  "worktree": { "baseRef": "head" }
+  "worktree": {
+    "baseRef": "head"
+  },
+  "permissions": {
+    "ask": [
+      "Bash(git push *main)",
+      "Bash(git push *main *)",
+      "Bash(gh pr merge *)",
+      "Bash(arduino-cli upload *)",
+      "Bash(arduino-cli * --upload *)",
+      "Bash(* --unlock-test*)",
+      "PowerShell(git push *main)",
+      "PowerShell(git push *main *)",
+      "PowerShell(gh pr merge *)",
+      "PowerShell(arduino-cli upload *)",
+      "PowerShell(arduino-cli * --upload *)",
+      "PowerShell(* --unlock-test*)"
+    ]
+  }
 }

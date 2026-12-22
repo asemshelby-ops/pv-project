@@ -113,7 +113,7 @@ Avoid 0, 2, 5, 12, 15, 6–11, 16–17.
 |---|---|---|
 | `main` | 51d18aa, untouched | receives LR after its bench test, then `integration` after its own tests |
 | `logger-robustness` (LR) | f0f0982, checked out for the bench | bench test on the board → merge into main |
-| `integration` | LR + VR's pump/flow/ingest/docs + change of direction + housekeeping + charming-davinci | **all new work starts here**; not merged into main |
+| `integration` | LR + VR's pump/flow/ingest/docs + change of direction + housekeeping + charming-davinci | history; new work starts from `main` |
 | `claude/vigilant-ride` (VR) | source of the ports | keep until everything useful is ported (VR's NVS `TROM` map and `WDT TEST` were not ported) |
 | `phase-b-prep` | older pump/flow firmware | firmware not merged; its analysis files may be picked for the flow-rate tests |
 | `weather-reference` | Open-Meteo reference, off | merge after the site is chosen |

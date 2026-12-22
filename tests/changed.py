@@ -2,8 +2,9 @@
 
     python tests/changed.py            the tests that use the files changed since origin/main
     python tests/changed.py --list     show the choice and the firmware builds, run nothing
-    python tests/changed.py --full     the whole suite (end of a job, before the push)
-    python tests/changed.py --base X   compare with X (a branch or a commit) instead
+    python tests/changed.py --full     the whole suite (end of a long job, before a merge)
+    python tests/changed.py --base X   compare with the branch X instead
+    python tests/changed.py --since X  only what changed after the state X, which a passed run prints
 
 "Changed" means committed on this branch, edited or new. A test uses a file when it imports it,
 names it in a string ("firmware/logger/logger.ino", "pv_log_logic.c") or names a folder it is
@@ -33,10 +34,11 @@ def git(*args):
     return r.stdout.splitlines() if r.returncode == 0 else []
 
 
-def changed_files(base):
-    start = git("merge-base", base, "HEAD")
+def changed_files(base, since=None):
+    """Files that differ from `since`, or from where this branch left `base`; None if git can't tell."""
+    start = git("rev-parse", "-q", "--verify", since + "^{commit}") if since else git("merge-base", base, "HEAD")
     if not start:
-        sys.exit(f"cannot compare with {base}: run `git fetch` or give --base")
+        return None
     return sorted(set(git("diff", "--name-only", start[0]))
                   | set(git("ls-files", "--others", "--exclude-standard")))
 
@@ -147,13 +149,16 @@ def pytest(files):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default="origin/main")
+    ap.add_argument("--since")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--full", action="store_true")
     a = ap.parse_args()
-    changed = changed_files(a.base)
+    changed = changed_files(a.base, a.since)
+    if changed is None and not a.full:
+        sys.exit(f"cannot compare with {a.since or a.base}: run `git fetch`, or give another --base")
     files, why = (None, "asked for everything") if a.full else choose(changed)
     print(why)
-    for b in builds(changed):
+    for b in builds(changed or []):
         print("firmware changed: " + ("python firmware/build_all.py" if a.full else b))
         if a.full:
             break
@@ -163,7 +168,11 @@ def main():
         print("\n".join("  " + f for f in files) or "-> no test needed")
     if a.list or files == []:
         return 0
-    return pytest(files or [])
+    state = (git("stash", "create") or git("rev-parse", "HEAD"))[0][:12]   # records the files, changes nothing
+    code = pytest(files or [])
+    if code == 0:
+        print(f"passed; after your next change: python tests/changed.py --since {state}")
+    return code
 
 
 if __name__ == "__main__":

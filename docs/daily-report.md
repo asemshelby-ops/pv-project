@@ -75,8 +75,8 @@ Notes:
 - **Power** on the page is what the charge controller takes from the module, not the
   module's maximum power (docs/STATUS.md section 2). It is shown to see that the module is
   connected and working, not to judge cooling.
-- The **historian** does not store `bat_V`, `T_encl`, `probe_flag` or `cycle_ms`: with
-  `--db` those lines read "not recorded". The SD-card files have everything.
+- The **historian** does not store `cycle_ms`, and has `bat_V`, `T_encl` and `probe_flag` only since
+  2026-12-20: with `--db`, what is missing reads "not recorded". The SD-card files have everything.
 - A day that is still running is judged up to the time of the run.
 
 ## 4. Telegram
