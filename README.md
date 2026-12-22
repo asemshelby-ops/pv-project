@@ -17,7 +17,8 @@ supervisor's confirmation.
 
 ```bash
 python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m pytest
+.venv/Scripts/python tests/changed.py          # the tests that use what you changed
+.venv/Scripts/python tests/changed.py --full   # the whole suite, in parallel
 .venv/Scripts/python -m eval.run --seed 5
 .venv/Scripts/python -m eval.run --seeds 5 6 7 8 9          # + mean/spread summary
 .venv/Scripts/python -m eval.run --seeds 5 6 7 8 9 --hard   # hard synthetic variant

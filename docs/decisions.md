@@ -3,13 +3,13 @@
 Index only. Full text and reasons are in docs/STATUS.md §2, which wins if the two differ.
 Format: date — decision (who) — source.
 
-- 2026-11-04 — Front-surface spray over a water film (Asim) — CLAUDE.md "Cooling".
+- 2026-11-04 — Front-surface spray over a water film (Asim) — docs/design-basis.md "Cooling".
 - 2026-11-21 — Spray from a capped hose with drilled holes; misting-nozzle kit rejected (supervisor) — STATUS §2.
 - 2026-11-21 — γ = literature value, central −0.40 %/°C, sensitivity −0.30..−0.50; no measured γ, because the I-V tracer loan was declined (MAIN) — STATUS §2.
 - 2026-11-22 — Daily mode is the only load (PWM charge controller + 12 V 9 Ah AGM battery + lamp); resistor mode dropped (MAIN) — STATUS §2, §12.
 - 2026-11-22 — Main outcome = temperature drop; power gain is γ-based everywhere (MAIN) — STATUS §2.
 - 2026-11-22 — Control-loop arms 0/30/50/70/100 % kept until the bucket test; limits stay [ASSUMPTION] until the first real week (MAIN) — STATUS §2.
-- Model choice: gradient-boosted trees, no DL/LSTM on the ESP32 — CLAUDE.md "TinyML". Whether the dl-readiness results change this: **to confirm**.
+- Model choice: gradient-boosted trees, no DL/LSTM on the ESP32 — docs/design-basis.md "TinyML". Whether the dl-readiness results change this: **to confirm**.
 - 2026-12-10 — Water guard (`firmware-free-upgrades` Part 1): daily litre cap behind `ENABLE_WATER_GUARD = 1`, persisted in NVS (`ctrl_saved_t` magic bumped `CTL4` -> `CTL5`), inactive with boot warning + fallback to `CTRL_MAX_SPRAY_S_DAY` while `FLOW_PULSES_PER_L == 0`.
 - 2026-12-10 — Tank float switch (`firmware-free-upgrades` Part 1): GPIO 39 (VN) behind `HAS_FLOAT = 0`, external pull-up required; fail-safe polarity (`FLOAT_LOW_LEVEL = 1`, switch closes to GND when full so open/broken wire triggers `TANK_LOW`), debounced in pure C (`pv_float_logic.c`), skips alarms (`CTRL_SKIP_TANK_LOW`), aborts active spray (`CTRL_END_TANK_LOW`), and blocks/stops manual pump runs; status printed via `WATER` command.
 - 2026-12-10 — Daily pump self-test (`firmware-free-upgrades` Part 2): behind `ENABLE_PUMP_SELFTEST = 1`, runs 2 s at 100 % via the normal pump driver (soft start + INA226 trips active) once/UTC day in `CTRL AUTO` only; ignores first `SELFTEST_SETTLE_MS` (1 s soft start) for median current; uses raw `SELFTEST_MIN_PULSES` fallback while `FLOW_PULSES_PER_L == 0`; persists fault latch (`st_fault`) and last UTC day (`st_day`) in NVS so a reboot cannot clear `PUMP_FAULT` before `PUMP RESET`.
@@ -22,8 +22,9 @@ Format: date — decision (who) — source.
 - 2026-12-13 — Wi-Fi/OTA rollback & empty-password guard (post-merge fix, `HAS_WIFI = 1` only): override Arduino-ESP32 3.3.8's weak C symbol in `esp32-hal-misc.c` with `extern "C" bool verifyRollbackLater() { return true; }` inside `#if HAS_WIFI` in `logger.ino` (confirmed `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` and `CONFIG_APP_ROLLBACK_ENABLE=y` in `out/firmware_build/logger_wifi/sdkconfig`; without `extern "C"`, C++ mangling leaves the weak default active and `initArduino()` confirms images at boot before the 60 s guard runs); require a non-empty `PV_OTA_PASSWORD` in pure-C `wifi_ota_password_ok()` / `wifi_ota_allowed()` so empty passwords disable ArduinoOTA and print a clear boot serial notice instead of allowing unauthenticated LAN flashing.
 
 - 2026-12-21 — Bad back-sheet probes (Asim): a probe is bad when empty, 85 / -127 degC, or flagged in `probe_flag`; the detectors use the mean of the good T1..T5 when at least `MIN_GOOD_PROBES = 3` are good, else no detector output; such rows are marked `probe_degraded` and counted in the daily report. PC: `config.MIN_GOOD_PROBES`, `analysis/ingest.py` (PR #6). Board: `pv_config.h MIN_GOOD_PROBES`, `probe_detector_inputs` (`pv_probe_logic.c`), `export/c/nasim.c` back_mean skips NaN; the board's module temperature for the controller gates and the status page (`rowPanelMeanT`) follows the same rule (handover/14). SCADA tile and Grafana copy too.
+- 2026-12-22 — Working rules (Asim): one session per job, tests for what changed and one full suite at the end, a fresh reviewer for anything people will see; step workflow and "For MAIN" summaries dropped — `CLAUDE.md`, STATUS §1.
 
 ## Pending (supervisor)
 - Paper focus (detection + flow-rate control) — STATUS §2.
 - Randomized spray experiment on branch control-loop — STATUS §2.
-- Working interpretation of "degradation" and "spike" — CLAUDE.md.
+- Working interpretation of "degradation" and "spike" — docs/design-basis.md.

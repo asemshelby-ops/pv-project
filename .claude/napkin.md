@@ -61,7 +61,7 @@
    Do instead: write to `out/` or `data/external/` (both git-ignored); commit only code, docs, small tables/figures.
 
 ## User Directives
-1. **[2026-12-05] Step mode: one step per session, handover doc in `handover/`, ask before the next step**
-   Do instead: end each step with `handover/NN-topic.md` and a question; never run ahead.
-2. **[2026-12-05] Branch rules for DL work: `dl-readiness` from `jeddah-transfer`, never merge into main**
-   Do instead: commit and push only that branch; finish with a "For MAIN" summary.
+1. **[2026-12-22] One session takes the whole job; no stops between parts, no summaries to paste elsewhere**
+   Do instead: follow "How a job runs" in `CLAUDE.md`. (Replaces step mode and "For MAIN", 2026-12-05.)
+2. **[2026-12-22] Test what changed, once; the full suite once at the end**
+   Do instead: `python tests/changed.py`, then `python tests/changed.py --full` before the push.

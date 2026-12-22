@@ -1,6 +1,19 @@
 # Progress
 
-Short log, newest first. Update at the end of every session. Details live in handover/.
+Short log, newest first. One short entry per finished job. Older details live in handover/.
+
+## 2026-12-22 — Shorter working rules and faster checks (`claude-workflow`)
+- `CLAUDE.md` holds only the working rules (95 lines, was 346). The physics, hardware and simulation numbers moved,
+  text unchanged, to `docs/design-basis.md`. Rules for firmware and for scoring load only with those files
+  (`.claude/rules/`). `AGENTS.md` gives Antigravity the same rules; until now it read none of them.
+- One session takes a whole job: the step workflow and the "For MAIN" summaries are dropped (STATUS §1).
+- `python tests/changed.py` runs the tests that use the changed files, `--full` the whole suite in parallel.
+  Checked against the files each test really opens (1,931 of 1,931 picked) and the C sources each test compiles
+  (332 of 332).
+- `tests/conftest.py`: one maths thread per process. Whole suite on a 4-core Linux container with 4 workers:
+  8 min 46 s before, 4 min 37 s and 3 min 17 s in two runs after, same results (929 passed, 3 skipped, 1 known failure).
+- Replayed on the last 157 commits, `changed.py` would have run 20 % of the test time of the whole suite.
+- New reviewer agent `.claude/agents/fresh-eyes.md` for anything people will see.
 
 ## 2026-12-21 — Logger RTC clock handling fixes H2(a)–(d) (`h2-rtc-clock`, from main `ce94139`)
 - Four separate fixes for `docs/LOGGER_FIELD_AUDIT.md` section H2, each committed with PC tests that fail before the fix and pass after (`tests/test_h2_rtc_clock.py`, 8 tests):

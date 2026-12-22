@@ -1,4 +1,4 @@
-# NASIM — current status (read this first)
+# NASIM — current status: decisions in force and open items
 
 **Updated:** 2026-12-21, by Claude Code (cloud session): §15, logger field audit (report only,
 no code changed). Before (2026-12-06, Workshop laptop), on `main`: the branches of §13 are
@@ -8,22 +8,23 @@ repo). Before: MAIN decisions of 22 Nov (§12), control-loop PROPOSAL (§11), γ
 **Source of truth:** `PROJECT_STATE.md` §0 in the claude.ai project "Grad Project" (MAIN chat).
 This file is a short copy of it for everyone who works in the repo. **It overrides older text
 in this repository** (including the repo's `PROJECT_STATE.md`, which is an old copy).
-Whoever finishes a task updates this file before ending it.
+Update it when a decision or an open item changes.
 
-## 1. Three actors, one repo (rules)
+## 1. Who works here (rules)
 
-| Actor | Does | Sees |
+| Who | Does | Sees |
 |---|---|---|
-| MAIN chat | questions, explanations, **decisions** | the claude.ai project, not the repo |
-| Workshop chat | hands-on work on Asim's laptop (BAT): git, KiCad, files | the project files and the laptop |
-| Claude Code cloud sessions | code tasks | **the repo only** (this file, `CLAUDE.md`) |
+| Project chat and its threads (Claude) | questions, decisions, cloud work | the project's files and memory, and this repo |
+| Claude Code on the laptop | code, builds, bench help | this repo and the laptop |
+| Neon (Antigravity) on the laptop | code tasks and audits | this repo (`AGENTS.md`) |
 
-1. **One writer per branch at a time.** While the Workshop works on a branch, Claude Code does
-   not touch it, and the reverse.
-2. Every Claude Code prompt names its branch and starts with `git fetch` and a check of what
-   already exists.
-3. This file carries the current state into the repo; update it at the end of every task.
-4. Every finished task ends with a "For MAIN" summary that Asim pastes into MAIN.
+1. **One writer per branch at a time.** Every job names its branch and starts with `git fetch` and a
+   look at what already exists.
+2. How a job runs, how much to test and what to report: `CLAUDE.md`.
+3. This file carries the current state. Update §2 or §6 when a decision or an open item changes.
+
+Changed 2026-12-22: jobs no longer end with a "For MAIN" text to paste into another chat, and are no
+longer split into one session per step. The "For MAIN" blocks below are history.
 
 ## 2. Decisions in force
 

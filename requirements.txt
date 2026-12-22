@@ -11,4 +11,5 @@ scikit-learn==1.9.1
 m2cgen==0.10.0
 matplotlib==3.11.2
 pytest==9.2.0
+pytest-xdist==3.9.0    # parallel test runs (tests/changed.py)
 pyserial==3.5           # PC <-> ESP32 replay (export/replay.py)
