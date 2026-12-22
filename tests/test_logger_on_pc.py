@@ -62,7 +62,7 @@ def test_a_trip_survives_resets_until_pump_reset(boot, trip, reset):
     for _ in range(2):                                       # the second reset finds it too
         log = boot("pump", f"set reset_reason {reset}", "run 1000", *SPRAY, "run 1200000", *SPRAY)
         assert starts(log) == 0 and log.said("ctrl mode: auto")
-        assert log.said(f"PUMP_FAULT,{STOPPED}{trip}; the pump stays off until PUMP RESET")
+        assert log.said(f"PUMP_FAULT,{STOPPED}{trip}; off until PUMP RESET")
         assert len(log.said("alarm skipped (natural): pump_fault")) == 2              # both alarms were skipped for it
     log = boot("pump", "type PUMP RESET", "run 1000", *SPRAY)
     assert starts(log) == 1 and not log.said("TRIP")
@@ -109,7 +109,7 @@ def test_a_no_flow_stop_holds_back_everything(boot, reset):
     assert starts(log) == 1 and log.said("end: no_flow") and log.board("latched no-flow")
     if reset:
         log = boot("pump", before_six, "run 1200000", *SPRAY, *by_hand)
-        assert starts(log) == 0 and log.said(STOPPED + "no-flow stop; the pump stays off until PUMP RESET")
+        assert starts(log) == 0 and log.said(STOPPED + "no-flow stop; off until PUMP RESET")
     assert log.said("refused, stopped: no-flow stop")
     log = boot("pump", before_six, "set water 1", "type PUMP RESET", "type CTRL AUTO", "run 1200000")
     assert starts(log) == 1 and log.said("daily self-test started")    # with the stop cleared it runs
@@ -214,6 +214,22 @@ def test_nothing_starts_until_the_flash_takes_writes_again(boot):
     again = [ms for ms in log.board("pump on") if ms > log.board("latched trip")[-1]]
     assert len(again) == 1 and again[0] > works
     assert boot("pump", "run 1000").said("ctrl mode: manual")            # the mode was saved after all
+
+
+def test_the_longest_texts_arrive_whole(boot, tmp_path):
+    """On the serial line and in the event log, which cuts a line after 127 characters."""
+    boot("pump", "run 1000")
+    (tmp_path / "nvs/pump_latch").write_bytes(b"\x30\0LP")      # a no-flow stop and a self-test fault
+    log = boot("pump", "set nvs_write_ok 0", "run 1000", "type LOAD R", "type CTRL MANUAL", "run 12000")
+    unsaved = "(command); NOT saved in NVS: back to the saved mode after a reboot"
+    for event, line, text in (
+            ("PUMP_FAULT,", "# pump: ", STOPPED + "no record from before the reset, no-flow stop, self-test fault; "
+             "off until PUMP RESET"),
+            ("load_mode,", "# load mode: ", f"controller -> resistor {unsaved}"),
+            ("ctrl_mode,", "# ctrl mode: ", f"off -> manual {unsaved}, so cut the pump supply")):
+        logged = event + text.replace(",", ";")              # the event log is a CSV file
+        assert [t for t in log.said(logged) if t.endswith(logged)], log.said(event)
+        assert [t for t in log.said(text) if t.startswith(line) and t.endswith(text)], log.said(line)
 
 
 # ---- a mode that a boot refuses is gone -----------------------------------------------------------------

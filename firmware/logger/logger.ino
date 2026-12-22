@@ -1291,7 +1291,7 @@ void loadCommand(const char *c) {
   char text[96];
   const bool saved = nvs.putChar("load_mode", want) == 1;
   snprintf(text, sizeof(text), "%s -> %s (command)%s", loadModeText(load_mode), loadModeText(want),
-           saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot, so cut the pump supply");
+           saved ? "" : "; NOT saved in NVS: back to the saved mode after a reboot");
   load_mode = want;
   pvlog_event(&plog, "load_mode", text);
   Serial.printf("# load mode: %s\n", text);
@@ -1626,8 +1626,7 @@ void setup() {
     char stops[96];
     if (*pump_latch_text(latch_record, stops, sizeof(stops))) {
       char text[160];
-      snprintf(text, sizeof(text), "still stopped after the reset: %s; the pump stays off until PUMP RESET",
-               stops);
+      snprintf(text, sizeof(text), "still stopped after the reset: %s; off until PUMP RESET", stops);
       pvlog_event(&plog, "PUMP_FAULT", text);
       pumpLog(text);
       wifiFaultAlert("PUMP_FAULT", text);

@@ -93,7 +93,7 @@ typedef struct {
 uint32_t pump_latch_record(const pump_latch_t *l, uint32_t trip_reason, uint32_t keep);
 uint32_t pump_latch_trip(uint32_t record);             // its PUMP_TRIP_*
 uint32_t pump_latch_keep(uint32_t record);             // its PUMP_KEEP_* bits
-// The stops in words, joined by " and "; "" if there is none.
+// The stops in words, joined by ", "; "" if there is none.
 const char *pump_latch_text(uint32_t record, char *out, uint32_t size);
 // The record this boot starts with, and has to write before anything else. in_flash: what was
 // read (0 = nothing, or not readable). Its write mark differs from in_flash, so that the write

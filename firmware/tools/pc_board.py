@@ -48,9 +48,10 @@ def build(folder, *defines, sketch=None, src=None):
         objects.append(str(c.with_suffix(".o")))
         run([find_gxx().replace("g++", "gcc"), "-std=c99", "-O1", *defines, *inc, "-c", str(c), "-o",
              objects[-1]])
-    exe = folder / ("logger.exe" if sys.platform == "win32" else "logger")
-    run([find_gxx(), "-std=c++17", "-O1", *defines, *inc, str(folder / "main.cpp"),
-         str(folder / "pv_pump.cpp"), *objects, "-o", str(exe)])
+    windows = sys.platform == "win32"      # there static: Git Bash finds another libstdc++-6.dll first
+    exe = folder / ("logger.exe" if windows else "logger")
+    run([find_gxx(), "-std=c++17", "-O1", *(["-static"] if windows else []), *defines, *inc,
+         str(folder / "main.cpp"), str(folder / "pv_pump.cpp"), *objects, "-o", str(exe)])
     return exe
 
 

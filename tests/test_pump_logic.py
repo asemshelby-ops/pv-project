@@ -342,7 +342,7 @@ def test_the_stops_in_words(lib):
     assert text(CLEAR) == text(CLEAR | RUNNING) == ""
     assert text(CLEAR | DRY) == "dry run" and text(CLEAR | NO_FLOW) == "no-flow stop"
     every = text(CLEAR | NO_RECORD | NO_FLOW | SELFTEST)
-    assert every == "no record from before the reset and no-flow stop and self-test fault" and len(every) < 96
+    assert every == "no record from before the reset, no-flow stop, self-test fault" and len(every) < 96
     assert text(CLEAR | NO_RECORD | NO_FLOW | SELFTEST, 10) == every[:9]
 
 

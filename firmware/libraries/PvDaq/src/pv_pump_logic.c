@@ -118,7 +118,7 @@ const char *pump_latch_text(uint32_t record, char *out, uint32_t size) {
   if (size) out[0] = '\0';
   for (int k = 0; k < 3; k++) {
     if (!part[k][0] || n >= size) continue;
-    n += (uint32_t)snprintf(out + n, size - n, "%s%s", n ? " and " : "", part[k]);
+    n += (uint32_t)snprintf(out + n, size - n, "%s%s", n ? ", " : "", part[k]);
   }
   return out;
 }
