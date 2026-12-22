@@ -47,7 +47,8 @@ typedef struct {
 
 void probe_init(probe_check_t *P, const probe_cfg_t *cfg);
 
-/* Feed T1..T5 at time `now_s` (monotonic seconds, e.g. unix_s or uptime_ms / 1000).
+/* Feed T1..T5 at time `now_s` (uptime_ms / 1000; not the clock's time: when the clock chip comes and
+ * goes, its jumps would run three checks within 30 s and call a good probe stuck).
  * Runs a cross-check only when at least check_s have elapsed since the previous check
  * (or on the very first call with >= 3 valid probes to anchor references).
  * Returns bitmask of flags that CHANGED (old_flags ^ new_flags); 0 if no transition. */

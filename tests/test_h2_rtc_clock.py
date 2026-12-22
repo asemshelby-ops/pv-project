@@ -8,6 +8,7 @@ Each fix is tested directly against the compiled firmware code via ctypes:
 """
 import ctypes
 import importlib.util
+import math
 import pathlib
 import shutil
 import subprocess
@@ -66,7 +67,8 @@ struct FakeI2cState {
   uint8_t time_regs[7] = {0x00, 0x00, 0x06, 0x03, 0x25, 0x11, 0x26}; // 2026-11-25 06:00:00
   uint8_t status_reg = 0x00;
   uint8_t uninit_fail_byte = 0xFF;  // simulates RTClib 2.1.4 uninitialised stack byte on failure
-  float die_temp = 35.25f;
+  int temp_bytes = 2;
+  uint8_t temp_regs[2] = {0x19, 0x40};  // the datasheet's example: 25.25 C
   int status_reads = 0;
   int lost_power_calls = 0;
 };
@@ -111,6 +113,11 @@ class TwoWire {
       if (n >= 1) rx_[0] = g_i2c.status_reg;
       rx_len_ = n;
       return (uint8_t)n;
+    }
+    if (reg_ == 0x11) {
+      rx_len_ = g_i2c.temp_bytes < (int)qty ? g_i2c.temp_bytes : (int)qty;
+      for (int i = 0; i < rx_len_; i++) rx_[i] = g_i2c.temp_regs[i];
+      return (uint8_t)rx_len_;
     }
     return 0;
   }
@@ -174,7 +181,6 @@ class RTC_DS3231 {
     return (b >> 7) != 0;
   }
   void adjust(const DateTime & /*dt*/) { g_i2c.status_reg &= (uint8_t)~0x80u; }
-  float getTemperature() { return g_i2c.die_temp; }
 };
 """
 
@@ -206,6 +212,13 @@ void ds_set_bus(int ack, int fail_time_endtx, int time_bytes,
   g_i2c.status_reg = status_reg;
 }
 
+void ds_set_temp(int bytes, uint8_t msb, uint8_t lsb) {
+  g_i2c.temp_bytes = bytes;
+  g_i2c.temp_regs[0] = msb;
+  g_i2c.temp_regs[1] = lsb;
+}
+
+float ds_temp(void) { return g_rtc->temperatureC; }
 int ds_begin(void) { return g_rtc->begin() ? 1 : 0; }
 int ds_read(void) { return g_rtc->read() ? 1 : 0; }
 int ds_time_valid(void) { return g_rtc->timeValid ? 1 : 0; }
@@ -235,6 +248,8 @@ def ds3231_lib():
     so.ds_set_bus.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int,
                               ctypes.c_int, ctypes.c_int, ctypes.c_uint8]
     so.ds_unix.restype = ctypes.c_uint32
+    so.ds_set_temp.argtypes = [ctypes.c_int, ctypes.c_uint8, ctypes.c_uint8]
+    so.ds_temp.restype = ctypes.c_float
     return so
 
 
@@ -310,6 +325,24 @@ def test_fix_a_ds3231_reads_0x0f_every_row_without_lostpower(ds3231_lib):
     code_lines = [l.split("//", 1)[0]
                   for l in (PVDAQ_SRC / "pv_ds3231.cpp").read_text(encoding="utf-8").splitlines()]
     assert not any("lostPower" in l for l in code_lines)
+
+
+@needs_gxx
+def test_a_failed_read_of_the_box_temperature_is_an_empty_value(ds3231_lib):
+    """T_encl. RTClib's getTemperature() does not notice a failed read and returns 17.00 C (audit L2)."""
+    so = ds3231_lib
+    so.ds_reset()
+    assert so.ds_begin() == 1
+    for msb, lsb, celsius in ((0x19, 0x40, 25.25), (0x41, 0xC0, 65.75), (0xF5, 0xC0, -10.25), (0, 0, 0.0)):
+        so.ds_set_temp(2, msb, lsb)
+        assert so.ds_read() == 1 and so.ds_temp() == celsius
+    for n in (0, 1):                                         # bytes that came
+        so.ds_set_temp(n, 0x19, 0x40)
+        assert so.ds_read() == 1 and math.isnan(so.ds_temp())        # the time of the row is still good
+        assert so.ds_time_valid() == 1 and so.ds_unix() == 1795586400
+    so.ds_set_temp(2, 0x19, 0x40)
+    so.ds_set_bus(1, 1, 7, 0, 1, 0x00)
+    assert so.ds_read() == 0 and math.isnan(so.ds_temp())    # no time: not the last temperature either
 
 
 # =============================================================================================

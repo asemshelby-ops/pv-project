@@ -55,6 +55,28 @@ void marker_init(marker_dec_t *M, const marker_cfg_t *cfg, int initial_pressed, 
  * and out_ms != NULL, writes the press timestamp (ms) into *out_ms. */
 int marker_update(marker_dec_t *M, int pressed, uint32_t now_ms, uint32_t *out_ms);
 
+/* The button's edges wait here from the moment they happen until the logger has time for them. It is
+ * busy for about a second in every row (a DS18B20 conversion, the card), and a press in that second
+ * used to be lost or to become another code. An edge stays only if the level then lasts debounce_ms:
+ * contact bounce takes no room. */
+#define MARKER_EDGES 32   /* 16 presses in one busy spell */
+typedef struct {
+  uint32_t debounce_ms;
+  volatile uint32_t ms[MARKER_EDGES];
+  volatile uint8_t pressed[MARKER_EDGES];
+  volatile uint32_t put, got;    /* edges stored / decoded since boot; put - got wait */
+  volatile uint8_t level;        /* the button after the newest edge */
+} marker_edges_t;
+
+void marker_edges_init(marker_edges_t *Q, uint32_t debounce_ms, int pressed);
+
+/* The level now, from the pin's interrupt or from the loop (then with interrupts off). */
+void marker_edge(marker_edges_t *Q, int pressed, uint32_t now_ms);
+
+/* Decodes what waits, each edge at its own time. Returns one code at most, like marker_update();
+ * call it again for the next. The decoder's own debounce_ms is 0 here: the edges are clean. */
+int marker_decode(marker_dec_t *M, marker_edges_t *Q, uint32_t now_ms, uint32_t *out_ms);
+
 const char *marker_code_text(int code);
 uint32_t marker_sizeof(void);
 uint32_t marker_cfg_sizeof(void);

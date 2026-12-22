@@ -20,7 +20,7 @@ using std::min;
 
 #define IRAM_ATTR
 #define RTC_NOINIT_ATTR
-enum { LOW = 0, HIGH = 1, INPUT = 1, OUTPUT = 3, INPUT_PULLUP = 5, FALLING = 2, FILE_READ = 0 };
+enum { LOW = 0, HIGH = 1, INPUT = 1, OUTPUT = 3, INPUT_PULLUP = 5, FALLING = 2, CHANGE = 3, FILE_READ = 0 };
 
 inline uint32_t millis() { return board.now_ms(); }
 inline void delay(uint32_t ms) { board.pass_us(1000ull * ms); }
@@ -28,7 +28,11 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
 inline int digitalRead(int pin) { return board.pin(pin); }
 inline int digitalPinToInterrupt(int pin) { return pin; }
-inline void attachInterrupt(int, void (*)(), int) {}
+inline void noInterrupts() {}
+inline void interrupts() {}
+inline void attachInterrupt(int pin, void (*isr)(), int mode) {
+  if (pin == 27 && mode == CHANGE) board.button_isr = isr;
+}
 
 inline bool ledcAttachChannel(int, uint32_t, uint8_t, uint8_t) { return board.ledc_ok != 0; }
 inline void ledcDetach(int) {}

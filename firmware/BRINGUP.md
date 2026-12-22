@@ -353,18 +353,27 @@ is not accurate there (ESP-IDF docs). Use Modbus for low light.
 | One leg | GPIO27 (internal pull-up) |
 | Other leg | GND |
 
-Check with the logger: each press prints `# marker: date,time,millis` and appends the same
-row to `/markers.csv` (header `date,time,millis`), for example
-`2026-11-05,07:12:34.567,1234567`:
+Check with the logger: each press code (§16, §17 row 4) prints `# marker: …` and appends the same row to
+`/markers.csv` (header `date,time,millis,code,meaning`), for example
+`2026-11-05,07:12:34.567,1234567,1,panel_cleaned`, about 2 s after the first press:
 
 - `date`, `time` — UTC, time with milliseconds (`HH:MM:SS.mmm`), for alignment with an
   external data logger.
-- `millis` — ESP32 uptime in ms at the press (taken in the interrupt).
+- `millis` — ESP32 uptime in ms at the first press of the code (taken in the interrupt).
 
 The DS3231 counts whole seconds, so the logger notes `millis()` at the moment the RTC second
 changes (after the first sample, then every 60 s) and times each press from that edge.
 Accuracy is a few ms `[EST]`: check it against the external logger. A press before the
-first edge is found, or with the RTC missing, writes `,,millis`. 200 ms debounce.
+first edge is found, or with the RTC missing since the start, writes `,,millis,…`. If the RTC fails
+later, the last edge that was found still serves. 40 ms debounce.
+
+**Bench check, 5 minutes (firmware since 2026-12-22, checked on a PC only).** The logger used to miss
+presses while it read a row, about 1 s of every 10 s.
+
+1. Card in. Give 20 times **3 short presses**, about 7 s apart, so they fall on every moment of the 10 s row.
+   Right: 20 rows `shade_cloth_on` in `/markers.csv`, no other code, none missing.
+2. Pull the card out and give 10 more. Put it back in, wait 1 minute: 30 rows. Each press now also competes with
+   the writes to the internal flash; note how many are missing.
 
 The 10 s CSV schema has no test_marker column yet: it is a proposed addition awaiting
 confirmation (CLAUDE.md), so presses go to their own file. Rows written before 2026-11-10

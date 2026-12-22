@@ -688,6 +688,12 @@ int pvlog_commit(pvlog_t *L, pvstore_t *S, const pvstore_io_t *sio, pvlog_row_t 
     pvlog_format_row(L, r, pvstore_waiting(S), pvstore_dropped(S), line, size);
     if (!pvstore_buffer(S, sio, PVK_ROW, path, line, row_key_len(line))) where = PVSTORE_LOST;
   }
+  if (where == PVSTORE_LOST && S->sd_up) {  /* the flash refused it, the card is back: past the older lines */
+    r->status = status | ST_SD_RETRY;
+    pvlog_format_row(L, r, pvstore_waiting(S), pvstore_dropped(S), line, size);
+    if (pvstore_try_card(S, sio, PVK_ROW, path, line, row_key_len(line))) where = PVSTORE_SD_RETRY;
+  }
+  if (where == PVSTORE_LOST) pvstore_lost(S, sio);
   L->prev_row_lost = where == PVSTORE_LOST;
 
   take_notices(L, S);

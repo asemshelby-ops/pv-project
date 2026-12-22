@@ -75,6 +75,7 @@ class StoreIo(ctypes.Structure):      # mirrors pvstore_io_t (pv_store_logic.h),
         ("fs_remove", ctypes.CFUNCTYPE(ctypes.c_int, ptr, u32)),
         ("fs_save", ctypes.CFUNCTYPE(ctypes.c_int, ptr, ctypes.c_char_p)),
         ("fs_load", ctypes.CFUNCTYPE(ctypes.c_int, ptr, PU8, ctypes.c_int)),
+        ("fs_free", ctypes.CFUNCTYPE(i32, ptr)),
         ("log", ctypes.CFUNCTYPE(None, ptr, ctypes.c_char_p)),
     ]
 
@@ -462,6 +463,9 @@ class Rig:
         for k, b in enumerate(self.flash_state[:n]):
             buf[k] = b
         return min(len(self.flash_state), n)
+
+    def fs_free(self, _):
+        return self.flash_capacity - sum(len(v) for v in self.flash.values()) if self.flash_ok else -1
 
     def store_io(self):
         io = StoreIo()

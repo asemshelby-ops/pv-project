@@ -2,6 +2,23 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-22 — The logger keeps and labels all it can (`logger-field-faults`, from main `2701987`)
+- Before Campaign 1 the real `logger.ino` ran on a PC, on the fake board, with card, flash, clock, sensors and supply
+  failing. Fixed from the audit: H3, M2, M3, L2, L8, parts of L6 and L9; and three faults that nobody knew.
+- Marker button: 8.8 % of the codes were lost or saved as another one, because nobody looked at the button for about
+  1 s of every row. An interrupt notes every edge now: 5,157 of 5,157 right, at the right time, also while the clock
+  chip does not answer.
+- Buffer: a card that refuses writes for 11 h cost 2,601 rows, now none (14 h: 3,687, now the 988 that no longer fit).
+  One line that the flash refused cost up to 30 waiting rows, now only itself. A buffer file that could not be counted
+  at boot was deleted after its first line. One outage gives one `sd_lost` and one `sd_back`.
+- `T_encl` said 17.00 °C when its read failed, now nothing. A good back sensor was called "stuck" 2 min after the clock
+  chip came and went, now not before 30 min.
+- Checks: one failure, or one restart, at each of 777 storage calls of an outage; 105,886 rows with random faults, none
+  lost that card or flash could take; 138,252 rows with failing sensors and clock, no wrong value. 58 deliberately
+  broken versions: 56 noticed, the other two cannot happen on this board.
+- `pv_config.h` and the columns of the row file are unchanged. Not run on a board: BRINGUP §9 has a 5-minute check of
+  the button. What is left is in docs/known-issues.md.
+
 ## 2026-12-22 — A bad back sensor no longer counts in the reports (`daily-report-bad-sensor`)
 - The daily report, the 08:00 Telegram message (`scada/notify.py`) and the Power BI table leave out a back sensor that
   gives no value or that the logger marks, as the SCADA tile does, and for the whole day one that was more than 3 °C

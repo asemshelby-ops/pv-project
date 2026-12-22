@@ -21,7 +21,7 @@ class PvDs3231 : public PvDevice {
   bool timeValid = false;       // false when DS3231 OSF bit (0x0F bit 7) is set
 
  private:
-  bool readStatus(uint8_t &reg);
+  bool readRegs(uint8_t reg, uint8_t *b, uint8_t n);
   TwoWire &wire_;
   RTC_DS3231 rtc_;
   uint32_t unix_ = 0;   // stored as seconds: RTClib's DateTime has no copy-assignment

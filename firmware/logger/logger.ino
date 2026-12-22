@@ -206,6 +206,7 @@ const char *PUMP_HEADER =
 volatile uint32_t mark_ms = 0;    // last button press (ISR / decoder), 0 = none pending
 int mark_code = MARKER_NONE;      // decoded press code (1..4; Part 4)
 marker_dec_t marker_dec;          // GPIO27 multi-press / long-press decoder (pv_marker_logic.c)
+marker_edges_t marker_edges;      // the presses it has not decoded yet, noted by the interrupt
 probe_check_t probe_check;        // 10-min DS18B20 panel probe cross-check (pv_probe_logic.c)
 sched_table_t sched;              // /schedule.csv spray blocks (pv_sched_logic.c, ENABLE_BLOCKS 1)
 uint32_t last_alarm_unix_s = 0;   // UTC of last detector alarm (status page)
@@ -217,7 +218,7 @@ float wifi_energy_j_day = 0.0f;
 
 // Millisecond UTC for marker rows. The DS3231 counts whole seconds, so the logger notes
 // millis() at the moment the RTC second changes: UTC second anchor_s began at anchor_ms.
-uint32_t anchor_s = 0;            // 0 = no anchor (RTC missing or not set)
+uint32_t anchor_s = 0;            // 0 = none since boot (RTC missing or not set)
 uint32_t anchor_ms = 0;
 
 // ---- PV load mode (LOAD C | LOAD R; decision 2026-11-21) ----------------------------------------
@@ -294,7 +295,10 @@ void ctrlDesignEvent(const char *why) {
 }
 
 // ---- helpers ------------------------------------------------------------------------------
-void IRAM_ATTR onMarker() {
+void IRAM_ATTR onMarkerEdge() {
+  marker_edge(&marker_edges, digitalRead(pins::MARKER_BUTTON) == LOW, millis());
+}
+void IRAM_ATTR onMarker() {       // ENABLE_MARKER_CODES 0: every press is the same marker
   static uint32_t last = 0;
   uint32_t now = millis();
   if (now - last > 200) mark_ms = now;  // 200 ms debounce
@@ -313,18 +317,21 @@ bool romIsZero(const uint8_t *r) {
   return true;
 }
 
-// What must go on while the logger waits for something (a DS18B20 conversion, the RTC edge).
+// One code at a time: while it waits for logMarker() the edges after it wait too.
 void pollMarker() {
-  if (!ENABLE_MARKER_CODES) return;
+  if (!ENABLE_MARKER_CODES || mark_ms) return;
+  noInterrupts();
+  onMarkerEdge();                 // an edge the interrupt missed (it is off during a flash write)
+  interrupts();
   uint32_t ts = 0;
-  const int code = marker_update(&marker_dec, digitalRead(pins::MARKER_BUTTON) == LOW ? 1 : 0,
-                                 millis(), &ts);
+  const int code = marker_decode(&marker_dec, &marker_edges, millis(), &ts);
   if (code != MARKER_NONE) {
     mark_code = code;
     mark_ms = ts ? ts : 1u;
   }
 }
 
+// What must go on while the logger waits for something (a DS18B20 conversion, the RTC edge).
 void background() {
   pollMarker();
   if (ENABLE_PUMP) {
@@ -471,9 +478,14 @@ int32_t sioSegLines(void *, uint32_t seq, uint32_t off) {
 int sioSegRemove(void *, uint32_t seq) { return flash_ring.remove(seq); }
 int sioSave(void *, const char *text) { return flash_ring.save(text); }
 int sioLoad(void *, char *buf, int n) { return flash_ring.load(buf, (size_t)n); }
+int32_t sioFree(void *) {  // asked only after a failed write
+  flash_ring.read();
+  if (!flash_ring.totalBytes) return -1;  // the file system does not answer
+  return flash_ring.usedBytes < flash_ring.totalBytes ? (int32_t)(flash_ring.totalBytes - flash_ring.usedBytes) : 0;
+}
 const pvstore_io_t SIO = {nullptr,      ioMillis,     sioMount,     sioSize,   sioAppend,
                           sioTail,      sioRange,     sioSegSize,   sioSegAppend, sioSegRead,
-                          sioSegLines,  sioSegRemove, sioSave,      sioLoad,   ioLog};
+                          sioSegLines,  sioSegRemove, sioSave,      sioLoad,   sioFree, ioLog};
 
 // Column of a ROM: "T1".."T7", or "-" if no table lists it.
 void romColumn(const uint8_t *rom, char *out, size_t size) {
@@ -590,8 +602,7 @@ void sample(uint32_t n) {
   row.t_encl = rtc.ok() ? rtc.temperatureC : NAN;
   // Part 5: 10-min DS18B20 panel probe cross-check (never drops raw data in firmware).
   {
-    const uint32_t now_s = row.have_time ? row.unix_s : (row.uptime_ms / 1000u);
-    const uint32_t changed = probe_update(&probe_check, now_s, row.t);
+    const uint32_t changed = probe_update(&probe_check, row.uptime_ms / 1000u, row.t);
     row.probe_flag = probe_check.flags;
     if (changed) {
       for (int k = 0; k < PROBE_N_PANEL; k++) {
@@ -751,9 +762,9 @@ void sample(uint32_t n) {
 
 // Polls the RTC until its second changes and records that edge (blocks up to ~1.1 s).
 // The edge is found to within one RTC read over I2C, a few ms [EST: check on the bench].
-// Repeated every RESYNC_EVERY samples so the ESP32 crystal drift between edges stays small.
+// Repeated every RESYNC_EVERY samples so the ESP32 crystal drift between edges stays small. If the
+// clock does not answer then, the older edge still serves: a marker keeps its time.
 void syncRtcEdge() {
-  anchor_s = 0;
   at(AT_RTC_EDGE);
   if (!rtc.ok() || !rtc.read() || !rtc.timeValid) return;
   const uint32_t s0 = rtc.time().unixtime();
@@ -1468,12 +1479,13 @@ void setup() {
   enableLoopWDT();
   pinMode(pins::MARKER_BUTTON, INPUT_PULLUP);
   {
-    const marker_cfg_t mcfg = {MARKER_DEBOUNCE_MS, MARKER_MIN_PRESS_MS, MARKER_WINDOW_MS,
-                               MARKER_LONG_MS};
-    marker_init(&marker_dec, &mcfg, digitalRead(pins::MARKER_BUTTON) == LOW ? 1 : 0, millis());
+    const marker_cfg_t mcfg = {0, MARKER_MIN_PRESS_MS, MARKER_WINDOW_MS, MARKER_LONG_MS};
+    const int pressed = digitalRead(pins::MARKER_BUTTON) == LOW;
+    marker_init(&marker_dec, &mcfg, pressed, millis());
+    marker_edges_init(&marker_edges, MARKER_DEBOUNCE_MS, pressed);
   }
-  if (!ENABLE_MARKER_CODES)
-    attachInterrupt(digitalPinToInterrupt(pins::MARKER_BUTTON), onMarker, FALLING);
+  attachInterrupt(digitalPinToInterrupt(pins::MARKER_BUTTON),
+                  ENABLE_MARKER_CODES ? onMarkerEdge : onMarker, ENABLE_MARKER_CODES ? CHANGE : FALLING);
   {
     const uint32_t fault_checks = (PROBE_CHECK_S > 0u) ? (PROBE_FAULT_MIN * 60u / PROBE_CHECK_S) : 3u;
     const probe_cfg_t pcfg = {ENABLE_PROBE_CHECK, PROBE_CHECK_S, fault_checks, PROBE_DEV_MAX_C,

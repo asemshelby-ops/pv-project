@@ -2,6 +2,7 @@
 // Every value a test can change is in Board::set(). Nothing here is a measured property of our
 // pump or sensors: these are inputs for tests of the program's logic.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -18,9 +19,19 @@ struct Board {
   double rtc_ok = 1, rtc_valid = 1;
   double g = 800, ta = 35, t_mod = 55, bat_v = 12.8;
   double probes = 5;             // back-sheet probes that answer
+  double t1 = -999;              // the first one's own temperature; -999 = like the others
   double amps = -1;              // pump current; -1 = 0.6 A x duty (a made-up healthy pump)
   double water = 1;              // 1 = the flow sensor counts while the pump runs
-  double flow_ok = 1, ina_ok = 1, hub_ok = 1, ledc_ok = 1, sd_ok = 1;
+  double flow_ok = 1, ina_ok = 1, hub_ok = 1, ledc_ok = 1, sd_ok = 1, pyr_ok = 1, env_ok = 1;
+  double sd_write = 1;           // with sd_ok 1: 1 = writes work, 0 = nothing is written, 2 = half of it,
+                                 // 3 = all of it; 0, 2 and 3 report a failed write
+  double sd_cut = 0;             // 1 = a power cut in a write leaves half of it on the card, 0 = nothing
+  double ring_ok = 1;            // 0 = the internal flash does not answer
+  double ring_write = 1;         // 0 = it can be read, but takes no writes (removing a file is one)
+  double ring_kb = 1408;         // its size; the Wi-Fi build has 128
+  double button = 0;             // the marker button on GPIO27: 1 = pressed
+  double button_irq = 1;         // 0 = its interrupt does not come (the pin still reads right)
+  double wave = 0;               // 1 = every sensor value tells the time it was read (value())
   double float_pin = 0;          // GPIO39: 0 = the tank is full (FLOAT_LOW_LEVEL 1)
   double alarm = 0;              // 1 = NASIM reports a spike at the next row (once)
   double nvs_ok = 1;             // 0 = the flash store does not open
@@ -32,14 +43,28 @@ struct Board {
   bool set(const std::string &name, double v) {
     struct { const char *n; double *p; } T[] = {
         {"utc0", &utc0}, {"rtc_ok", &rtc_ok}, {"rtc_valid", &rtc_valid}, {"g", &g}, {"ta", &ta},
-        {"t_mod", &t_mod}, {"bat_v", &bat_v}, {"probes", &probes}, {"amps", &amps},
+        {"t_mod", &t_mod}, {"bat_v", &bat_v}, {"probes", &probes}, {"t1", &t1}, {"amps", &amps},
         {"water", &water}, {"flow_ok", &flow_ok}, {"ina_ok", &ina_ok}, {"hub_ok", &hub_ok},
         {"ledc_ok", &ledc_ok}, {"sd_ok", &sd_ok}, {"float_pin", &float_pin}, {"alarm", &alarm},
         {"nvs_ok", &nvs_ok}, {"nvs_write_ok", &nvs_write_ok}, {"reset_reason", &reset_reason},
-        {"sd_ms", &sd_ms}, {"seed", &seed}};
-    for (auto &t : T)
-      if (name == t.n) return *t.p = v, true;
+        {"sd_ms", &sd_ms}, {"seed", &seed}, {"pyr_ok", &pyr_ok}, {"env_ok", &env_ok},
+        {"sd_write", &sd_write}, {"sd_cut", &sd_cut}, {"ring_write", &ring_write},
+        {"ring_ok", &ring_ok}, {"ring_kb", &ring_kb},
+        {"button", &button}, {"button_irq", &button_irq}, {"wave", &wave}};
+    for (auto &t : T) {
+      if (name != t.n) continue;
+      const bool edge = t.p == &button && button != v;
+      *t.p = v;
+      if (edge && button_isr && button_irq) button_isr();
+      return true;
+    }
     return false;
+  }
+
+  // With wave 1: seconds of the hour (0..3599.999), so a row's values show when they were read. Each
+  // sensor scales and shifts it, so a value in the wrong column shows too.
+  double value(double fixed, double scale, double shift) const {
+    return wave ? shift + scale * std::fmod(utc0 + (double)us / 1e6, 3600.0) : fixed;
   }
 
   std::string dir = ".";         // the "flash" and the "card" are folders in here
@@ -50,21 +75,25 @@ struct Board {
   uint32_t duty = 0;             // counts on the pump pin now
   double pulses = 0;             // flow pulses since boot
   void (*watch)() = nullptr;     // called whenever time passes (main.cpp)
+  void (*button_isr)() = nullptr;  // attachInterrupt(GPIO27, ..., CHANGE)
 
   // ---- time ----
   // Every look at the clock and every driver call takes a little time, so a wait ends, and the
   // power can go in the middle of any function that waits or talks to a device.
   void pass_us(uint64_t d) {
-    us += d;
-    while (!later.empty() && later.begin()->first <= us) {
-      std::istringstream in(later.begin()->second);
+    const uint64_t stop = us + d;
+    while (!later.empty() && later.begin()->first <= stop) {
+      us = std::max(us, later.begin()->first);  // it happens at its own moment, in the middle of a wait
+      const std::string what = later.begin()->second;
+      later.erase(later.begin());
+      std::istringstream in(what);
       std::string name;
       double v = 0;
       in >> name >> v;
+      say("@", "set " + what);
       if (!set(name, v)) end("bad at command", 2);
-      say("@", "set " + later.begin()->second);
-      later.erase(later.begin());
     }
+    us = std::max(us, stop);
     if (duty && water) pulses += 60.0 * (double)d / 1e6;  // made up: 60 pulses per second
     if (watch) watch();
     if (us >= die_us) end("power lost", 0);
@@ -78,7 +107,7 @@ struct Board {
   uint32_t utc() const { return (uint32_t)(utc0 + (double)us / 1e6); }
 
   // ---- pins ----
-  int pin(int p) const { return p == 39 ? (int)float_pin : 1; }  // 27, the button: not pressed
+  int pin(int p) const { return p == 39 ? (int)float_pin : p == 27 ? !button : 1; }
   void pwm(int p, uint32_t counts) {
     if (p != 32) return;
     if (counts && !duty) say("@", "pump on");

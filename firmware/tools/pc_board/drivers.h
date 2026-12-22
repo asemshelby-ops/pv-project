@@ -66,10 +66,10 @@ class PvDs3231 : public FakeDevice {
 
 class PvBme280 : public FakeDevice {
  public:
-  bool begin() override { return answer(1); }
+  bool begin() override { return answer(board.env_ok); }
   bool read() override {
-    temperatureC = (float)board.ta;
-    return answer(1);
+    temperatureC = (float)board.value(board.ta, 0.01, 20);
+    return answer(board.env_ok);
   }
   const char *name() const override { return "BME280"; }
   float temperatureC = NAN, humidityPct = 20;
@@ -112,8 +112,8 @@ class PvIna226 : public PvDevice {
     return setStatus(status() == PvStatus::NotStarted ? PvStatus::NotFound : PvStatus::ReadError);
   }
   bool values() {
-    busV = (float)(ch_ == PAHUB_CH_PANEL ? 13.5 : board.bat_v);
-    currentA = (float)(ch_ == PAHUB_CH_PANEL ? 4.0 : board.duty ? board.pump_amps() : 0.0);
+    busV = (float)(ch_ == PAHUB_CH_PANEL ? board.value(13.5, 0.002, 10) : board.bat_v);
+    currentA = (float)(ch_ == PAHUB_CH_PANEL ? board.value(4.0, 0.001, 1) : board.duty ? board.pump_amps() : 0.0);
     powerW = busV * currentA;
     return true;
   }
@@ -141,9 +141,10 @@ class PvDs18b20 : public FakeDevice {
   }
   float readRom(const uint8_t *r) {
     board.pass_us(10000);
-    for (int k = 0; k < count; k++)
-      if (!memcmp(rom[k], r, 8)) return k < (int)board.probes ? (float)board.t_mod : NAN;
-    return NAN;
+    const int k = indexOf(r);
+    if (k < 0 || k >= (int)board.probes) return NAN;
+    if (k == 0 && board.t1 != -999) return (float)board.t1;
+    return (float)(board.value(board.t_mod, 0.01, 30) + board.wave * 0.1 * k);
   }
   const char *name() const override { return "DS18B20"; }
   uint8_t count = 0;
@@ -161,11 +162,11 @@ class PvDs18b20 : public FakeDevice {
 class PvPyr20Modbus : public FakeDevice {
  public:
   PvPyr20Modbus(HardwareSerial &, int, int) {}
-  bool begin() override { return answer(1); }
+  bool begin() override { return answer(board.pyr_ok); }
   bool read() override {
-    irradiance = (float)board.g;
+    irradiance = (float)board.value(board.g, 0.2, 100);
     board.pass_us(30000);
-    return answer(1);
+    return answer(board.pyr_ok);
   }
   const char *name() const override { return "PYR20 Modbus"; }
   float irradiance = NAN;
@@ -206,8 +207,20 @@ class PvSdCard : public FakeDevice {
   bool read() override { return answer(board.sd_ok); }
   const char *name() const override { return "microSD"; }
   bool appendBytes(const char *path, const char *data, size_t n) {
-    board.pass_us((uint64_t)(1000 * board.sd_ms));
-    return answer(board.sd_ok) && pcAppend(pcPath("sd", path), data, n);
+    size_t done = 0;  // bytes of this write that are on the card
+    const auto put = [&](size_t to) {
+      const size_t from = done;
+      done = to > from ? to : from;
+      return done == from || pcAppend(pcPath("sd", path), data + from, done - from);
+    };
+    const uint64_t half_us = (uint64_t)(500 * board.sd_ms);
+    if (board.sd_ok && board.sd_write == 1 && board.sd_cut) put(n / 2);  // there if the power goes now
+    board.pass_us(half_us);
+    if (!board.sd_ok || board.sd_write == 0) return answer(0);
+    if (board.sd_write != 1) return put(board.sd_write == 2 ? n / 2 : n), answer(0);
+    const bool ok = put(n);
+    board.pass_us(half_us);
+    return answer(1) && ok;
   }
   bool appendLine(const char *path, const char *line, const char *header = nullptr) {
     std::string t;
@@ -225,26 +238,40 @@ class PvSdCard : public FakeDevice {
   }
 };
 
+// Blocks of 4096 bytes, like LittleFS, which refuses a line when no block is left to copy one into.
 class PvFlashRing : public FakeDevice {
  public:
-  bool begin() override { return answer(1); }
-  bool read() override { return answer(1); }
+  bool begin() override {
+    used_ = 4;  // the file system itself
+    each([this](uint32_t s) { used_ += blocks(pcSize(seg(s))); });
+    return answer(board.ring_ok);
+  }
+  bool read() override {
+    totalBytes = board.ring_ok ? (size_t)board.ring_kb * 1024 : 0;  // LittleFS says 0 when it cannot tell
+    usedBytes = board.ring_ok ? used_ * 4096 : 0;
+    return true;
+  }
   const char *name() const override { return "LittleFS ring"; }
   int range(uint32_t *first, uint32_t *last) {
+    if (!board.ring_ok) return -1;
     int n = 0;
-    std::error_code e;
-    for (auto &f : std::filesystem::directory_iterator(board.dir + "/ring", e)) {
-      if (f.path().extension() != ".seg") continue;
-      const uint32_t s = (uint32_t)std::stoul(f.path().stem().string());
+    each([&](uint32_t s) {
       *first = n ? (s < *first ? s : *first) : s;
       *last = n ? (s > *last ? s : *last) : s;
       n = 1;
-    }
+    });
     return n;
   }
-  int32_t size(uint32_t seq) { return pcSize(seg(seq)); }
-  bool append(uint32_t seq, const char *d, size_t n) { return pcAppend(seg(seq), d, n); }
+  int32_t size(uint32_t seq) { return board.ring_ok ? pcSize(seg(seq)) : -1; }
+  bool append(uint32_t seq, const char *d, size_t n) {
+    const int32_t had = pcSize(seg(seq));
+    const size_t more = blocks(had + (int32_t)n) - blocks(had);
+    if (!writes() || (used_ + more + 1) * 4 > board.ring_kb) return false;
+    used_ += more;
+    return pcAppend(seg(seq), d, n);
+  }
   int readAt(uint32_t seq, uint32_t off, char *buf, size_t n) {
+    if (size(seq) < 0) return -1;
     const std::string t = pcRead(seg(seq));
     if (off >= t.size()) return 0;
     const size_t k = t.size() - off < n ? t.size() - off : n;
@@ -252,27 +279,41 @@ class PvFlashRing : public FakeDevice {
     return (int)k;
   }
   int32_t countLines(uint32_t seq, uint32_t off) {
+    if (size(seq) < 0) return -1;
     const std::string t = pcRead(seg(seq));
     int32_t n = 0;
     for (size_t k = off; k < t.size(); k++) n += t[k] == '\n';
     return n;
   }
-  bool remove(uint32_t seq) { return std::filesystem::remove(seg(seq)); }
+  bool remove(uint32_t seq) {
+    if (!writes()) return false;
+    used_ -= blocks(pcSize(seg(seq)));
+    return std::filesystem::remove(seg(seq));
+  }
   bool save(const char *text) {
+    if (!writes()) return false;
     std::filesystem::remove(board.dir + "/ring/state.txt");
     return pcAppend(board.dir + "/ring/state.txt", text, strlen(text));
   }
   int load(char *buf, size_t n) {
     const std::string t = pcRead(board.dir + "/ring/state.txt");
-    if (t.empty() || t.size() > n) return -1;
+    if (!board.ring_ok || t.empty() || t.size() > n) return -1;
     memcpy(buf, t.data(), t.size());
     return (int)t.size();
   }
   bool formatted = false;
-  size_t totalBytes = 1400000, usedBytes = 0;
+  size_t totalBytes = 0, usedBytes = 0;
 
  private:
   static std::string seg(uint32_t s) { return board.dir + "/ring/" + std::to_string(s) + ".seg"; }
+  static bool writes() { return board.ring_ok && board.ring_write; }
+  static size_t blocks(int32_t bytes) { return bytes > 0 ? (size_t)(bytes + 4095) / 4096 : 0; }
+  template <class F> static void each(F f) {
+    std::error_code e;
+    for (auto &x : std::filesystem::directory_iterator(board.dir + "/ring", e))
+      if (x.path().extension() == ".seg") f((uint32_t)std::stoul(x.path().stem().string()));
+  }
+  size_t used_ = 4;
 };
 
 class PvFlow : public FakeDevice {

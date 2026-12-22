@@ -15,7 +15,8 @@ void PvFlashRing::segPath(char *out, size_t size, uint32_t seq) {
 
 bool PvFlashRing::begin() {
   formatted = false;
-  if (!LittleFS.begin(false)) {      // no file system there yet: make one (internal flash only)
+  // No file system there yet: make one (internal flash only). Two tries: a format erases waiting rows.
+  if (!LittleFS.begin(false) && !LittleFS.begin(false)) {
     if (!LittleFS.begin(true)) return setStatus(PvStatus::NotFound, "mount and format failed");
     formatted = true;
   }

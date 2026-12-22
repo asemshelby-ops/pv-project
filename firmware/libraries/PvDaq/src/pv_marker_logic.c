@@ -3,6 +3,12 @@
 
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include <esp_attr.h> /* IRAM_ATTR: marker_edge() runs in the interrupt */
+#else
+#define IRAM_ATTR
+#endif
+
 void marker_init(marker_dec_t *M, const marker_cfg_t *cfg, int initial_pressed, uint32_t now_ms) {
   memset(M, 0, sizeof(*M));
   M->cfg = *cfg;
@@ -79,6 +85,43 @@ int marker_update(marker_dec_t *M, int pressed, uint32_t now_ms, uint32_t *out_m
   }
 
   return MARKER_NONE;
+}
+
+void marker_edges_init(marker_edges_t *Q, uint32_t debounce_ms, int pressed) {
+  memset(Q, 0, sizeof(*Q));
+  Q->debounce_ms = debounce_ms;
+  Q->level = pressed ? 1u : 0u;
+}
+
+void IRAM_ATTR marker_edge(marker_edges_t *Q, int pressed, uint32_t now_ms) {
+  const uint32_t put = Q->put;
+  const uint8_t p = pressed ? 1u : 0u;
+  if (p == Q->level) return;
+  if (put != Q->got && (uint32_t)(now_ms - Q->ms[(put - 1u) % MARKER_EDGES]) < Q->debounce_ms) {
+    Q->put = put - 1u;  /* the level before this one did not last: both edges were bounce */
+  } else if (put - Q->got < MARKER_EDGES) {
+    Q->ms[put % MARKER_EDGES] = now_ms;
+    Q->pressed[put % MARKER_EDGES] = p;
+    Q->put = put + 1u;
+  } else {
+    return;  /* full: the loop sees the level when there is room again */
+  }
+  Q->level = p;
+}
+
+int marker_decode(marker_dec_t *M, marker_edges_t *Q, uint32_t now_ms, uint32_t *out_ms) {
+  while (Q->got != Q->put) {
+    const uint32_t i = Q->got % MARKER_EDGES, t = Q->ms[i];
+    /* A younger edge may still be bounce. An older one the interrupt leaves alone. Signed: an edge that
+     * came after the caller looked at the clock is the youngest of all, not the oldest. */
+    if ((int32_t)(now_ms - t) < (int32_t)Q->debounce_ms) return MARKER_NONE;
+    int code = marker_update(M, M->debounced, t, out_ms);  /* what was due before this edge */
+    if (code != MARKER_NONE) return code;
+    code = marker_update(M, Q->pressed[i], t, out_ms);
+    Q->got++;
+    if (code != MARKER_NONE) return code;
+  }
+  return marker_update(M, M->debounced, now_ms, out_ms);
 }
 
 const char *marker_code_text(int code) {

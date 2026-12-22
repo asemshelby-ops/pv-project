@@ -188,7 +188,9 @@ flash); the card is reached through `PvSdCard`, the flash through `PvFlashRing`.
 3. Otherwise the line goes into the ring on the ESP32's own flash, with `SD_RETRY` +
    `SD_BUFFERED` in a row's `status` and the `sd` bit in `sens_fail`.
 4. **While anything waits in the ring, new lines go to the ring too**, even if the card is
-   back. That keeps every file in the order the lines were made. Copying is limited to 64
+   back. That keeps every file in the order the lines were made. One exception: a line that the
+   flash refuses goes to the card at once if the card is up (`SD_RETRY` alone), ahead of the
+   older ones. `analysis/ingest.py` sorts by time. Copying is limited to 64
    lines and 1 s per row, so a long backlog drains over several rows without stopping the
    sampling.
 
@@ -206,12 +208,15 @@ rows with a repeated time.
 only (LittleFS appends cheaply but rewrites a file to change its middle), plus
 `/ring/state.txt` with the place of the oldest line not yet on the card. Everything is on
 flash: lines survive a watchdog reset and a power cut, and the next boot goes on
-(`ring_found`).
+(`ring_found`). A file whose lines cannot be counted at that boot is copied as far as it can be
+read (`ring_error`). A file that cannot be read at three rows in a row is given up and counted.
 
 **Full.** Capacity 128 segments = 4096 lines ≈ 11 h of rows, or less if the 1.4 MB
 partition fills first. When full, the **oldest segment (32 lines) is given up** to make
 room for the newest, and counted: column `ring_dropped`, event `ring_full` (once per
 outage), and the total in `ring_flushed` when the card is back. Sampling never stops.
+Only a flash with less than 12 KB free counts as full (`PVSTORE_FULL_BYTES`). A line that is
+refused for another reason is lost alone; the waiting ones stay (since 2026-12-22).
 Copying a full ring back goes in **chunks, one per row** (follow-up of 2026-11-21): at
 most 64 lines and 1 s per row, the row's mount attempt included, and a line is started
 only if the time used so far plus the slowest line of this chunk still fits in the 1 s.
@@ -229,10 +234,14 @@ oldest segment is given up as above. If
 the flash itself cannot be used, a line that cannot reach the card is counted the same way
 (`ring_error`) and the next row that reaches the card carries `SD_RETRY`.
 
+**One outage, two events** (since 2026-12-22). `sd_lost` comes with the first failure, `sd_back` with
+the first line that reaches the card, not with the mount: a card can mount and still refuse every
+write.
+
 **Never formatted.** The logger mounts the card with `PvSdCard::begin()`, which cannot
 format; the store's driver table has no format function; a test checks both. The one
 thing that is formatted, once, is the **internal** flash partition if it holds no LittleFS
-(first boot of this firmware): event `ring_formatted`.
+(first boot of this firmware, after two failed mounts): event `ring_formatted`.
 
 Not buffered: `/rom_scan.txt`, and the pump files `/pump_log.csv` and `/PP*.csv` (only with
 `ENABLE_PUMP 1` or `HAS_FLOW 1`, bench and spray tests). They are written with the checked
@@ -275,6 +284,12 @@ the ring, an outage over midnight, an old-format day file on the card; and loadi
 simulated card with `analysis/ingest.py`. Four more pin the sketch's text: the watchdog,
 the first statement of `setup()`, the boot event, and that nothing is written past the
 store.
+
+Since 2026-12-22 the whole `logger.ino` also runs on a PC, on a fake board
+(`firmware/tools/pc_board.py`). `tests/test_logger_field_faults.py` puts it through a card that is
+away or refuses writes, a flash that is full, refuses or does not answer, a clock that comes and
+goes, failing sensors, power cuts, and marker presses at any moment of a row. It also lets every
+single storage call of an outage fail once, or the board restart in it.
 
 What they show: the decisions are right whatever the drivers return. What they do not
 show: that the real drivers return within their limits on the real buses (§8).
@@ -361,7 +376,7 @@ date,time,uptime_ms,event,detail
 2026-11-25,06:00:32,37402,sd_lost,card not answering or write failed: lines go to the LittleFS buffer
 2026-11-25,06:00:52,57392,sensor_fail,sd failed 3 rows in a row: row not written to the card at once
 2026-11-25,06:02:31,156675,sensor_ok,sd back after 12 failed rows
-2026-11-25,06:02:31,156705,sd_back,card mounted; 14 lines wait in the buffer
+2026-11-25,06:02:31,156705,sd_back,card works again; 14 lines wait in the buffer
 2026-11-25,06:02:31,156735,ring_flushed,14 lines copied from the buffer to the card in order; 0 given up
 ```
 
@@ -418,7 +433,7 @@ note it: that is the connector, not the firmware.
 | Serial, while out | rows keep coming every 10 s, each with `status` + 768 and `sens_fail` + 4096; once `# event: …,sd_lost,…`; after 3 rows once `…,sensor_fail,sd failed 3 rows in a row…`; a `# status:` line showing `microSD=not found` |
 | Serial, `ring_rows` | grows by 1 per row (plus the event lines): about 14 after 2 minutes |
 | Serial, `cycle_ms` | **read it off**: the normal value + the time of one failed mount. This is the number the watchdog margin rests on; it must stay far below 30 000 |
-| Serial, after re-inserting | within one row: `…,sd_back,card mounted; N lines wait…` and `…,ring_flushed,N lines copied from the buffer to the card in order; 0 given up`; rows again with `status` without 768 and `ring_rows` 0 |
+| Serial, after re-inserting | within one row: `…,sd_back,card works again; N lines wait…` and `…,ring_flushed,N lines copied from the buffer to the card in order; 0 given up`; rows again with `status` without 768 and `ring_rows` 0 |
 | Card, afterwards (on the PC) | the day file has **every** row of the two minutes: `time` steps by 10 s through the whole test with no gap and no repeat, the 12 or so rows of the outage carry 768 in `status`; `/events.csv` has the four lines; a marker pressed while the card was out is in `/markers.csv` in its place |
 | PC check | `python -c "from analysis import ingest; d = ingest.read_logger('E:/'); print(d.attrs, d['t_utc'].diff().dt.total_seconds().value_counts())"` → `rows_malformed` 0 and only 10.0 s steps over the test |
 | Not expected | a reset; a gap in `time`; the same row twice; any question about formatting the card |

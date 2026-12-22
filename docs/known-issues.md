@@ -64,13 +64,16 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 - The detector values in the dry-run files are a stand-in, not NASIM.
 
 ## Logger in the field (audit 2026-12-21, `docs/LOGGER_FIELD_AUDIT.md`)
-Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done on `h2-rtc-clock` (`fd817aa`, `1e358f1`, `8db4920`, `06eff3e`), nothing run on the board yet.
+Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done on `h2-rtc-clock` (`fd817aa`, `1e358f1`, `8db4920`, `06eff3e`),
+H3, M2, M3, L2 and L8 on `logger-field-faults`; nothing run on the board yet.
 - H1 no low-battery behaviour: the FAT card is written until the supply collapses.
 - H2 RTC (hardware items only — firmware fixes (a)–(d) done on `h2-rtc-clock`, `handover/16-h2-rtc-clock.md`): check fresh LIR2032 cell and DS3231 temperature grade on the bench; optional NTP sync when `HAS_WIFI 1`.
-- H3 marker presses are lost (about 10 %) or decoded as another code while a row is read
-  (default build, `ENABLE_MARKER_CODES 1`, no interrupt).
+- A press of the marker button that begins and ends inside one write to the internal flash is not seen: the interrupt
+  is off then. Only while the card is away, or at an hourly save. To be tried on the bench (BRINGUP §9).
+- A row can be on the card twice after a restart while the internal flash refused writes. `analysis/ingest.py` drops
+  the copy.
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
-- M1–M6 and L1–L13: see the report.
+- M1, M4–M6, L1, L3–L7 and L9–L13: see the report.
 - Pump, all with `ENABLE_PUMP 1` (default 0). A stop survives every reset since `pump-trip-latch` (checked with the
   real logger program on a PC, `tests/test_logger_on_pc.py`; not run on a board). What is left:
   - A crash or watchdog reset may leave the pump on until `setup()`, after a hang of up to 30 s (read in the ESP-IDF
