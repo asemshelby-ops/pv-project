@@ -279,16 +279,22 @@ def test_nothing_overlaps_on_the_fullest_page(tables, tmp_path, monkeypatch):
     dr.render(s, day, ev, g, tmp_path)
     monkeypatch.undo()
     fig, = figs
-    boxes = [(t.get_text(), t.get_window_extent()) for t in fig.texts if t.get_text().strip()]
-    tiles = [(a.texts, a.patches[0].get_window_extent()) for a in fig.axes if len(a.texts) == 3]
+    fig.set_dpi(150)                                         # the PNG's; close() changes it back
+    pen = fig.canvas.get_renderer()
+
+    def box(t):
+        return t.get_text(), t.get_window_extent(pen)
+    boxes = [box(t) for t in fig.texts if t.get_text().strip()]
+    tiles = [([box(t) for t in a.texts], a.patches[0].get_window_extent()) for a in fig.axes if len(a.texts) == 3]
+    width = fig.bbox.x1
     dr.plt.close(fig)
     assert len(tiles) == 5 and any("TEST DATA" in t for t, _ in boxes)
     for texts, tile in tiles:
-        assert all(t.get_window_extent().x1 < tile.x1 for t in texts), [t.get_text() for t in texts]
-    boxes += [(texts[0].get_text(), tile) for texts, tile in tiles]
+        assert all(b.x1 < tile.x1 for _, b in texts), texts
+    boxes += [(texts[0][0], tile) for texts, tile in tiles]
     assert any("On-board alarms" in t for t, _ in boxes) and any("Spike detectors" in t for t, _ in boxes)
     for k, (t, b) in enumerate(boxes):
-        assert b.x0 >= 0 and b.x1 <= fig.bbox.x1 and b.y0 >= 0, t
+        assert b.x0 >= 0 and b.x1 <= width and b.y0 >= 0, t
         assert not [u for u, c in boxes[k + 1:] if b.overlaps(c) and min(b.y1, c.y1) - max(b.y0, c.y0) > 1], t
 
 
