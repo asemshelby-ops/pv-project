@@ -20,6 +20,9 @@ Read only what the job needs.
 | Before you change `firmware/`, `export/c/` or `control/` | `.claude/rules/firmware.md` |
 | Before you change `dl/`, `eval/` or `detect/`, or quote a score | `.claude/rules/scoring.md` |
 
+The pump fails to OFF: a fault, a reboot, a low tank or a lost current reading must never start it or keep it
+running. The limits and the latch are in `.claude/rules/firmware.md`.
+
 If two files disagree, trust the code, then `docs/STATUS.md` §2, and say so in your report.
 
 ## How a job runs
