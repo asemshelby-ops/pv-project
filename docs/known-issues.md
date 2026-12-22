@@ -71,10 +71,15 @@ Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done
   (default build, `ENABLE_MARKER_CODES 1`, no interrupt).
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
 - M1–M6 and L1–L13: see the report.
-- A reboot clears a pump trip (over-current, dry run, lost reading) and the no-flow latch: both live in RAM only
-  (`pump_t.state`, `ctrl_t.flow_fault`), while `CTRL AUTO` comes back from NVS, so AUTO can spray again without
-  `PUMP RESET`. BRINGUP says the pump stays off until `PUMP RESET`; only the self-test fault is kept in NVS. Found
-  2026-12-22 by reading the code. Fix it before the first day with `ENABLE_PUMP 1` (default 0).
+- Pump, all with `ENABLE_PUMP 1` (default 0). A stop survives every reset since `pump-trip-latch` (checked with the
+  real logger program on a PC, `tests/test_logger_on_pc.py`; not run on a board). What is left:
+  - A crash or watchdog reset may leave the pump on until `setup()`, after a hang of up to 30 s (read in the ESP-IDF
+    source, not measured). Bench check 3 in BRINGUP §11, before the first day with a pump outdoors.
+  - Any power cut during a spray stops AUTO until a person types `PUMP RESET`. That is on purpose; it costs the
+    alarms until then.
+  - `CTRL OFF` typed while the flash takes no writes is lost at the next reset; the board says so when it is typed.
+  - `PUMP <percent>` in `CTRL MANUAL` has no time limit: it runs until `PUMP OFF`, a trip or a reset.
+  - Firmware older than this record ignores it: after going back to such a build the old behaviour is back.
 
 ## Daily report and dashboards (seen 2026-12-22 on SYNTHETIC days)
 - A back sensor that the logger flags as bad (`probe_flag`) still counts in the module temperature of the daily

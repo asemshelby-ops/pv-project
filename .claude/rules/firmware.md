@@ -24,7 +24,8 @@ paths:
 - The two INA226 units share the fixed address 0x41, one per PaHub port: 0 = panel, 1 = pump and battery
   (`bat_V`).
 - Logic that can run on a PC lives in plain C (`pv_*_logic.c`) and is tested through
-  `firmware/tools/logger_sim.py` and `control/clib.py`. Put new logic there, not in the `.ino`.
+  `firmware/tools/logger_sim.py` and `control/clib.py`. Put new logic there, not in the `.ino`. The whole
+  `logger.ino` runs on a PC too, on a fake board: `firmware/tools/pc_board.py`, `tests/test_logger_on_pc.py`.
 - One CSV row every 10 s, format v7. A new column goes at the end. Change `data/schema.py` and
   `scada/model.py`, run `python -m scada.model`, which writes `docs/scada/tag-list.md`, and commit them
   together.

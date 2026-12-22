@@ -464,8 +464,8 @@ fuse in the pump line; flow sensor pulse output → GPIO35 with a pull-up to 3.3
 | `CTRL MANUAL` | **first**: typed `PUMP <percent>` runs only in this mode (control loop, PROPOSAL; default `CTRL OFF` = the pump never runs; kept in NVS) |
 | `PUMP 60` | soft start to 60 % duty (1 s from 0 to 100 %); below `PUMP_D_MIN` (50 %) is refused |
 | `PUMP OFF` | stop now |
-| `PUMP` | state, duty, last V and I, trip reason |
-| `PUMP RESET` | clear a trip — after looking for the cause |
+| `PUMP` | state, duty, last V and I, trip reason, and what it is stopped for |
+| `PUMP RESET` | clear every stop — after looking for the cause; also once at the first start of a pump build |
 
 The pump is cut off, and stays off until `PUMP RESET`, when its INA226 reads: more than
 `PUMP_I_TRIP_A` three times in a row (over-current); less than `PUMP_I_DRY_A` for 3 s once
@@ -473,6 +473,32 @@ The pump is cut off, and stays off until `PUMP RESET`, when its INA226 reads: mo
 these numbers is an assumption** (`pv_config.h`, pump block): the first job of the bucket
 test is to replace them — current at each duty with water, while still drawing air, and the
 lowest duty that starts the pump. Expect false dry-run trips until then.
+
+**A reset does not clear a stop, and a reset while the pump runs is a stop.** Before every start the board
+writes "running" to NVS (key `pump_latch`); if that write fails, the pump does not start. Trips, the no-flow
+stop (§16) and the self-test fault (§17) are kept in the same record. After a reset, a power cut or a new flash
+the board says `PUMP_FAULT … still stopped after the reset: <why>`, and nothing starts the pump, not even a
+typed `PUMP 60`, until `PUMP RESET`. Look at the pump first.
+
+| `<why>` | Means |
+|---|---|
+| `reset while the pump ran` | the power went, or the board reset, during a spray or a typed run. If it comes back at every start, the pump pulls the supply down |
+| `over-current` · `dry run` · `current sensor not readable` · `no-flow stop` · `self-test fault` | the stop from before the reset |
+| `no record from before the reset` | the first start of a pump build on this board (normal, once), or NVS takes no writes |
+
+`pump_latch: NVS takes no writes` in `/events.csv`: the pump stays off, in AUTO and typed. Reset the board; if the
+line comes back, change the ESP32.
+
+Bench check (5 min, pump in a bucket, `CTRL MANUAL`; the first start needs one `PUMP RESET`):
+1. Lift the inlet out of the water, `PUMP 60`, wait for `TRIP: dry run`; press reset, then cut the power. After
+   each boot `PUMP` says `stopped until PUMP RESET: dry run` and `PUMP 60` is refused.
+2. Inlet back in the water, `PUMP RESET`, `PUMP 60`; cut the power while it runs. After the boot: `reset while the
+   pump ran`, and `PUMP 60` is refused. `PUMP RESET`, `PUMP OFF`, reset: `PUMP` says `off`.
+3. **How long the pump runs on in a hang** (open: read in the ESP-IDF source, never measured). A crash or watchdog
+   reset probably does not release GPIO32 by itself: the PWM may run until `setup()` holds the pin LOW, after a
+   hang of up to 30 s. In a scratch copy of the logger put `if (millis() > 60000) while (true) {}` at the top of
+   `loop()`, start `PUMP 60` before that minute is over, and watch the gate (scope or voltmeter): note when it goes LOW.
+   Do this before the first day with a pump outdoors.
 Files: `/pump_log.csv` (commands, starts, stops, trips), `/PPYYYYMMDD.csv` (per 10 s row in
 which the pump ran or water flowed: duty, V, I, P, state, `flow_pulses`, `flow_Lmin`).
 `flow_Lmin` stays empty until `FLOW_PULSES_PER_L` is measured (pulses counted ÷ litres caught).
@@ -732,18 +758,18 @@ Code: `PvDaq/src/pv_ctrl_logic.h` (rules), `control/` (PC copy, simulation, anal
 | Command | Does |
 |---|---|
 | `CTRL` | prints the mode |
-| `CTRL OFF` / `CTRL MANUAL` / `CTRL AUTO` | sets it (saved in NVS, an event in `/events.csv`); a change stops the pump and ends a running event (`end = mode_change`) |
+| `CTRL OFF` / `CTRL MANUAL` / `CTRL AUTO` | sets it (saved in NVS, an event in `/events.csv`); a change stops the pump and ends a running event (`end = mode_change`). A saved mode that a boot refuses (another build, a damaged design) is forgotten: type it again |
 | `ARMS` | the design: arms, seed, block, position, next arm, next event id, and whether AUTO is possible |
 | `ARMS 0 30 50 70 100` | a NEW design (2–8 duties): new seed, block 0. Refused in AUTO. Do it once, before the first AUTO day, and then leave it |
 | `PUMP OFF` | stops the pump at once; in AUTO also ends the running event (`end = operator_stop`) |
-| `PUMP RESET` | after a trip or a no-flow stop, once the cause is found; AUTO then sprays again |
+| `PUMP RESET` | after any stop (a trip, no flow, the self-test, a reset during a spray), once the cause is found; AUTO then sprays again |
 | marker button | Part 4 codes (`ENABLE_MARKER_CODES 1`, §17): 1 short press = `panel_cleaned`; 2 short presses (within 2 s) = `tank_refilled` (resets the daily litre counter); 3 short presses (within 2 s) = `shade_cloth_on` (in AUTO: tags the **next alarm** within 30 min as `controlled`); long hold (≥ 2 s) = `shade_cloth_off`. Logged in `/markers.csv` with `code,meaning` |
 
 **A field day.**
 1. Morning: clean the module and the PYR20 dome, then give **1 short press** of the marker button
    (`panel_cleaned`) — do **not** press twice within 2 s (2 short presses = `tank_refilled`, which
    resets the daily litre counter) — **before** typing `CTRL AUTO`.
-2. Type `ARMS` (check: AUTO possible), then `CTRL AUTO`. Serial: `# ctrl mode: off -> auto`.
+2. Type `PUMP` (check: no `stopped until PUMP RESET`) and `ARMS` (check: AUTO possible), then `CTRL AUTO`. Serial: `# ctrl mode: off -> auto`.
 3. Controlled spikes: give **3 short presses** within 2 s (`shade_cloth_on` — in AUTO this tags the
    next alarm within 30 min as `controlled`), put the 20 % shade mesh over the module **and** the
    PYR20 for ≈ 20 min, then take it off and give a **long hold (≥ 2 s)** (`shade_cloth_off`); the
@@ -757,7 +783,7 @@ Code: `PvDaq/src/pv_ctrl_logic.h` (rules), `control/` (PC copy, simulation, anal
 
 | Before an event (alarm skipped, no arm used) | During an event (event ends) |
 |---|---|
-| `busy` · `no_time` (RTC) · `lockout` · `cap_events` · `cap_spray` · `g_low` · `bat_low` · `pump_fault` · `flow` | `pump_fault` (the pump protection tripped — it always wins) · `no_flow` (no pulse after 15 s; latched until `PUMP RESET`) · `mode_change` · `operator_stop` · `reboot` (written at the next boot) |
+| `busy` · `no_time` (RTC) · `lockout` · `cap_events` · `cap_spray` · `g_low` · `bat_low` · `pump_fault` · `flow` | `pump_fault` (the pump protection tripped — it always wins) · `no_flow` (15 s without a new pulse, at the start or later in the spray; latched until `PUMP RESET`, also through a reset; the daily self-test waits too) · `mode_change` · `operator_stop` · `reboot` (written at the next boot; if the pump ran, AUTO then waits for `PUMP RESET`) |
 
 The gates are checked **before** the arm is drawn and never look at it; arm 0 events pass the
 same gates, count in the caps and start a lockout like the rest — so a skip cannot favour an arm.
@@ -785,7 +811,8 @@ check 1 is open (the message names `PUMP_D_MIN`); with a test `ARMS 0 50 100` �
 accepted. An alarm cannot be made on the bench without heating the probes: warm the five
 DS18B20 by hand (≈ +3 °C in a few minutes) in daylight hours with the PYR20 above 400 W/m²,
 or skip this part. Reset the ESP32 during an event: after the boot `/ctrl_events.csv` has the
-line with `end = reboot`, `ARMS` shows the next position, `CTRL` is still `auto`.
+line with `end = reboot`, `ARMS` shows the next position, `CTRL` is still `auto`, and the pump waits for
+`PUMP RESET` (`reset while the pump ran`, §11).
 
 ## 17. Firmware free-upgrades bench checks (Parts 1–8)
 
@@ -798,7 +825,7 @@ default OFF (`HAS_FLOAT 0`, `ENABLE_WASHOUT 0`, `ENABLE_BLOCKS 0`, `HAS_WIFI 0`)
 |---|---|---|---|
 | **1. Water guard (litre cap)** | `logger` (default) | Boot with `FLOW_PULSES_PER_L = 0`, type `WATER`. After bucket test sets `FLOW_PULSES_PER_L`, run sprays in a bucket until daily total ≥ `CTRL_MAX_L_DAY` (4.0 L), then reboot. | Boot logs `water_guard`: litre cap disabled, fallback to 900 s/day spray cap. After calibration, `WATER` prints `today X.XXX / 4.00 L`, persists across reset, skips further alarms as `cap_litres`, and resets at 00:00 UTC. |
 | **1. Tank float switch** | `logger_pump_float` (`HAS_FLOAT 1`) | Wire **external 10 kΩ pull-up from GPIO 39 (VN) to 3.3 V** and float switch to GND (closes to GND when tank OK). Measure idle voltage, tap open < 2 s, hold open ≥ 2 s (or unplug wire). | Full ≈ 0 V, low/unplugged ≈ 3.3 V (fail-safe; flip `FLOAT_LOW_LEVEL` to `0` if switch polarity is inverted). Short tap ignored; ≥ 2 s logs `TANK_LOW` in `/events.csv`, `WATER` prints `tank: LOW`, manual `PUMP` is refused, active spray stops (`end = tank_low`), and `AUTO` alarms skip as `tank_low`. |
-| **2. Daily pump self-test** | `logger_pump` (`ENABLE_PUMP_SELFTEST 1`) | In `CTRL AUTO` with tank OK and `bat_V >= 12.2 V`, set RTC to 05:59:50 UTC (08:59:50 Makkah). First test with water flowing; then repeat with flow disconnected or hose pinched. | At 06:00 UTC pump runs 2 s at 100 % via soft start. Good run logs `pump_selftest: PASS` in `/events.csv`. Bad run classifies `CLOG` / `DRY_OR_OPEN` / `JAM`, logs `PUMP_FAULT`, and keeps `AUTO` blocked across a reboot until `PUMP RESET`. Replace `SELFTEST_*` limits from the bucket test. |
+| **2. Daily pump self-test** | `logger_pump` (`ENABLE_PUMP_SELFTEST 1`) | In `CTRL AUTO` with tank OK and `bat_V >= 12.2 V`, set RTC to 05:59:50 UTC (08:59:50 Makkah). First test with water flowing; then repeat with flow disconnected or hose pinched. | At 06:00 UTC pump runs 2 s at 100 % via soft start. Good run logs `pump_selftest: PASS` in `/events.csv`. Bad run classifies `CLOG` / `DRY_OR_OPEN` / `JAM`, logs `PUMP_FAULT`, and keeps the pump off (AUTO and typed), across a reboot too, until `PUMP RESET`. Replace `SELFTEST_*` limits from the bucket test. |
 | **3. Energy & water per spray** | `logger_pump` | Run one `AUTO` spray in a bucket while monitoring bus V and current with a multimeter; weigh caught water. | `/ctrl_events.csv` (v2, 22 columns) appends `pump_J` and `mean_pump_I`: verify `pump_J ≈ pump_Wh × 3600`, `mean_pump_I` matches multimeter, `sprayed_s` matches stopwatch, and `litres` matches bucket weight once calibrated. |
 | **4. Marker press codes** | `logger` (`ENABLE_MARKER_CODES 1`) | Press GPIO 27 button: 1 short, 2 short (within 2 s), 3 short (within 2 s), and 1 long hold (≥ 2 s). | `/markers.csv` appends `code,meaning`: `1,panel_cleaned`, `2,tank_refilled` (also resets `WATER` daily litres to `0.000 L` and logs `tank_refilled`), `3,shade_cloth_on` (in `CTRL AUTO` logs `ctrl_mark` to tag next alarm), `4,shade_cloth_off`. Contact bounce and < 50 ms glitches ignored. |
 | **5. Probe cross-check** | `logger` (`ENABLE_PROBE_CHECK 1`) | Hold one DS18B20 probe (T1..T5) > 3 °C warmer than the other four for 30 min (three 10-min checks), then release. | Raw `T1..T5` stay logged untouched; CSV v7 last column `probe_flag` sets that probe's bit (`1 << k` for deviation, `1 << (k+5)` for stuck) and `/events.csv` logs `probe_fault`, then `probe_ok` on recovery. `analysis/ingest.py` (`detector_frame`) empties the flagged probe and keeps the row as `probe_degraded` (rule of 2026-12-21). |

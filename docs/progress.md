@@ -2,6 +2,27 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-22 — A pump stop survives every reset (`pump-trip-latch`, from main `393cdf7`)
+- The fault: a reset cleared a trip and the no-flow stop while `CTRL AUTO` came back from NVS, so the next alarm
+  sprayed again without `PUMP RESET`. Reproduced with the unchanged program, with two more ways: the daily self-test
+  ran after a no-flow stop, and an AUTO that a boot had refused came back at a later boot.
+- New rule: the flash says "running" before the pump may start (`pump_latch` in `pv_pump_logic`), and no successful
+  write means no start. So a reset or power cut while it runs is a stop too. Trips, the no-flow stop and the self-test
+  fault are in the same record; a missing or damaged record is a stop. Only `PUMP RESET` clears them.
+- Also fixed (older, found by a fresh reviewer): no flow is noticed later in a spray too (one pulse used to be
+  enough); a typed `PUMP` is refused while any stop stands; a slow card no longer delays an over-current trip (1.6 s
+  at 400 ms per write before, 0.1 s now, on the PC board).
+- The price: after a power cut during a spray, and once at the first start of a pump build, AUTO waits for a typed
+  `PUMP RESET`.
+- `firmware/tools/pc_board.py` runs the real `logger.ino` on a PC with a fake board; `tests/test_logger_on_pc.py` uses
+  it. Random days with faults, commands and power cuts: old program 30 bad days of 150, new one 0 of 1,250. 15
+  deliberately broken versions: all noticed.
+- All five logger builds compile, 0 own warnings: `logger` 562,626 -> 562,814 B flash (42 %), 36,992 -> 37,016 B RAM
+  (11 %); `logger_pump` 582,621 / 37,264 B. The first build showed one text cut off in the event log (127 characters);
+  a test now reads the longest ones. The pump tests also pass on Windows (132, from Git Bash and PowerShell).
+- Defaults and `pv_config.h` unchanged, `ENABLE_PUMP` still 0. Not run on a board: bench check in BRINGUP §11; what is
+  left is in docs/known-issues.md.
+
 ## 2026-12-22 — Shorter working rules and faster checks (`claude-workflow`)
 - `CLAUDE.md` holds only the working rules (115 lines, was 346). The physics, hardware and simulation numbers moved
   to `docs/design-basis.md`. Rules for firmware and for scoring load only with those files (`.claude/rules/`).

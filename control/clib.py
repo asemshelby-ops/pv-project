@@ -174,7 +174,8 @@ class WifiStatus(ctypes.Structure):     # mirrors wifi_status_t
 class Ctrl(ctypes.Structure):           # mirrors ctrl_t
     _fields_ = [("cfg", Cfg), ("s", Saved), ("dirty", u32), ("interrupted", u32), ("cut", Event),
                 ("active", u32), ("active_spray_ms", u32), ("duty", f32), ("last_ms", u32),
-                ("flow_fault", u32), ("flow_start", u32), ("mark_pending", u32), ("mark_ms", u32),
+                ("flow_fault", u32), ("flow_start", u32), ("flow_last", u32), ("still_ms", u32),
+                ("mark_pending", u32), ("mark_ms", u32),
                 ("energy_j", ctypes.c_double), ("curr_as", ctypes.c_double),
                 ("energy_n", u32), ("curr_ms", u32), ("curr_n", u32), ("ev", Event)]
 

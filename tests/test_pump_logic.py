@@ -12,7 +12,8 @@ from export import run as ex
 
 SRC = pathlib.Path(__file__).resolve().parent.parent / "firmware/libraries/PvDaq/src"
 IDLE, RAMP, RUN, TRIP = 0, 1, 2, 3
-NONE, OVERCURRENT, DRY, SENSOR = 0, 1, 2, 3
+NONE, OVERCURRENT, DRY, SENSOR, NO_RECORD, RESET = range(6)
+NO_FLOW, SELFTEST, RUNNING = 0x10, 0x20, 0x40                # PUMP_KEEP_*
 
 pytestmark = pytest.mark.skipif(ex.find_gcc() is None, reason="no gcc")
 u32, f32 = ctypes.c_uint32, ctypes.c_float
@@ -29,6 +30,10 @@ class Pump(ctypes.Structure):          # mirrors pump_t
     _fields_ = [("cfg", Cfg), ("state", u32), ("trip_reason", u32), ("d", f32), ("d_req", f32),
                 ("i_last", f32), ("t_last_ms", u32), ("t_start_ms", u32), ("over_n", u32),
                 ("fail_n", u32), ("dry_active", u32), ("dry_since_ms", u32)]
+
+
+class Latch(ctypes.Structure):         # mirrors pump_latch_t
+    _fields_ = [("started", u32), ("stored", u32), ("failed", u32), ("t_failed_ms", u32)]
 
 
 def cfg(**changes):
@@ -52,6 +57,17 @@ def lib(tmp_path_factory):
     so.pump_service.argtypes, so.pump_service.restype = [ptr, u32], f32
     so.pump_reading.argtypes = [ptr, u32, f32, ctypes.c_int]
     so.pump_clear.argtypes = [ptr]
+    so.pump_restore.argtypes = [ptr, u32]
+    latch = ctypes.POINTER(Latch)
+    for f, args in ((so.pump_latch_record, [latch, u32, u32]), (so.pump_latch_trip, [u32]),
+                    (so.pump_latch_keep, [u32]), (so.pump_latch_boot, [u32]),
+                    (so.pump_latch_begin, [latch, u32, ctypes.c_int, u32])):
+        f.argtypes, f.restype = args, u32
+    so.pump_latch_text.argtypes, so.pump_latch_text.restype = [u32, ctypes.c_char_p, u32], ctypes.c_char_p
+    so.pump_latch_due.argtypes = [latch, u32, u32]
+    so.pump_latch_written.argtypes = [latch, u32, ctypes.c_int, u32]
+    so.pump_latch_sizeof.restype = u32
+    assert so.pump_latch_sizeof() == ctypes.sizeof(Latch)
     for f in (so.pump_state_text, so.pump_trip_text):
         f.argtypes, f.restype = [u32], ctypes.c_char_p
     so.pump_sizeof.restype = so.pump_cfg_sizeof.restype = u32
@@ -235,6 +251,101 @@ def test_every_setting_of_the_logic_comes_from_a_named_constant_in_pv_config():
     assert 0 < k["PUMP_D_MIN"] <= 1 and k["PUMP_RAMP_MAX_STEP_MS"] < k["PUMP_RAMP_MS"]
 
 
+# ---- the record in flash: a reset does not clear a stop --------------------------------------------
+@pytest.mark.parametrize("trip", [OVERCURRENT, DRY, SENSOR, NO_RECORD, RESET])
+def test_a_restored_trip_holds_the_pump_like_a_new_one(lib, trip):
+    r = Rig(lib)
+    lib.pump_restore(r.p, trip)
+    lib.pump_request(r.p, 1.0)
+    assert r.run(2000) == [0.0] * 2000 and (r.p.state, r.p.trip_reason) == (TRIP, trip)
+    lib.pump_clear(r.p)
+    lib.pump_request(r.p, 1.0)
+    assert r.run(2000)[-1] == 1.0 and r.p.trip_reason == NONE
+
+
+def test_restoring_no_trip_leaves_the_pump_ready(lib):
+    r = Rig(lib)
+    lib.pump_restore(r.p, NONE)
+    assert r.p.state == IDLE
+
+
+CLEAR = 0x504C0000                      # a record with no stop
+
+
+def booted(lib, in_flash, ok=1, now=0):
+    """What setup() does with the record it read: (state, the record in force)."""
+    latch = Latch()
+    return latch, lib.pump_latch_begin(latch, lib.pump_latch_boot(in_flash), ok, now)
+
+
+@pytest.mark.parametrize("trip", range(6))
+@pytest.mark.parametrize("keep", [0, NO_FLOW, SELFTEST, NO_FLOW | SELFTEST])
+@pytest.mark.parametrize("running", [0, RUNNING])
+def test_the_stops_come_back_at_every_later_boot(lib, trip, keep, running):
+    latch, _ = booted(lib, CLEAR)
+    flash = lib.pump_latch_record(latch, trip, keep | running)
+    for _ in range(3):
+        latch, record = booted(lib, flash)
+        trip = RESET if running and not trip else trip
+        assert (lib.pump_latch_trip(record), lib.pump_latch_keep(record)) == (trip, keep)
+        assert (record ^ flash) & 0x100 and latch.stored == record               # a real write, every boot
+        assert not lib.pump_latch_due(latch, lib.pump_latch_record(latch, trip, keep), 5)
+        flash = record
+
+
+def test_a_missing_or_damaged_record_is_a_trip(lib):
+    import random
+    good = {CLEAR | mark | trip | keep for mark in (0, 0x100) for trip in range(6) for keep in range(0, 0x80, 0x10)}
+    r = random.Random(1)
+    damaged = {0, 0xFFFFFFFF, *(g ^ 1 << r.randrange(16, 32) for g in good), *(g | 0xF for g in good),
+               *(g | 0x80 for g in good), *(r.getrandbits(32) for _ in range(20000))} - good
+    for flash in damaged:
+        _, record = booted(lib, flash)
+        assert lib.pump_latch_trip(record) == NO_RECORD and record in good and record != flash
+
+
+@pytest.mark.parametrize("trip", [NONE, DRY])
+@pytest.mark.parametrize("keep", [0, NO_FLOW, SELFTEST])
+def test_a_boot_that_cannot_write_is_stopped(lib, trip, keep):
+    flash = CLEAR | trip | keep
+    latch, record = booted(lib, flash, ok=0, now=1000)
+    assert lib.pump_latch_trip(record) == (trip or NO_RECORD) and lib.pump_latch_keep(record) == keep
+    assert latch.failed and lib.pump_latch_record(latch, trip, keep) != flash           # the retry is a real write
+
+
+def test_nothing_is_written_before_the_boot_has_read_the_record(lib):
+    """background() may run in setup() already, with a pump that is not tripped yet."""
+    latch = Latch()
+    assert not lib.pump_latch_due(latch, lib.pump_latch_record(latch, NONE, 0), 0)
+
+
+@pytest.mark.parametrize("t0", [0, 2 ** 32 - 5000])
+def test_a_failed_write_is_tried_every_10_s_until_one_works(lib, t0):
+    latch, _ = booted(lib, CLEAR, now=t0)
+    stop = lib.pump_latch_record(latch, DRY, 0)
+    assert lib.pump_latch_due(latch, stop, t0)                          # a new stop: at once
+    lib.pump_latch_written(latch, stop, 0, t0)
+    # PUMP RESET in between: the flash already says "no stop", but nobody knows if it takes writes.
+    for k, trip in ((1, DRY), (2, NONE)):
+        record, now = lib.pump_latch_record(latch, trip, 0), (t0 + 10000 * k) % 2 ** 32
+        assert not lib.pump_latch_due(latch, record, (now - 1) % 2 ** 32) and lib.pump_latch_due(latch, record, now)
+        assert record != latch.stored
+        lib.pump_latch_written(latch, record, 0, now)
+        assert latch.failed
+    lib.pump_latch_written(latch, record, 1, now)
+    assert not latch.failed and not lib.pump_latch_due(latch, lib.pump_latch_record(latch, NONE, 0), now)
+
+
+def test_the_stops_in_words(lib):
+    def text(record, size=96):
+        return lib.pump_latch_text(record, ctypes.create_string_buffer(size), size).decode()
+    assert text(CLEAR) == text(CLEAR | RUNNING) == ""
+    assert text(CLEAR | DRY) == "dry run" and text(CLEAR | NO_FLOW) == "no-flow stop"
+    every = text(CLEAR | NO_RECORD | NO_FLOW | SELFTEST)
+    assert every == "no record from before the reset, no-flow stop, self-test fault" and len(every) < 96
+    assert text(CLEAR | NO_RECORD | NO_FLOW | SELFTEST, 10) == every[:9]
+
+
 def test_the_pump_stays_off_by_default_and_starts_only_by_command_or_in_ctrl_auto():
     """Four places may ask for a duty, and only these: the typed PUMP command (CTRL MANUAL
     only), the controller at a NASIM event start (CTRL AUTO only), the scheduled spray block
@@ -252,6 +363,10 @@ def test_the_pump_stays_off_by_default_and_starts_only_by_command_or_in_ctrl_aut
     assert "ctrl_scheduled(" in sched and "ENABLE_BLOCKS" in sched and "pump.request(ctrl.duty)" in sched
     sample = ino.split("void sample(uint32_t n) {")[1].split("\n}\n")[0]
     assert "selftest_maybe_start(" in sample and "pump.request(1.0f);" in sample
+    # Each of them first writes "running" to the flash, and does not start if that fails.
+    assert "pumpMayStart()) pump.request(ctrl.duty)" in auto and "pumpMayStart()) pump.request(ctrl.duty)" in sched
+    assert "if (pumpMayStart()) pump.request(1.0f);" in sample
+    assert typed.index("d > 0.0f && !pumpMayStart()") < typed.index("pump.request(d);")
     assert "int ctrl_mode = CTRL_OFF;" in ino
     assert ino.split("void setup() {")[1].lstrip().startswith("pvOutputsOff();")
 

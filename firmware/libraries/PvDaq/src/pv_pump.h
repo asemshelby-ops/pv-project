@@ -2,8 +2,10 @@
 // pump's INA226 in triggered mode, and the timing around pv_pump_logic.c, which decides
 // (soft start, over-current, dry run). Used only with ENABLE_PUMP 1 (pv_config.h).
 //
-// SAFE STATE: begin() starts with the pump off. A trip, off() and a reset all mean duty 0;
-// after a reset the pin floats and the 10 kOhm gate pull-down keeps the MOSFET off.
+// SAFE STATE: begin() starts with the pump off. A trip and off() mean duty 0. After a power-on
+// or a brown-out reset the pin floats and the 10 kOhm gate pull-down keeps the MOSFET off. A
+// watchdog or crash reset restarts only the CPU: the PWM probably goes on until setup() calls
+// pvOutputsOff(), under a second later [EST, from the ESP-IDF source; not measured].
 // What this does NOT replace: the fuse on the pump line (a hard short is faster than any
 // reading) and the flyback diode across the pump.
 // Reaction time: a reading takes ~35 ms (16 averages), a trip needs PUMP_I_TRIP_N of them,
@@ -30,6 +32,7 @@ class PvPump {
   void service();       // call on every loop pass: ramp, PWM, current readings, trips
   void off();           // request 0 and duty 0 on the pin now
   void clear() { pump_clear(&P); }                        // after a trip, by a person
+  void restore(uint32_t trip) { pump_restore(&P, trip); }  // at boot, after begin()
 
   pump_t P;             // state: P.state, P.d, P.trip_reason, P.i_last (pv_pump_logic.h)
   // Last good reading taken while the pump ran (NaN: none since it last started).

@@ -74,7 +74,9 @@ def test_logger_drops_auto_on_nvs_state_loss_and_protects_pump():
     pf = SKETCH.split("bool pumpFault()")[1].splitlines()[0]
     assert "pump_ina.ok()" in pf
     # background() is invoked between slow I/O steps so pump protection is not starved
-    assert "background();" in _body(SKETCH, "int sioAppend(")
+    append = _body(SKETCH, "int sioAppend(")                    # the protection goes on right before and after
+    assert append.count("protectPump();") == 2 and append.index("protectPump();") < append.index("appendBytes")
+    assert "background();" in _body(SKETCH, "void protectPump(")
     assert "background();" in _body(SKETCH, "void sample(uint32_t n) {")
 
 
