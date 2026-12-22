@@ -61,7 +61,7 @@ def alarm_onsets(df):
 
 
 def daily_summary(df, ev, al, sw):
-    tm = df[BACK_SENSORS].mean(axis=1)
+    tm = ingest.module_temp(df)
     mode = df["load_mode"].fillna("none").astype(str)
     use = ~mode.isin(NO_ENERGY_MODES)
     dt_h = _row_dt_h(df)

@@ -143,6 +143,28 @@ def test_a_flagged_probe_moves_neither_the_maximum_nor_the_time_above_60(tables,
     assert num["t_mod_max_C"] == 62.0 and line == "Module above 60 degC: 2 h 35 min"
 
 
+def test_nothing_overlaps_on_the_fullest_page(tables, tmp_path, monkeypatch):
+    s, day, ev, g = dr.build_summary(tables, FAULTY)
+    hours = pd.to_datetime([f"{FAULTY} {h:02d}:20" for h in range(8, 16)])
+    ev = pd.DataFrame({"start": hours, "end": hours + pd.Timedelta(minutes=9), "class": "spike", "valid": True,
+                       "size_C": 3.5, "duration_s": 540.0, "cause": "non_irradiance"})
+    s["spikes"].update(spikes=8, largest_C=3.5, largest_at="08:20",
+                       onboard_alarms={"NASIM": 9, "THRESHOLD": 7, "CUSUM": 6})
+    s["detector"].update(degraded_rows=1240, probe_stopped_rows=60)
+    s["completeness"]["gaps"] = [{"start": f"{h:02d}:10", "end": f"{h:02d}:14", "seconds": 240.0} for h in range(8, 15)]
+    figs = []
+    monkeypatch.setattr(dr.plt, "close", figs.append)
+    dr.render(s, day, ev, g, tmp_path)
+    monkeypatch.undo()
+    fig, = figs
+    boxes = [(t.get_text(), t.get_window_extent()) for t in fig.texts if t.get_text().strip()]
+    dr.plt.close(fig)
+    assert any("On-board alarms" in t for t, _ in boxes) and any("Degraded rows" in t for t, _ in boxes)
+    for k, (t, b) in enumerate(boxes):
+        assert b.x0 >= 0 and b.x1 <= fig.bbox.x1 and b.y0 >= 0, t
+        assert not [u for u, c in boxes[k + 1:] if b.overlaps(c) and min(b.y1, c.y1) - max(b.y0, c.y0) > 1], t
+
+
 def test_campaign_totals_grow_with_the_days(tables):
     a = dr.build_summary(tables, CLEAN)[0]["campaign"]
     b = dr.build_summary(tables, FAULTY)[0]["campaign"]

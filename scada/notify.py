@@ -46,7 +46,7 @@ import urllib.request
 from contextlib import closing
 from dataclasses import dataclass
 
-from data.schema import BACK_SENSORS
+from data.schema import BACK_SENSORS, PROBE_FLAG_BITS
 from scada import historian
 
 CONFIG_PATH = "scada/telegram.local.json"       # git-ignored; never commit it
@@ -255,12 +255,16 @@ def day_iso(day):
 
 # --- what the historian says -------------------------------------------------------------------
 
-_T_MODULE_SQL = ("(" + " + ".join(f"COALESCE({s}, 0)" for s in BACK_SENSORS) + ") / NULLIF("
-                 + " + ".join(f"({s} IS NOT NULL)" for s in BACK_SENSORS) + ", 0)")
+# The rule of model.t_module in SQL: a probe the logger flags does not count.
+_GOOD = [f"CASE WHEN COALESCE(probe_flag, 0) & "
+         f"{1 << PROBE_FLAG_BITS[s + '_DEV'] | 1 << PROBE_FLAG_BITS[s + '_STUCK']} THEN NULL ELSE {s} END"
+         for s in BACK_SENSORS]
+_T_MODULE_SQL = ("(" + " + ".join(f"COALESCE({g}, 0)" for g in _GOOD) + ") / NULLIF("
+                 + " + ".join(f"({g} IS NOT NULL)" for g in _GOOD) + ", 0)")
 
 
 def max_module_temp(conn, start, end):
-    """(max of the mean back-sheet temperature, its row time) over start <= t_utc < end,
+    """(max of the mean of the good back-sheet probes, its row time) over start <= t_utc < end,
     or (None, None)."""
     r = conn.execute(f"SELECT {_T_MODULE_SQL} AS tm, t_utc FROM samples "
                      "WHERE t_utc >= ? AND t_utc < ? AND tm IS NOT NULL "

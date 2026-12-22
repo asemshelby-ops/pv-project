@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from data.schema import STATUS_BITS
+from data.schema import PROBE_FLAG_BITS, STATUS_BITS
 from scada import alarms, historian, model, notify, run, server, sim_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -459,6 +459,23 @@ def test_heartbeat_at_8_makkah_once_a_day_with_the_numbers(db, tg):
     assert sum("heartbeat" in x for x in tg.texts()) == 1
     n.tick(eight + 86400)
     assert sum("heartbeat" in x for x in tg.texts()) == 2
+
+
+def test_the_heartbeats_module_temperature_is_the_tiles(db):
+    """A probe the logger flags does not count, as in model.t_module."""
+    flag = {name: 1 << bit for name, bit in PROBE_FLAG_BITS.items()}
+    rows = [{"T3": 20.0, "probe_flag": flag["T3_STUCK"]},
+            {"T1": 90.0, "T5": None, "probe_flag": flag["T1_DEV"]},
+            {"T2": 44.0, "probe_flag": None},
+            {"T4": 80.0, "probe_flag": flag["T4_DEV"] | flag["T4_STUCK"]},
+            {**dict.fromkeys(("T1", "T2", "T3", "T4", "T5")), "probe_flag": 0}]
+    t0 = calendar.timegm((2026, 11, 15, 5, 0, 0))
+    feed(db, rows, t0)
+    with closing(historian.connect(db)) as conn:
+        for k, r in enumerate(rows):
+            got = notify.max_module_temp(conn, t0 + 10 * k, t0 + 10 * k + 1)[0]
+            full = {**{s: 40.0 for s in ("T1", "T2", "T3", "T4", "T5")}, **r}
+            assert got == pytest.approx(model.t_module(full)), r
 
 
 def test_a_heartbeat_missed_while_the_scada_was_down_is_sent_late_at_restart(db, tg):

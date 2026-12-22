@@ -281,6 +281,12 @@ def good_probes(df):
     return good
 
 
+def module_temp(df):
+    """Module temperature of each row: the mean of its good back sensors, the rule of the SCADA tile
+    (scada/model.py t_module). A probe the logger flags does not count."""
+    return df[BACK_SENSORS].where(good_probes(df)).mean(axis=1)
+
+
 def drop_probe_flagged(df):
     """Drop rows flagged by the firmware's DS18B20 probe cross-check (probe_flag != 0).
     Older CSV v0..v6 files (missing or <NA> probe_flag) keep every row unchanged."""

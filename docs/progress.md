@@ -2,13 +2,15 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
-## 2026-12-22 — Daily report: how long the module was above 60 °C (`report-time-above-60`)
-- New tile "Module above 60 °C" on the PDF page and a line in the Telegram message ("Module above 60 degC:
-  2 h 30 min"): 06:00-18:00, 10 s per row. If 1 min or more was not measured it is a minimum ("≥", "at least")
-  with the missing time next to it. In `summary.json`: `t_mod_hot_s`, `t_mod_missing_s`.
-- The report's module temperature (maximum, blue line, new time) now leaves out a probe the logger flags, as the
-  SCADA tile does. Before, on a SYNTHETIC hot day (simulation) with T3 stuck, it said max 58.7 instead of 63.0 °C.
-- Tests: 3 new in `tests/test_daily_report.py`; full suite 932 passed, 3 skipped, 1 known Linux failure (Sandia C model).
+## 2026-12-22 — A bad back sensor no longer counts in the reports (`daily-report-bad-sensor`)
+- The module temperature of the daily report, the 08:00 Telegram message (`scada/notify.py`) and the Power BI table
+  (`max_T_module_C`) leaves out a probe the logger flags, as the SCADA tile and the detectors do. Before, on a
+  SYNTHETIC hot day with T3 stuck, the report said max 58.7 instead of 63.0 °C. One function: `ingest.module_temp`.
+- The report page has room for the on-board alarms and the degraded rows; they printed over the footer. A test
+  renders the fullest page (8 spikes, 7 gaps) and fails if any two texts overlap.
+- New tile "Module above 60 °C" and a line in the report's Telegram message: 06:00-18:00, 10 s per row; a minimum
+  ("≥", "at least") with the missing time when 1 min or more was not measured. `summary.json`: `t_mod_hot_s`,
+  `t_mod_missing_s`.
 
 ## 2026-12-22 — Shorter working rules and faster checks (`claude-workflow`)
 - `CLAUDE.md` holds only the working rules (115 lines, was 346). The physics, hardware and simulation numbers moved

@@ -77,8 +77,8 @@ BAT_CHECK_V, BAT_BAD_V = 11.8, 11.0         # 12 V AGM battery that also feeds t
 T_ENCL_CHECK_C, T_ENCL_BAD_C = 60.0, 70.0   # logger box
 CYCLE_CHECK_MS = 8000                       # one row should take well under the 10 s period
 
-T_HOT_C = 60.0                              # the report says how long the module was above this
-                                            # (Asim, 2026-12-22); not a limit, sets no colour
+T_HOT_C = 60.0                              # the report says how long the module was above this;
+                                            # a round number, not a limit, sets no colour
 
 OK, CHECK, BAD, NA = "ok", "check", "bad", "na"
 RANK = {NA: 0, OK: 0, CHECK: 1, BAD: 2}
@@ -414,12 +414,6 @@ def spikes(day):
     return ev, summary
 
 
-def module_temp(rows):
-    """Module temperature of each row: the mean of its good back sensors, the rule of the
-    SCADA tile (scada/model.py t_module). A probe the logger flags does not count."""
-    return rows[BACK_SENSORS].where(ingest.good_probes(rows)).mean(axis=1)
-
-
 def day_numbers(day, expected):
     """Headline numbers of the day. `expected`: rows the day window should have so far; the
     time above T_HOT_C is DT_S per row, and what was not measured is given beside it."""
@@ -428,7 +422,7 @@ def day_numbers(day, expected):
            "t_mod_hot_s": None, "t_mod_missing_s": None,
            "g_peak_Wm2": None, "irradiation_kWh_m2": None, "energy_Wh": None,
            "p_max_W": None}
-    tm = module_temp(w)
+    tm = ingest.module_temp(w)
     if tm.notna().any():
         k = tm.idxmax()
         out.update(t_mod_max_C=float(tm[k]), t_mod_max_at=_hm(w.loc[k, "t_local"]),
@@ -603,7 +597,7 @@ def render(summary, day, ev, g_clear, out):
         g_clear = pd.Series(g_clear, index=day.index[day["t_utc"].notna()]).reindex(day.index)
     x0 = pd.Timestamp(f"{summary['date']} 05:00")
     x1 = pd.Timestamp(f"{summary['date']} 19:00")
-    top, ph, pg = 0.775, 0.108, 0.022
+    top, ph, pg = 0.775, 0.094, 0.022
     axes = []
     for k in range(3):
         axes.append(fig.add_axes([L + 0.03, top - (k + 1) * ph - k * pg, W - 0.03, ph],
@@ -616,7 +610,7 @@ def render(summary, day, ev, g_clear, out):
     a_g.set_ylim(bottom=0)
     a_g.legend(loc="lower right", bbox_to_anchor=(1.0, 0.98), frameon=False, fontsize=7.5,
                ncol=2, borderaxespad=0)
-    tm = module_temp(day)
+    tm = ingest.module_temp(day)
     a_t.fill_between(t, day[BACK_SENSORS].min(axis=1), day[BACK_SENSORS].max(axis=1),
                      color=BLUE, alpha=0.22, lw=0, label="T1-T5 range")
     a_t.plot(t, tm, color=BLUE, lw=1.0, label="module (mean)")
@@ -653,7 +647,7 @@ def render(summary, day, ev, g_clear, out):
     a_p.set_xlabel("Makkah time")
 
     # sensor table
-    y = 0.338
+    y = 0.385
     fig.text(L, y, "Sensor checks", fontsize=10.5, weight="bold")
     fig.text(L + 0.25, y, "● ok", color=STATUS_COLOUR[OK], fontsize=8)
     fig.text(L + 0.30, y, "● look at it", color=STATUS_COLOUR[CHECK], fontsize=8)
@@ -693,11 +687,11 @@ def render(summary, day, ev, g_clear, out):
         fig.text(L, yl - 0.018, f"... and {len(spk) - 5} more (largest shown)", fontsize=7.5,
                  color=MUTED)
     if sp["onboard_alarms"]:
-        fig.text(L, y - 0.125, "On-board alarms: " + ", ".join(
+        fig.text(L, y - 0.127, "On-board alarms: " + ", ".join(
             f"{k} {v}" for k, v in sp["onboard_alarms"].items()), fontsize=8, color=MUTED)
     det = summary.get("detector")
     if det and (det["degraded_rows"] or det["probe_stopped_rows"]):
-        fig.text(L, y - 0.140, f"Degraded rows (detectors on {config.MIN_GOOD_PROBES}-4 "
+        fig.text(L, y - 0.142, f"Degraded rows (detectors on {config.MIN_GOOD_PROBES}-4 "
                  f"probes): {det['degraded_rows']} of {det['usable_rows']}; stopped, "
                  f"< {config.MIN_GOOD_PROBES} good probes: {det['probe_stopped_rows']}",
                  fontsize=8, color=STATUS_COLOUR[CHECK])
@@ -721,12 +715,12 @@ def render(summary, day, ev, g_clear, out):
     foot = (f"{energy}{sun}Campaign so far: {camp['days']} day(s), "
             f"{camp['mean_completeness']:.0%} complete on average, {camp['spikes']} spike(s) "
             f"({camp['spikes_not_irradiance']} not caused by the sun returning).")
-    fig.text(L, 0.062, _wrap(foot, 135), fontsize=8.5, va="top")
+    fig.text(L, 0.060, _wrap(foot, 125), fontsize=8.5, va="top")
     small = ("Power is what the charge controller takes from the module, not the module's "
              "maximum power. Spikes are labelled offline by analysis/events.py. The limits "
              "behind the colours are screening limits chosen for a daily look, not sensor "
              "specifications. " + " ".join(summary["notes"]))
-    fig.text(L, 0.036, _wrap(small, 165), fontsize=7, color=MUTED, va="top")
+    fig.text(L, 0.032, _wrap(small, 165), fontsize=7, color=MUTED, va="top")
 
     stem = out / f"NASIM_daily_{summary['date']}"
     fig.savefig(stem.with_suffix(".pdf"))

@@ -76,14 +76,6 @@ Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done
   `PUMP RESET`. BRINGUP says the pump stays off until `PUMP RESET`; only the self-test fault is kept in NVS. Found
   2026-12-22 by reading the code. Fix it before the first day with `ENABLE_PUMP 1` (default 0).
 
-## Daily report and dashboards (seen 2026-12-22 on SYNTHETIC days)
-- A back sensor that the logger flags as bad (`probe_flag`) still counts in the module temperature of the morning
-  Telegram message (`scada/notify.py`) and the Power BI table (`analysis/powerbi.py`). The live SCADA tile, the
-  detectors and, since `report-time-above-60`, the daily report leave it out. In the report a stuck probe pulled a
-  hot day's maximum from 63.0 to 58.7 °C.
-- On a day with on-board alarms or degraded rows, those two lines print over the footer of the PDF page (`render()`
-  in `analysis/daily_report.py`, `y - 0.125` and `y - 0.140`).
-
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
 - LOW-2 --unlock-test can overwrite its record, and a git failure lets it go ahead (fails open).
