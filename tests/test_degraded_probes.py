@@ -22,11 +22,11 @@ def bit(name):
     return 1 << PROBE_FLAG_BITS[name]
 
 
-# rows (in the day window) -> what goes wrong there
-ONE_FLAGGED = slice(100, 120)      # T3_DEV: 4 good -> degraded
-TWO_FLAGGED = slice(200, 220)      # T2_STUCK + T4_DEV: 3 good -> degraded
-THREE_BAD = slice(300, 320)        # T1, T5 flagged + T2 empty: 2 good -> stopped
-SENTINEL = slice(400, 420)         # T3 = 85.0, no flag: 4 good -> degraded
+# rows (in the day window, with the sun up) -> what goes wrong there
+ONE_FLAGGED = slice(700, 720)      # T3_DEV: 4 good -> degraded
+TWO_FLAGGED = slice(800, 820)      # T2_STUCK + T4_DEV: 3 good -> degraded
+THREE_BAD = slice(900, 920)        # T1, T5 flagged + T2 empty: 2 good -> stopped
+SENTINEL = slice(1000, 1020)       # T3 = 85.0, no flag: 4 good -> degraded
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +34,7 @@ def folder(tmp_path_factory):
     days, _ = synth.generate(seed=5, n_days=1, hard=False)
     days = days.reset_index(drop=True)
     day = days.index[(days["time"] >= config.DAY_START) & (days["time"] < config.DAY_END)]
-    assert len(day) > 500
+    assert len(day) > 1100
     pos = lambda s: day[s]                                   # noqa: E731
     days["probe_flag"] = 0
     days.loc[pos(ONE_FLAGGED), "probe_flag"] = bit("T3_DEV")

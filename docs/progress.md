@@ -3,20 +3,22 @@
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
 ## 2026-12-22 — A bad back sensor no longer counts in the reports (`daily-report-bad-sensor`)
-- The module temperature of the daily report, the 08:00 Telegram message (`scada/notify.py`) and the Power BI table
-  (`max_T_module_C`) leaves out a probe the logger flags, as the SCADA tile and the detectors do, and also in the
-  40 min before the flag, because the board needs 20 to 40 min to be sure (`PROBE_FLAG_LATE_S`, checked against the
-  board's code). Before, on a SYNTHETIC hot day with T3 stuck, the report said max 58.7 instead of 63.0 °C.
-- New tile "Module above 60 °C" and a line in the report's Telegram message: 06:00-18:00, 10 s per row. With 5 min or
-  more not measured: a minimum ("≥", "at least") or "not seen", with the missing time. `summary.json`: `t_mod_hot_s`,
-  `t_mod_missing_s`, `t_mod_left_out`.
-- A day without any usable back sensor is a PROBLEM and reads "no data"; it used to read "0 spikes" and drop the
-  module's line from the message.
-- A report sent at noon says "so far" and no longer holds back the one of the evening.
-- The page: no text prints over another one, over a tile or off the page any more, and a long note ends in "…". A test
-  renders the fullest page (5 long reasons, 8 spikes, 7 gaps) and measures every text. The data and the gap tile have
-  their own colours. A sensor that is left out is drawn dotted.
-- A fresh reviewer read the page and the message; nothing here has seen a day of real data yet.
+- The daily report, the 08:00 Telegram message (`scada/notify.py`) and the Power BI table leave out a back sensor that
+  gives no value or that the logger marks, as the SCADA tile does, and for the whole day one that was more than 3 °C
+  from the median of the five for 20 min or more (`config.PROBE_OFF_C`, `PROBE_OFF_S`, [ASSUMPTION]). The logger's mark
+  comes 20 to 40 min late, or never when a loose sensor comes and goes. Board and live tile are unchanged.
+- Checked on SYNTHETIC days with the board's own C code. 120 days with one bad sensor: maximum, time above 60 °C and
+  number of spikes exactly as without it on every day (before: 63 to 400 spikes per kind of fault for 64 real ones). 480 days with
+  five good sensors: none left out.
+- New tile "Module above 60 °C" and a line in the message. With 5 min or more not measured, a maximum or a sum reads
+  "≥" / "at least" and the time "not seen". `summary.json`: `t_mod_hot_s`, `t_mod_without`, `missing_s`.
+- A day without any usable back sensor is a PROBLEM and reads "no data"; it used to read "0 spikes".
+- A report sent at noon says "so far" and no longer holds back the one of the evening. A run between midnight and 06:00
+  is about the day that ended.
+- The page: no text prints over another one, over a tile or off the page any more; a test renders the fullest page and
+  measures every text. A sensor that is left out is drawn dotted.
+- A fresh reviewer looked twice (12 findings, all fixed); the whole-day rule by distance is newer than the second look.
+  Nothing here has seen a day of real data yet.
 
 ## 2026-12-22 — Shorter working rules and faster checks (`claude-workflow`)
 - `CLAUDE.md` holds only the working rules (115 lines, was 346). The physics, hardware and simulation numbers moved

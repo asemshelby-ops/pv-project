@@ -212,6 +212,17 @@ def test_a_back_sensor_counts_that_is_close_or_far_off_only_for_minutes(tables):
     assert s["numbers"]["t_mod_without"] == [] and s["verdict"] == "GOOD"
 
 
+@pytest.mark.parametrize("start, end, verdict", [("06:00", "07:10", "GOOD"), ("11:00", "11:30", "CHECK")])
+def test_a_wrong_mark_of_the_logger_matters_only_with_the_sun_up(tables, start, end, verdict):
+    """After a still night the logger can take a healthy probe for stuck (docs/known-issues.md)."""
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    df["probe_flag"] = np.where((df["time"] >= start) & (df["time"] < end), 1 << PROBE_FLAG_BITS["T3_STUCK"], 0)
+    s = dr.build_summary(dr.ingest.localise_and_segment(df), CLEAN)[0]
+    assert s["verdict"] == verdict and s["numbers"]["t_mod_without"] == []
+    assert s["detector"]["degraded_rows"] == (0 if verdict == "GOOD" else 180)
+    assert ("Spike detectors: 30 min on only 3-4" in dr.telegram_text(s)) == (verdict == "CHECK")
+
+
 def test_with_too_many_back_sensors_apart_none_is_left_out_all_day(tables):
     """T1, T3 and T5 read 9 degC low, one after the other, and the logger marks each in time."""
     df = tables[tables["date"] == CLEAN].reset_index(drop=True)

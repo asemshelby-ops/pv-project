@@ -25,8 +25,9 @@ What is checked
     sky, battery minimum, enclosure maximum, the logger's own fault counters;
   * thermal spikes: analysis/events.py (the paper's reference labelling) on the day, and
     the on-board detector's alarms if the logger wrote them.
-Every limit below is a screening limit for a daily look at the data [ASSUMPTION], not a
-sensor specification and not a result (when a back sensor is left out: config.PROBE_OFF_C). The report never changes a data file.
+Every limit below, and config.PROBE_OFF_C / PROBE_OFF_S for leaving a back sensor out, is a
+screening limit for a daily look at the data [ASSUMPTION], not a sensor specification and not
+a result. The report never changes a data file.
 
 Telegram: the text goes through scada/notify.py (same config file, same client, token never
 printed); the PDF is added with sendDocument. A report is sent once per day of data
@@ -405,18 +406,21 @@ def sensor_checks(day, g_clear=None):
 
 
 def detector_rows(day):
-    """Rows of the day window the detectors used, how many of them on fewer than 5 good
-    back-sheet probes (probe_degraded), and how many they skipped only because fewer than
-    config.MIN_GOOD_PROBES probes were good (time and the other inputs were there)."""
+    """Rows of the day window the detectors used; with the sun up (above config.G_FLOOR), how many
+    of them on fewer than 5 good back-sheet probes (probe_degraded), and how many they skipped only
+    because fewer than config.MIN_GOOD_PROBES probes were good (time and the other inputs were
+    there). Before sunrise there is no spike to miss, and after a still night the logger can take
+    healthy probes for stuck."""
     w = _window(day)
     if "probe_degraded" not in w or "n_good_probes" not in w:
         return {"usable_rows": int((w["segment"] >= 0).sum()) if "segment" in w else 0,
                 "degraded_rows": 0, "probe_stopped_rows": 0}
     rest_ok = (w[ingest.ENV_REQUIRED].notna().all(axis=1)
                & w["time_source"].isin(["rtc", "estimated"]))
+    sun = w["irradiance"] > config.G_FLOOR
     return {"usable_rows": int((w["segment"] >= 0).sum()),
-            "degraded_rows": int(w["probe_degraded"].sum()),
-            "probe_stopped_rows": int((rest_ok
+            "degraded_rows": int((sun & (w["probe_degraded"] == 1)).sum()),
+            "probe_stopped_rows": int((sun & rest_ok
                                        & (w["n_good_probes"] < config.MIN_GOOD_PROBES)).sum())}
 
 

@@ -11,7 +11,7 @@ sends, it does not take commands, and nothing can be acknowledged from the phone
 | Message | When | Content |
 |---|---|---|
 | Alarm | an alarm of priority 1 or 2 is RAISED or CLEARED | code, priority, text, row time (Makkah), the alarm's detail, how long it was active, the alarms active now |
-| Heartbeat | every day at 08:00 Makkah time (UTC+3) | time of the last row, rows of the last 24 h, the maximum module temperature today so far and yesterday, the SD card (lines waiting in the logger's LittleFS ring, lines given up, the logger's SD events of the last 24 h), the open alarms |
+| Heartbeat | every day at 08:00 Makkah time (UTC+3) | time of the last row, rows of the last 24 h, the maximum module temperature today so far and yesterday (without a bad back sensor, the rule of `docs/daily-report.md` section 3), the SD card (lines waiting in the logger's LittleFS ring, lines given up, the logger's SD events of the last 24 h), the open alarms |
 
 Alarm codes of priority 1 or 2 today (scada/model.py): `NO_DATA`, `RTC_INVALID`,
 `TEMP_FAIL`, `AMBIENT_FAIL`, `IRRAD_FAIL`, `PANEL_FAIL`, `SD_ERROR`, `SD_OUTAGE`,

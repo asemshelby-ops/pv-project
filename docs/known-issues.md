@@ -76,6 +76,15 @@ Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done
   `PUMP RESET`. BRINGUP says the pump stays off until `PUMP RESET`; only the self-test fault is kept in NVS. Found
   2026-12-22 by reading the code. Fix it before the first day with `ENABLE_PUMP 1` (default 0).
 
+## Bad back sensors (2026-12-22, SYNTHETIC days with the board's own C code)
+- The logger marks healthy back sensors as stuck on still nights. Cause: `PROBE_MEDIAN_MOVE_C` 0.0625 degC in
+  `pv_config.h` is one step of the sensor. On 360 days it marked one on 182 (on 14 with the sun up, and then the
+  board's detectors run on 3-4 sensors). With 0.25 degC: 15 (0 with the sun up), and a sensor that is really stuck is
+  still marked after 34 min (median; longest 84 instead of 65 min). Compare with the first logging week, then change it.
+- The reference labels (`analysis/pipeline.py`) use the board's rule row by row, not the whole-day rule of the reports.
+  A bad sensor still gives false spikes there until the logger marks it: 64 real spikes became 63 to 400, by kind of
+  fault. Decide before Campaign 1 is labelled (Asim).
+
 ## Analysis code (handover/06, "Before H4")
 - LOW-1 mid-segment NaN in b.windows is not asserted.
 - LOW-2 --unlock-test can overwrite its record, and a git failure lets it go ahead (fails open).
