@@ -17,6 +17,9 @@ Short log, newest first. One short entry per finished job. Older details live in
 - `firmware/tools/pc_board.py` runs the real `logger.ino` on a PC with a fake board; `tests/test_logger_on_pc.py` uses
   it. Random days with faults, commands and power cuts: old program 30 bad days of 150, new one 0 of 1,250. 15
   deliberately broken versions: all noticed.
+- All five logger builds compile, 0 own warnings: `logger` 562,626 -> 562,814 B flash (42 %), 36,992 -> 37,016 B RAM
+  (11 %); `logger_pump` 582,621 / 37,264 B. The first build showed one text cut off in the event log (127 characters);
+  a test now reads the longest ones. The pump tests also pass on Windows (132, from Git Bash and PowerShell).
 - Defaults and `pv_config.h` unchanged, `ENABLE_PUMP` still 0. Not run on a board: bench check in BRINGUP §11; what is
   left is in docs/known-issues.md.
 
