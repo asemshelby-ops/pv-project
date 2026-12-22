@@ -26,7 +26,7 @@ import config
 from analysis import campaign_dryrun as dry
 from analysis import ingest
 from control import clib
-from data.schema import BACK_SENSORS, PROBE_FLAG_BITS
+from data.schema import BACK_SENSORS, PROBE_FLAG_BITS, PROBE_FLAG_LATE_S
 from detect import stream
 from detect.cusum_inc import CusumIncDetector
 from detect.features import FeatureExtractor, back_mean, feature_names
@@ -66,6 +66,33 @@ def test_the_board_constant_equals_the_pc_constant():
 
 def bit(name):
     return 1 << PROBE_FLAG_BITS[name]
+
+
+@needs_gcc
+def test_the_reports_look_back_as_far_as_the_boards_mark_is_late():
+    """A probe goes bad at any moment (0 = the board starts with it bad): its bit comes at most
+    PROBE_FLAG_LATE_S later, and the reports leave out no more than one check too many."""
+    text = PV_CONFIG.read_text()
+    c = {n: float(re.search(rf"constexpr \w+ {n} = ([0-9.]+)f?;", text).group(1))
+         for n in ("PROBE_CHECK_S", "PROBE_FAULT_MIN", "PROBE_DEV_MAX_C", "PROBE_LSB_C", "PROBE_MEDIAN_MOVE_C")}
+    cfg = clib.ProbeCfg(enabled=1, check_s=int(c["PROBE_CHECK_S"]),
+                        fault_checks=int(c["PROBE_FAULT_MIN"] * 60 / c["PROBE_CHECK_S"]),
+                        dev_max_c=c["PROBE_DEV_MAX_C"], lsb_c=c["PROBE_LSB_C"],
+                        median_move_c=c["PROBE_MEDIAN_MOVE_C"])
+    so, late = clib.lib(), []
+    for kind in ("DEV", "STUCK"):
+        for start in range(0, 620, 20):
+            p = clib.ProbeCheck()
+            so.probe_init(ctypes.byref(p), ctypes.byref(cfg))
+            for t in range(0, 7200, 10):
+                module = 40 + t / 600
+                t3 = module if t < start else module + 20 if kind == "DEV" else 40 + start / 600
+                so.probe_update(ctypes.byref(p), t, (ctypes.c_float * 5)(module, module, t3, module, module))
+                if p.flags & bit(f"T3_{kind}"):
+                    late.append(t - start)
+                    break
+    assert len(late) == 62
+    assert PROBE_FLAG_LATE_S - c["PROBE_CHECK_S"] < max(late) <= PROBE_FLAG_LATE_S
 
 
 def c_inputs(so, t, flags):

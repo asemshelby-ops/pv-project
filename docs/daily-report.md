@@ -44,14 +44,15 @@ running on the live serial link).
 | Data received | rows between 06:00 and 18:00 against one row every 10 s (4320) |
 | Gaps | every hole of 1 min or more with its start and end; restarts of the board |
 | Hottest module | highest module temperature of the day, its time and the air temperature then |
-| Module above 60 °C | how long the module was above 60.0 degC between 06:00 and 18:00 (10 s per row). With 1 min or more not measured it is a minimum ("≥", "at least" in the message) and the missing time stands next to it |
-| Plots | sun (with the clear-sky model curve), module and air temperature, module power; red bands = no data, violet bands = thermal spikes |
+| Module above 60 °C | how long the module was above 60.0 degC between 06:00 and 18:00 (10 s per row). With 5 min or more not measured it is a minimum ("≥", "at least" in the message), or "not seen", and the missing time stands next to it |
+| Plots | sun (with the clear-sky model curve), module and air temperature, module power; red bands = no data, violet bands = thermal spikes, dotted line = a back sensor that is left out |
 | Sensor checks | one line per sensor group with a coloured dot and, if not green, what to look at |
 | Thermal spikes | the day's spikes (rise of 3 degC or more in 10 min) with size and likely cause, from `analysis/events.py`, the paper's labelling |
 | Footer | energy of the day, irradiation, campaign totals so far |
 
 Files in `out/daily/<date>/`: the PDF, a PNG of the same page, `summary.json` (every number),
-`spikes.csv`, `telegram.txt` (the message), `sent.json` (written once it was sent).
+`spikes.csv`, `telegram.txt` (the message), `sent.json` (written once it was sent;
+`sent-so-far.json` for a report sent while the day was still running).
 
 ## 3. The checks and their limits
 
@@ -63,6 +64,7 @@ All limits are **screening limits for a daily look `[ASSUMPTION]`**, constants a
 | Rows received | below 98 % | below 90 % |
 | Longest gap | 5 min or more | 30 min or more |
 | Valid readings per channel | below 98 % | below 90 % |
+| Rows with at least one good back sensor | below 98 % | below 90 % |
 | Back sensor apart from the other four (median) | more than 3 degC | |
 | Back sensor frozen | no change for 30 min while the others moved 1 degC | |
 | Air temperature | outside 0..55 degC | |
@@ -75,9 +77,13 @@ All limits are **screening limits for a daily look `[ASSUMPTION]`**, constants a
 
 Notes:
 - **Module temperature** (hottest module, time above 60 degC, blue line) is the mean of the
-  good back sensors: a probe that gives no value or that the logger flags (`probe_flag`) is
-  left out, as on the SCADA tile. The 60 degC is `T_HOT_C` in the code. It is a number to
-  report, not a limit: it changes no colour and no verdict.
+  good back sensors: a probe that gives no value or that the logger marks as bad
+  (`probe_flag`) is left out, as on the SCADA tile. The logger needs 20 to 40 min to be sure,
+  so the report also leaves the probe out for the 40 min before the mark
+  (`PROBE_FLAG_LATE_S`); the live tile cannot. A probe that is wrong by less than 3 degC, or
+  that recovers before the mark, still counts.
+- The 60 degC is `T_HOT_C` in the code. It is a round number to compare days with, not a
+  limit: it changes no colour and no verdict.
 - **Power** on the page is what the charge controller takes from the module, not the
   module's maximum power (docs/STATUS.md section 2). It is shown to see that the module is
   connected and working, not to judge cooling.
@@ -92,7 +98,8 @@ Same bot, same config file and same client as the SCADA alerts (`scada/notify.py
 never printed.
 
 - One report per day of data. A second run the same day says "already sent"; `--resend`
-  sends again.
+  sends again. A report sent while the day is still running says "so far" and does not hold
+  back the one of the evening.
 - If the newest data is older than today, the message says so ("copy the SD card or check
   the logger").
 - Synthetic or replayed data (a folder made by `scada.replay` / `scada.demo_data`, or a
@@ -108,9 +115,10 @@ PV rig daily report 2026-12-16: PROBLEM
 Data: 94.7% of 06:00-18:00 (4092/4320 rows), longest gap 35 min at 11:05
 - Module back T1-T5: not moving for 30 min: T3
 - Battery: down to 11.60 V at 06:00; the logger runs from this battery
+- Logger box temperature: 63 degC at 12:00: shade or ventilate the box
 Sun: peak 845 W/m2, 4.98 kWh/m2
 Module: max 53.6 degC at 12:40 (air 30.8)
-Module above 60 degC: 0 min (38 min not measured)
+Module above 60 degC: not seen (38 min not measured)
 Spikes: none (2 smaller rises)
 Campaign: day 2, 2 spikes so far
 ```

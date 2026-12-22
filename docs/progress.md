@@ -4,13 +4,19 @@ Short log, newest first. One short entry per finished job. Older details live in
 
 ## 2026-12-22 — A bad back sensor no longer counts in the reports (`daily-report-bad-sensor`)
 - The module temperature of the daily report, the 08:00 Telegram message (`scada/notify.py`) and the Power BI table
-  (`max_T_module_C`) leaves out a probe the logger flags, as the SCADA tile and the detectors do. Before, on a
-  SYNTHETIC hot day with T3 stuck, the report said max 58.7 instead of 63.0 °C. One function: `ingest.module_temp`.
-- The report page has room for the on-board alarms and the degraded rows; they printed over the footer. A test
-  renders the fullest page (8 spikes, 7 gaps) and fails if any two texts overlap.
-- New tile "Module above 60 °C" and a line in the report's Telegram message: 06:00-18:00, 10 s per row; a minimum
-  ("≥", "at least") with the missing time when 1 min or more was not measured. `summary.json`: `t_mod_hot_s`,
-  `t_mod_missing_s`.
+  (`max_T_module_C`) leaves out a probe the logger flags, as the SCADA tile and the detectors do, and also in the
+  40 min before the flag, because the board needs 20 to 40 min to be sure (`PROBE_FLAG_LATE_S`, checked against the
+  board's code). Before, on a SYNTHETIC hot day with T3 stuck, the report said max 58.7 instead of 63.0 °C.
+- New tile "Module above 60 °C" and a line in the report's Telegram message: 06:00-18:00, 10 s per row. With 5 min or
+  more not measured: a minimum ("≥", "at least") or "not seen", with the missing time. `summary.json`: `t_mod_hot_s`,
+  `t_mod_missing_s`, `t_mod_left_out`.
+- A day without any usable back sensor is a PROBLEM and reads "no data"; it used to read "0 spikes" and drop the
+  module's line from the message.
+- A report sent at noon says "so far" and no longer holds back the one of the evening.
+- The page: no text prints over another one, over a tile or off the page any more, and a long note ends in "…". A test
+  renders the fullest page (5 long reasons, 8 spikes, 7 gaps) and measures every text. The data and the gap tile have
+  their own colours. A sensor that is left out is drawn dotted.
+- A fresh reviewer read the page and the message; nothing here has seen a day of real data yet.
 
 ## 2026-12-22 — Shorter working rules and faster checks (`claude-workflow`)
 - `CLAUDE.md` holds only the working rules (115 lines, was 346). The physics, hardware and simulation numbers moved

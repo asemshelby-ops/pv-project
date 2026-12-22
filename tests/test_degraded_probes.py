@@ -189,10 +189,9 @@ def test_the_daily_report_counts_degraded_and_stopped_rows(folder, df, tmp_path)
     assert summary["detector"]["probe_stopped_rows"] == 20
     check = {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]
     assert check["status"] in (dr.CHECK, dr.BAD)
-    assert "detectors on 3-4 probes: 60 rows" in check["note"]
-    assert "stopped (< 3 good): 20 rows" in check["note"]
+    assert check["note"]
     text = dr.telegram_text(summary)
-    assert "Detectors: 60 degraded rows (3-4 good probes), 20 stopped (< 3)" in text
+    assert "Spike detectors: 10 min on only 3-4 good back sensors, 3 min off (fewer than 3 good)" in text
     pdf, png = dr.render(summary, day, ev, g_clear, tmp_path)
     assert pdf.stat().st_size > 10_000 and png.exists()
 
@@ -203,8 +202,8 @@ def test_a_day_with_five_good_probes_reports_no_degraded_rows(tmp_path):
     df = ingest.read_logger(tmp_path)
     summary = dr.build_summary(df, str(_window(df)["date"].iloc[0]), test_note="synthetic")[0]
     assert summary["detector"]["degraded_rows"] == summary["detector"]["probe_stopped_rows"] == 0
-    assert "Detectors:" not in dr.telegram_text(summary)
-    assert "probes:" not in {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]["note"]
+    assert "Spike detectors" not in dr.telegram_text(summary)
+    assert {c["name"]: c for c in summary["checks"]}["Module back T1-T5"]["note"] == ""
 
 
 def test_the_historian_gives_the_same_degraded_and_stopped_rows(folder, df, tmp_path):

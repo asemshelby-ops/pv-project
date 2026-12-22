@@ -65,6 +65,7 @@ def test_gaps_are_found_with_their_times_and_lower_the_completeness(tables):
     assert [(g["start"], g["end"], g["seconds"]) for g in c["gaps"]] == [
         ("11:05", "11:40", 2100.0), ("15:00", "15:03", 180.0)]
     assert c["rows"] == 4320 - 210 - 18 and c["status"] == dr.BAD
+    assert (c["share_status"], c["gap_status"]) == (dr.CHECK, dr.BAD)     # each tile has its own colour
     assert c["share"] == pytest.approx(4092 / 4320)
 
 
@@ -84,6 +85,7 @@ def test_the_day_that_is_still_running_is_judged_up_to_now(tables):
     _, day = dr.pick_day(tables, CLEAN)
     c = dr.completeness(day[day["t_local"] < now], CLEAN, now)
     assert c["running"] and c["expected"] == 2160 and c["share"] == 1.0 and c["gaps"] == []
+    assert c["window"] == "06:00-12:00"
 
 
 def test_spikes_come_from_the_papers_labelling(tables):
@@ -105,20 +107,20 @@ def hot_day(tables):
 
 
 def time_above_60(df, out, monkeypatch):
-    """(value and small print of the page's tile, line of the message, numbers) of `df`."""
+    """(value and small print of the page's tile, line of the message, summary) of `df`."""
     tiles = {}
     monkeypatch.setattr(dr, "_tile", lambda fig, x, y, w, h, label, value, sub="", colour=None:
                         tiles.update({label: (value, sub)}))
     s, *rest = dr.build_summary(df, CLEAN)
     dr.render(s, *rest, out)
     line, = [x for x in dr.telegram_text(s).splitlines() if x.startswith("Module above")]
-    return tiles["Module above 60 °C"], line, s["numbers"]
+    return tiles["Module above 60 °C"], line, s
 
 
 def test_the_time_above_60_is_the_same_on_the_page_and_in_the_message(tables, tmp_path,
                                                                       monkeypatch):
-    tile, line, num = time_above_60(hot_day(tables), tmp_path, monkeypatch)
-    assert num["t_mod_hot_s"] == (2 * 60 + 35) * 60
+    tile, line, s = time_above_60(hot_day(tables), tmp_path, monkeypatch)
+    assert s["numbers"]["t_mod_hot_s"] == (2 * 60 + 35) * 60
     assert tile == ("2 h 35 min", "mean of T1-T5")
     assert line == "Module above 60 degC: 2 h 35 min"
     assert (dr._dur(0), dr._dur(20)) == ("0 min", "under 1 min")   # a short time is not "0"
@@ -129,37 +131,88 @@ def test_with_readings_missing_the_time_above_60_is_given_as_a_minimum(tables, t
     df = hot_day(tables)
     df.loc[(df["time"] >= "12:00:00") & (df["time"] < "12:10:00"), BACK_SENSORS] = np.nan
     df = df[(df["time"] < "11:05:00") | (df["time"] >= "11:40:00")]       # and a 35-min gap
-    tile, line, num = time_above_60(df, tmp_path, monkeypatch)
-    assert (num["t_mod_hot_s"], num["t_mod_missing_s"]) == (110 * 60, 45 * 60)
+    tile, line, s = time_above_60(df, tmp_path, monkeypatch)
+    assert (s["numbers"]["t_mod_hot_s"], s["numbers"]["t_mod_missing_s"]) == (110 * 60, 45 * 60)
     assert tile == ("≥ 1 h 50 min", "45 min not measured")
     assert line == "Module above 60 degC: at least 1 h 50 min (45 min not measured)"
 
 
-def test_a_flagged_probe_moves_neither_the_maximum_nor_the_time_above_60(tables, tmp_path,
-                                                                         monkeypatch):
-    df = hot_day(tables)
-    df["T3"], df["probe_flag"] = 41.25, 1 << PROBE_FLAG_BITS["T3_STUCK"]
-    _, line, num = time_above_60(df, tmp_path, monkeypatch)
-    assert num["t_mod_max_C"] == 62.0 and line == "Module above 60 degC: 2 h 35 min"
+@pytest.mark.parametrize("hot_s, missing_s, words", [
+    (0, 290, ("0 min", "")),                      # some rows lost: not worth a word
+    (0, 9000, ("not seen", "2 h 30 min not measured")),
+    (20, 9000, ("≥ 20 s", "2 h 30 min not measured")),
+    (6650, 300, ("≥ 1 h 50 min", "5 min not measured")),     # 1 h 50 min 50 s, rounded down
+    (None, None, ("no data", ""))])
+def test_the_time_above_60_never_hides_what_was_not_measured(hot_s, missing_s, words):
+    assert dr._time_hot({"t_mod_hot_s": hot_s, "t_mod_missing_s": missing_s}, "≥ ") == words
+
+
+@pytest.mark.parametrize("bad_from, flag_from, reads", [
+    ("00:00:00", "00:00:00", 41.25),              # marked all day
+    ("12:00:00", "12:30:00", 95.0),               # marked half an hour after it went bad
+    ("12:00:00", "12:30:00", 30.0),               # the same, fallen off: reads the air
+    ("17:50:00", "18:15:00", 95.0)])              # marked after the report's window
+def test_a_bad_probe_moves_neither_the_maximum_nor_the_time_above_60(
+        tables, tmp_path, monkeypatch, bad_from, flag_from, reads):
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    evening = df.tail(180).assign(date=CLEAN)     # 18:00-18:30, for the mark that comes late
+    for c in ("t_utc", "t_local"):
+        evening[c] += pd.Timedelta(minutes=30)
+    evening["time"] = evening["t_local"].dt.strftime("%H:%M:%S")
+    df = hot_day(pd.concat([df, evening], ignore_index=True))
+    df.loc[df["time"] >= bad_from, "T3"] = reads
+    df["probe_flag"] = np.where(df["time"] >= flag_from, 1 << PROBE_FLAG_BITS["T3_DEV"], 0)
+    tile, line, s = time_above_60(df, tmp_path, monkeypatch)
+    assert s["numbers"]["t_mod_max_C"] == 62.0 and s["numbers"]["t_mod_left_out"] == ["T3"]
+    assert tile == ("2 h 35 min", "T3 left out") and line == "Module above 60 degC: 2 h 35 min"
+    check = by_name(s)["Module back T1-T5"]
+    assert check["status"] == dr.CHECK
+    assert "T3 left out, marked by the logger as far from the others" in check["note"]
+
+
+def test_a_day_without_a_back_sensor_is_a_problem_and_shows_no_zeros(tables, tmp_path, monkeypatch):
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    df[BACK_SENSORS] = np.nan
+    df["segment"], df["n_good_probes"] = -1, 0
+    tiles = {}
+    monkeypatch.setattr(dr, "_tile", lambda fig, x, y, w, h, label, value, sub="", colour=None:
+                        tiles.update({label: value}))
+    s, *rest = dr.build_summary(df, CLEAN)
+    dr.render(s, *rest, tmp_path)
+    assert s["verdict"] == "PROBLEM"
+    assert "no module temperature for 12 h 00 min; valid: T1-T5 0%" in by_name(s)["Module back T1-T5"]["note"]
+    assert [v for k, v in tiles.items() if "odule" in k or "Spikes" in k] == ["no data"] * 3
+    text = dr.telegram_text(s)
+    assert "Module: no usable back sensor" in text and "Spikes: no data" in text
 
 
 def test_nothing_overlaps_on_the_fullest_page(tables, tmp_path, monkeypatch):
-    s, day, ev, g = dr.build_summary(tables, FAULTY)
+    s, day, ev, g = dr.build_summary(tables, FAULTY, test_note="SYNTHETIC test days", notes=["lost rows " * 16] * 2)
     hours = pd.to_datetime([f"{FAULTY} {h:02d}:20" for h in range(8, 16)])
     ev = pd.DataFrame({"start": hours, "end": hours + pd.Timedelta(minutes=9), "class": "spike", "valid": True,
                        "size_C": 3.5, "duration_s": 540.0, "cause": "non_irradiance"})
     s["spikes"].update(spikes=8, largest_C=3.5, largest_at="08:20",
                        onboard_alarms={"NASIM": 9, "THRESHOLD": 7, "CUSUM": 6})
     s["detector"].update(degraded_rows=1240, probe_stopped_rows=60)
-    s["completeness"]["gaps"] = [{"start": f"{h:02d}:10", "end": f"{h:02d}:14", "seconds": 240.0} for h in range(8, 15)]
+    s["completeness"].update(longest_gap_s=38400.0, restarts=12, gaps=[
+        {"start": f"{h:02d}:10", "end": f"{h:02d}:14", "seconds": 240.0} for h in range(8, 15)])
+    s["numbers"].update(t_mod_hot_s=35000.0, t_mod_missing_s=38400.0)
+    s["reasons"] = ["Logger health: " + "fault rows " * 20] * 5
+    for c in s["checks"]:
+        c["note"] = "fault rows " * 20
     figs = []
     monkeypatch.setattr(dr.plt, "close", figs.append)
     dr.render(s, day, ev, g, tmp_path)
     monkeypatch.undo()
     fig, = figs
     boxes = [(t.get_text(), t.get_window_extent()) for t in fig.texts if t.get_text().strip()]
+    tiles = [(a.texts, a.patches[0].get_window_extent()) for a in fig.axes if len(a.texts) == 3]
     dr.plt.close(fig)
-    assert any("On-board alarms" in t for t, _ in boxes) and any("Degraded rows" in t for t, _ in boxes)
+    assert len(tiles) == 5 and any("TEST DATA" in t for t, _ in boxes)
+    for texts, tile in tiles:
+        assert all(t.get_window_extent().x1 < tile.x1 for t in texts), [t.get_text() for t in texts]
+    boxes += [(texts[0].get_text(), tile) for texts, tile in tiles]
+    assert any("On-board alarms" in t for t, _ in boxes) and any("Spike detectors" in t for t, _ in boxes)
     for k, (t, b) in enumerate(boxes):
         assert b.x0 >= 0 and b.x1 <= fig.bbox.x1 and b.y0 >= 0, t
         assert not [u for u, c in boxes[k + 1:] if b.overlaps(c) and min(b.y1, c.y1) - max(b.y0, c.y0) > 1], t
@@ -257,6 +310,17 @@ def test_message_and_pdf_are_sent_once_per_day(folder, tmp_path, api):
     dr.run(data=folder, date=FAULTY, out=tmp_path, telegram=True, client=api.client,
            resend=True, log=lines.append)
     assert len(api.calls) == 4
+
+
+def test_a_report_sent_at_noon_does_not_hold_back_the_one_of_the_evening(folder, tmp_path, api):
+    sent = []
+    for clock in ("12:30", "13:00", "18:30", "19:00"):
+        n = len(api.calls)
+        dr.run(data=folder, date=CLEAN, out=tmp_path, telegram=True, client=api.client,
+               now=pd.Timestamp(f"{CLEAN} {clock}", tz="Asia/Riyadh"), log=lambda *_: None)
+        sent += [json.loads(c[2])["text"].splitlines()[:2] for c in api.calls[n:] if c[0] == "sendMessage"]
+    assert [x[0] for x in sent] == [f"PV rig daily report {CLEAN} so far: OK", f"PV rig daily report {CLEAN}: OK"]
+    assert "of 06:00-12:30 (" in sent[0][1] and "of 06:00-18:00 (4320/4320" in sent[1][1]
 
 
 def test_test_data_is_not_sent_unless_asked_and_is_then_labelled(folder, tmp_path, api):

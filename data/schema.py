@@ -104,6 +104,11 @@ PROBE_FLAG_BITS = {
     **{f"T{k + 1}_DEV": k for k in range(5)},
     **{f"T{k + 1}_STUCK": k + 5 for k in range(5)},
 }
+# The board looks at the probes every 10 min and sets a bit after 3 bad looks in a row (pv_config.h
+# PROBE_CHECK_S, PROBE_FAULT_MIN), so a probe has been bad for 20 to 40 min when its bit appears, and
+# again after a restart. A report looks back and leaves those minutes out too (analysis/ingest.py
+# module_temp, scada/notify.py max_module_temp); the board and the live SCADA cannot.
+PROBE_FLAG_LATE_S = 40 * 60
 # Values a DS18B20 returns that are not temperatures (Maxim datasheet): 85.0 degC is the
 # power-on reset value of the scratchpad (a conversion that never ran: supply dip, probe
 # restarted), -127.0 degC is what the OneWire library gives for a probe that does not answer.

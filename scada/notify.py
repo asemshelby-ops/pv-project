@@ -35,6 +35,7 @@ What it never does
 import argparse
 import datetime
 import json
+import math
 import os
 import pathlib
 import re
@@ -46,8 +47,8 @@ import urllib.request
 from contextlib import closing
 from dataclasses import dataclass
 
-from data.schema import BACK_SENSORS, PROBE_FLAG_BITS
-from scada import historian
+from data.schema import BACK_SENSORS, PROBE_FLAG_LATE_S
+from scada import historian, model
 
 CONFIG_PATH = "scada/telegram.local.json"       # git-ignored; never commit it
 API_URL = "https://api.telegram.org"
@@ -255,21 +256,20 @@ def day_iso(day):
 
 # --- what the historian says -------------------------------------------------------------------
 
-# The rule of model.t_module in SQL: a probe the logger flags does not count.
-_GOOD = [f"CASE WHEN COALESCE(probe_flag, 0) & "
-         f"{1 << PROBE_FLAG_BITS[s + '_DEV'] | 1 << PROBE_FLAG_BITS[s + '_STUCK']} THEN NULL ELSE {s} END"
-         for s in BACK_SENSORS]
-_T_MODULE_SQL = ("(" + " + ".join(f"COALESCE({g}, 0)" for g in _GOOD) + ") / NULLIF("
-                 + " + ".join(f"({g} IS NOT NULL)" for g in _GOOD) + ", 0)")
-
-
 def max_module_temp(conn, start, end):
-    """(max of the mean of the good back-sheet probes, its row time) over start <= t_utc < end,
-    or (None, None)."""
-    r = conn.execute(f"SELECT {_T_MODULE_SQL} AS tm, t_utc FROM samples "
-                     "WHERE t_utc >= ? AND t_utc < ? AND tm IS NOT NULL "
-                     "ORDER BY tm DESC, t_utc LIMIT 1", (start, end)).fetchone()
-    return (r["tm"], r["t_utc"]) if r else (None, None)
+    """(highest module temperature, its row time) over start <= t_utc < end, or (None, None). The
+    rule of analysis/ingest.py module_temp: the mean of the good probes that the logger does not
+    flag within the next PROBE_FLAG_LATE_S."""
+    best, next_flag = (None, None), {}
+    for r in conn.execute(f"SELECT t_utc, probe_flag, {', '.join(BACK_SENSORS)} FROM samples "
+                          "WHERE t_utc >= ? AND t_utc < ? ORDER BY t_utc DESC",
+                          (start, end + PROBE_FLAG_LATE_S)):
+        t, good = r["t_utc"], model.good_probes(dict(r))
+        next_flag.update({s: t for s in BACK_SENSORS if r[s] is not None and s not in good})
+        v = [r[s] for s in good if next_flag.get(s, math.inf) - t > PROBE_FLAG_LATE_S]
+        if v and t < end and (best[0] is None or sum(v) / len(v) >= best[0]):
+            best = sum(v) / len(v), t
+    return best
 
 
 def open_alarms(conn):
