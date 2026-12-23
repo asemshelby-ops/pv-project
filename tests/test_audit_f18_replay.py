@@ -37,10 +37,11 @@ def test_nasim_replay_uses_exported_tuned_threshold_not_stale_literal():
 def test_build_all_covers_hello_nasim_and_nasim_replay_for_13_targets():
     ba = _load_build_all()
     names = [name for _, name, _ in ba.BUILDS]
-    assert len(names) == 16
+    assert len(names) == 17
     assert "rs485_diag" in names
     assert "hello_nasim" in names
     assert "nasim_replay" in names
+    assert "tinyml_nasim" in names
     assert ("logger" in names and "logger_pump" in names and "logger_pump_float" in names
             and "logger_wifi" in names and "logger_bucket" in names)
     src = (ROOT / "firmware/build_all.py").read_text(encoding="utf-8")

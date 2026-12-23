@@ -21,7 +21,7 @@ import sys
 FW = pathlib.Path(__file__).resolve().parent
 ROOT = FW.parent
 SKETCHES = (sorted(p.parent for p in FW.glob("tests/*/sketch.yaml"))
-            + [FW / "hello_nasim", FW / "nasim_replay", FW / "logger"])
+            + [FW / "hello_nasim", FW / "nasim_replay", FW / "logger", FW / "tinyml_nasim"])
 BUILDS = [(s, s.name, "") for s in SKETCHES] + [
     (FW / "logger", "logger_pump", " -DENABLE_PUMP=1 -DHAS_FLOW=1"),
     (FW / "logger", "logger_pump_float",
@@ -39,7 +39,7 @@ def compile_sketch(sketch, name, define):
         # min_spiffs provides dual 1.9 MB OTA slots (full rollback) + 128 KB LittleFS.
         cmd += ["--fqbn", "esp32:esp32:esp32wrover:PartitionScheme=min_spiffs"]
     cmd.append(str(sketch))
-    if sketch.name in ("logger", "nasim_replay"):
+    if sketch.name in ("logger", "nasim_replay", "tinyml_nasim"):
         inc = f"-I{ROOT / 'export/c'} -I{ROOT / 'export/c/generated'}".replace("\\", "/") + define
         cmd += ["--build-property", f"compiler.c.extra_flags={inc}",
                 "--build-property", f"compiler.cpp.extra_flags={inc}"]
