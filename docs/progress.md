@@ -27,6 +27,8 @@ Short log, newest first. One short entry per finished job. Older details live in
 - Checks: one failure, or one restart, at each of 321 storage calls of an outage; 300 random days with all storage
   faults mixed (1,350,683 rows, 9,260 presses), nothing lost that card or flash could take; 138,252 rows with
   failing sensors and clock, no wrong value; 116 deliberately broken versions, all noticed by the tests.
+- All five logger versions compile (`logger`: 566,634 B of flash, +3,820, and 37,768 B of RAM, +752); the tests pass on
+  Windows and Linux.
 - `pv_config.h` and the columns of the row file are unchanged. Not run on a board: BRINGUP §9 has a 5-minute check of
   the button. What is left is in docs/known-issues.md.
 
