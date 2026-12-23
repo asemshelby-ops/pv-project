@@ -83,14 +83,15 @@ ENV_REQUIRED = ["T_ambient", "irradiance"]                # needed on every usab
 DS18B20_COLUMNS = BACK_SENSORS + ["T6", "T7"]             # all 7 1-Wire probe columns
 PYR20_MIN_WM2 = 0.0                                       # PYR20 physical range: 0..2000 W/m2
 PYR20_MAX_WM2 = 2000.0
-DAY_FILE = re.compile(r"\d{8}(_2)?\.csv")      # _2: card_files()
+DAY_FILE = re.compile(r"\d{8}(_[2-9])?\.csv")      # _2 ... _9: card_files()
 
 
 def card_files(path):
-    """Those that exist of a file of the card, /NAME.csv, and its second part, /NAME_2.csv: the logger goes on
-    there when the card refuses every line for /NAME.csv (pv_store_logic.h, event file_bad)."""
+    """Those that exist of a file of the card, /NAME.csv, and its further parts, /NAME_2.csv to /NAME_9.csv. The
+    logger goes on in the second one when the card refuses every line for /NAME.csv (pv_store_logic.h, event
+    file_bad); after a change of card the files of the new one are numbered on (docs/paper/05 sec. 6)."""
     path = pathlib.Path(path)
-    return [f for f in (path, path.with_name(f"{path.stem}_2.csv")) if f.exists()]
+    return [f for f in (path, *(path.with_name(f"{path.stem}_{n}.csv") for n in range(2, 10))) if f.exists()]
 
 
 def _mask_sensor_sentinels(df):
@@ -376,7 +377,7 @@ def day_quality(df):
 # --- markers and the daily log sheet ----------------------------------------------------
 
 def read_markers(path):
-    """/markers.csv and its second part (date,time,millis[,code,meaning]; UTC with milliseconds). Returns
+    """/markers.csv and its further parts (date,time,millis[,code,meaning]; UTC with milliseconds). Returns
     (table, number of presses that had no RTC time). `marker` numbers the presses of each LOCAL day
     from 1, as the log sheet does, so a press counts once even if it is there twice (after a restart
     the logger may copy a waiting line to the card again) and a line cut off before its millis is none."""
@@ -399,8 +400,9 @@ def read_markers(path):
 
 def join_logsheets(markers, sheet_dir):
     """Attach `event` and `notes` from <sheet_dir>/YYYY-MM-DD.csv (columns
-    marker,local_time,event,notes). Returns (table, problems); a day whose sheet is missing
-    or whose number of lines differs from the number of presses is reported, not guessed."""
+    marker,local_time,event,notes). Returns (table, problems); a day whose sheet is missing, whose
+    number of lines differs from the number of presses, or with a time that does not fit its press
+    (lines not in the order of the presses) is reported, not guessed."""
     sheet_dir, parts, problems = pathlib.Path(sheet_dir), [], []
     for date, g in markers.groupby("date_local"):
         f = sheet_dir / f"{date}.csv"
@@ -408,10 +410,19 @@ def join_logsheets(markers, sheet_dir):
             problems.append(f"{date}: {len(g)} marker presses but no log sheet")
             parts.append(g.assign(event=np.nan, notes=np.nan))
             continue
-        sheet = pd.read_csv(f, dtype={"event": str, "notes": str})
+        sheet = pd.read_csv(f, dtype={"local_time": str, "event": str, "notes": str})
         if len(sheet) != len(g):
             problems.append(f"{date}: {len(g)} presses, {len(sheet)} log-sheet lines")
-        parts.append(g.merge(sheet[["marker", "event", "notes"]], on="marker", how="left"))
+        j = g.merge(sheet[["marker", "local_time", "event", "notes"]], on="marker", how="left")
+        parts.append(j.drop(columns="local_time"))
+        written = pd.to_datetime(date + " " + j["local_time"], errors="coerce", format="mixed")
+        fits = (written - j["t_local"]).abs() <= pd.Timedelta(minutes=config.SHEET_TIME_TOL_MIN)
+        off = j[j["local_time"].notna() & ~fits]
+        if len(off):
+            problems.append(f"{date}: log-sheet times that do not fit their press ("
+                            + "; ".join(f"line {n}: sheet {s}, press {t:%H:%M}" for n, s, t in
+                                        off[["marker", "local_time", "t_local"]].values)
+                            + "). Are the lines in the order of the presses?")
     out = pd.concat(parts, ignore_index=True) if parts else markers.assign(event=[], notes=[])
     out["event"] = (out["event"].astype("string").str.strip().str.lower()
                     .fillna("").astype(object))

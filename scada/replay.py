@@ -17,7 +17,7 @@ import pathlib
 import threading
 import time
 
-from scada.ingest import DAY_FILE, _marker_time_ms, _utc_seconds
+from scada.ingest import DAY_FILE, PARTS, _marker_time_ms, _utc_seconds
 
 SENTINEL = "SCADA_FOLDER.txt"    # marks a folder this package made and may empty
 
@@ -56,7 +56,7 @@ def load(source):
                 events.append((float(t), name, line))
     times = [e[0] for e in events]                # not in order: a day can be in two files
     first, last = min(times), max(times)          # markers outside the replayed rows are left out
-    for name in ("markers.csv", "markers_2.csv"):
+    for name in (f"markers{n}.csv" for n in PARTS):
         if not (source / name).exists() or not (source / name).stat().st_size:
             continue
         lines = (source / name).read_text(encoding="utf-8", errors="replace").splitlines()

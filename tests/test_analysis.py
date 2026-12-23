@@ -74,6 +74,24 @@ def test_markers_join_and_windows(rig):
     assert len(problems) == len(dates) and "no log sheet" in problems[0]
 
 
+def test_log_sheet_lines_in_another_order_than_the_presses_are_reported(tmp_path):
+    """A dust film is noticed before the cleaning. With its line written last, every event belongs to the
+    wrong press and the wrong half hour is left out. Only the times on the sheet show it."""
+    (tmp_path / "markers.csv").write_text("date,time,millis\n2027-01-08,09:01:50.100,110000\n"
+                                          "2027-01-08,09:06:10.100,370000\n2027-01-08,09:16:30.100,990000\n")
+    m, _ = ingest.read_markers(tmp_path / "markers.csv")
+
+    def problems(*lines):
+        (tmp_path / "2027-01-08.csv").write_text("\n".join(["marker,local_time,event,notes", *lines]) + "\n")
+        return ingest.join_logsheets(m, tmp_path)[1]
+
+    assert problems("1,12:01,dust storm,", "2,12:09,cleaning start,", "3,,cleaning end,") == []
+    shifted = problems("1,12:06,cleaning start,", "2,12:16,cleaning end,", "3,12:01,dust storm,")
+    assert len(shifted) == 1 and "line 1: sheet 12:06, press 12:01; line 2: sheet 12:16" in shifted[0]
+    unreadable = problems("1,12:01,dust storm,", "2,12.06,cleaning start,", "3,12:16,cleaning end,")
+    assert len(unreadable) == 1 and "(line 2: sheet 12.06, press 12:06)" in unreadable[0]
+
+
 @pytest.mark.parametrize("program", [pipeline, powerbi])
 def test_the_presses_can_all_be_in_the_second_file(rig, tmp_path, monkeypatch, program):
     """The logger goes on in /markers_2.csv when the card refuses every line for /markers.csv."""

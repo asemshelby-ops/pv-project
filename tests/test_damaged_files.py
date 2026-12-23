@@ -9,7 +9,7 @@ import pytest
 from analysis import ingest
 from control import analyze
 from data.schema import CTRL_EVENTS_COLUMNS
-from scada import historian
+from scada import historian, replay
 from scada.ingest import FolderIngest
 from tests.test_campaign_dryrun import HEAD, _row
 
@@ -114,6 +114,22 @@ def test_a_quote_sign_costs_its_own_cell_only(tmp_path):
     rows[4] = rows[4].replace(",45.2500,", ',"5.2500,')
     df = ingest.read_logger(card(tmp_path, **{"20261222": (HEAD + "\r\n".join(rows)).encode()}))
     assert len(df) == len(rows) and df["T4"].isna().sum() == 1 and df["T5"].notna().all()
+
+
+def test_the_files_of_three_cards_in_one_folder(tmp_path):
+    """After a change of card both cards have a /markers.csv, and often a file of the same day: a name that is there
+    already gets the next number (docs/paper/05 sec. 6). A third part was read by no program, and none said so."""
+    head = HEAD.removesuffix("\r\n").split("\r\n")
+    for k, part in enumerate(("", "_2", "_3")):
+        card(tmp_path, **{f"20261222{part}": [*head, _row(f"09:00:{k}0", 5000 + 10000 * k)],
+                          f"markers{part}": MARKERS[:1] + MARKERS[1 + k::3],
+                          f"ctrl_events{part}": CONTROL[:1] + CONTROL[1 + k::3]})
+    assert list(ingest.read_logger(tmp_path)["uptime_ms"]) == [5000, 15000, 25000]
+    assert len(ingest.read_markers(tmp_path / "markers.csv")[0]) == len(analyze.read_events(tmp_path)) == 40
+    assert len(scada(tmp_path, "SELECT 1 FROM samples")) == 3
+    assert len(scada(tmp_path, "SELECT 1 FROM markers")) == 40
+    events, headers = replay.load(tmp_path)
+    assert len(events) == 3 and {"20261222_3.csv", "markers_3.csv"} <= set(headers)
 
 
 # ---- /markers.csv and /events.csv ------------------------------------------------------------------------------

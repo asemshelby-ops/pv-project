@@ -2,8 +2,9 @@
 
   FolderIngest   polls a folder that holds the logger's files (a copy of the SD card, or
                  the folder the replay writes into): /YYYYMMDD.csv, /nodate.csv,
-                 /markers.csv, /events.csv, and the second part of each if the logger had to
-                 start one (/NAME_2.csv, event file_bad). Each file is read from where the
+                 /markers.csv, /events.csv, and the further parts of each: /NAME_2.csv if the
+                 logger had to start one (event file_bad), up to /NAME_9.csv for the files of
+                 several cards in one folder. Each file is read from where the
                  last poll stopped, and only up to its last complete line, so a file that is
                  still being written is safe.
   SerialIngest   the logger's serial output (it prints every row it writes). Read-only:
@@ -44,7 +45,8 @@ import time
 from data.schema import BACK_SENSORS, DS18B20_SENTINELS_C, STATUS_BITS
 from scada import alarms, historian, model
 
-DAY_FILE = re.compile(r"^\d{8}(_2)?\.csv$")
+DAY_FILE = re.compile(r"^\d{8}(_[2-9])?\.csv$")
+PARTS = ("", *(f"_{n}" for n in range(2, 10)))
 SERIAL_MARKER = re.compile(r"^# marker(?: \((.+?)\))?: (.*)$")
 SERIAL_EVENT = re.compile(r"^# event: (.*)$")
 POLL_S = 1.0
@@ -256,14 +258,14 @@ class FolderIngest:
         self.conn, self.folder = conn, pathlib.Path(folder)
 
     def files(self):
-        """Day files in date order, then /nodate.csv; each followed by its second part, if any."""
+        """Day files in date order, then /nodate.csv; each followed by its further parts, if any."""
         if not self.folder.is_dir():
             return []
         days = sorted(p for p in self.folder.iterdir() if DAY_FILE.match(p.name))
         return days + self._parts("nodate")
 
     def _parts(self, name):
-        return [p for p in (self.folder / f"{name}.csv", self.folder / f"{name}_2.csv") if p.exists()]
+        return [p for p in (self.folder / f"{name}{n}.csv" for n in PARTS) if p.exists()]
 
     def _new_lines(self, path):
         """(complete lines added since the last poll, saved parser state, new offset, key
@@ -313,7 +315,7 @@ class FolderIngest:
         return new
 
     def _tail_lines(self, name, store, wall):
-        """store(line, file name) for every new line of /NAME.csv and /NAME_2.csv; returns its sum."""
+        """store(line, file name) for every new line of /NAME.csv and its further parts; returns its sum."""
         n = 0
         for path in self._parts(name):
             got = self._new_lines(path)

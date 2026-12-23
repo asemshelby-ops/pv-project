@@ -33,6 +33,11 @@ Short log, newest first. One short entry per finished job. Older details live in
   30 s of the watchdog (L11).
 - Instructions: how to see in two rows that the logger is fine (docs/paper/05 §2a), what to copy and when a card may be
   cleared, and a check to do **before** a laptop is plugged in while the 5 V converter runs (BRINGUP, "Before logging").
+- A reader who had not seen the work then followed the instructions step by step on the PC. New from that: a spare card
+  goes along, what to do when a row has no time or the card refuses, lamp off in the evening, one sheet line for every
+  press in their order. Lines in another order gave wrong excluded periods and no message: the program now tells when a
+  time on the sheet is more than 3 min from its press (`SHEET_TIME_TOL_MIN`, [ASSUMPTION]). Files of several cards can
+  be in one folder (`_2` to `_9`).
 - Checks: 300 random days of 12 h with all storage faults mixed (1,350,659 rows, 9,223 presses), nothing lost that card
   or flash could take; every storage call of 16 typical outages failing once in every way (20,004 runs of a checker that
   a reviewer wrote), no line lost without being counted; one refused operation at each of 700 places of the internal

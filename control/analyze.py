@@ -51,7 +51,7 @@ SYN = "SYNTHETIC"
 
 
 def read_events(folder):
-    """/ctrl_events.csv and its second part, line by line and by position, so that a damaged line hides no other one
+    """/ctrl_events.csv and its further parts, line by line and by position, so that a damaged line hides no other one
     (0x00 and bytes that are not text end a line: what comes behind them can belong to another one).
     Lines written before 2026-12-10 lack the last two columns (data/schema.py)."""
     path = pathlib.Path(folder) / "ctrl_events.csv"

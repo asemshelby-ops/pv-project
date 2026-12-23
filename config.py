@@ -205,6 +205,7 @@ CAUSE_F_IRRADIANCE = 2 / 3  # [ASSUMPTION] explained fraction >= 2/3 -> "irradia
 CAUSE_F_NON = 1 / 3         # [ASSUMPTION] explained fraction <= 1/3 -> "non_irradiance"
 MATCH_GRACE_MIN = 2         # [ASSUMPTION] an alarm up to 2 min after the peak still matches
 CLEANING_EXCLUDE_MIN = 30   # [ASSUMPTION] excluded after a logged cleaning
+SHEET_TIME_TOL_MIN = 3      # [ASSUMPTION] a log-sheet time further from its press is reported
 # Soiling housekeeping check (analysis/soiling.py, docs/paper/05 sec. 9). Not a result.
 SOIL_NOON_WINDOW = ("11:30", "12:30")   # [ASSUMPTION] local time, around solar noon in Makkah
 SOIL_MIN_G_WM2 = 600.0      # [ASSUMPTION] midday rows below this are not used (cloud, haze)

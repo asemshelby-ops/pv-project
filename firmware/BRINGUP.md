@@ -31,7 +31,9 @@ only — they are not measurements.
 8. Clear the bench data away: copy the whole card to `data/raw/bench_<date>/`, check that the copy opens, then delete
    the files on the card. Otherwise the button presses made on the bench that day are counted as the first lines of
    the first log sheet.
-9. First evening outdoors: read two rows (doc 05 §2a). Do not wait a week for the first look.
+9. Spare card: let a second one run in this logger for a few rows, look at the rows on a PC, empty it, and write `card1` and
+   `card2` on the two. The spare one goes along on every visit (doc 05 §2).
+10. First evening outdoors: read two rows (doc 05 §2a). Do not wait a week for the first look.
 
 ## Soiling: cleaning schedule and markers (short form)
 
@@ -295,6 +297,9 @@ detector); the logger never falls back to the bus-scan order.
 | MOSI | GPIO23 |
 | MISO | GPIO19 |
 
+The card goes into this separate board. The ESP32 board can have a slot of its own (Freenove's pin plan V3.0 shows one, on
+GPIO2, 14 and 15): the logger does not use it. Leave it empty and tape over it.
+
 Card: FAT32 (or FAT16 on small cards), ≤ 32 GB. Our bench card: 1 GB SDSC, shown as 960 MB.
 Recommended: a 10 kΩ pull-up from CS (GPIO13) to 3.3 V, so the card stays deselected while
 the ESP32 resets (see the first-mount note below).
@@ -394,9 +399,10 @@ W25Q32JV; which chip is in our module is not known. That is why 0.2 s, the old a
 **Bench check, about 20 minutes (firmware since 2026-12-22, checked on a PC only).** The logger used to miss
 presses while it read a row, about 1 s of every 10 s.
 
-1. Card in. Give 20 times **3 short presses**, about 7 s apart, so they fall on every moment of the 10 s row.
-   Right: 20 rows `shade_cloth_on` in `/markers.csv`, no other code, none missing. Anything else: look for the cause
-   (button, wire, GPIO27) before the logger goes out.
+1. Card in. Give 20 times **3 quick presses**, about 7 s apart, so they fall on every moment of the 10 s row. Quick: about
+   0.2 s each, and the third begins within 2 s of the first. Right: 20 rows `shade_cloth_on` in `/markers.csv`, no other
+   code, none missing. `tank_refilled` with `panel_cleaned` right after it = pressed too slowly, no fault: repeat that one.
+   Anything else: look for the cause (button, wire, GPIO27) before the logger goes out.
 2. Pull the card out, wait 10 minutes, give 10 more. Put it back in and give 10 more at once, while the waiting rows
    are copied. Wait 1 minute: 40 rows `shade_cloth_on`. These presses compete with the writes to the internal flash,
    so up to 2 of these 20 may be missing or have another code (2 presses seen instead of 3 = `tank_refilled`). That is
@@ -447,8 +453,8 @@ then only when the place the rows go to changes. For a daily look use the rows: 
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
   first rows after every boot, start with the line `# nasim-logger-csv v7` and the header.
 - A file that the card refuses six times in a row goes on in a second one, for example `/20261125_2.csv` or
-  `/markers_2.csv` (event `file_bad`). **Copy everything that is on the card** (doc 05 §6); the PC programs read both. After
-  `file_bad` check the card on the PC, or change it.
+  `/markers_2.csv` (event `file_bad`). **Copy everything that is on the card** (doc 05 §6); the PC programs read both, and up to
+  `_9` for the files of several cards in one folder. After `file_bad` check the card on the PC, or change it.
 - `D` and `sweep_id` are always `NaN` and `0`; `load_mode` is `controller` (what `LOAD C` set;
   `LOAD R` / `resistor` exists but is unused since 2026-11-22; kept across reboots; each change
   is an event in `/events.csv`);
