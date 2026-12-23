@@ -75,7 +75,6 @@ class StoreIo(ctypes.Structure):      # mirrors pvstore_io_t (pv_store_logic.h),
         ("fs_remove", ctypes.CFUNCTYPE(ctypes.c_int, ptr, u32)),
         ("fs_save", ctypes.CFUNCTYPE(ctypes.c_int, ptr, ctypes.c_char_p)),
         ("fs_load", ctypes.CFUNCTYPE(ctypes.c_int, ptr, PU8, ctypes.c_int)),
-        ("fs_free", ctypes.CFUNCTYPE(i32, ptr)),
         ("log", ctypes.CFUNCTYPE(None, ptr, ctypes.c_char_p)),
     ]
 
@@ -418,13 +417,14 @@ class Rig:
         return 1
 
     def fs_size(self, _, seq):
-        return len(self.flash[seq]) if self.flash_ok and seq in self.flash else -1
+        return -2 if not self.flash_ok else len(self.flash[seq]) if seq in self.flash else -1
 
     def fs_append(self, _, seq, data, n):
         self.ms += self.flash_ms
-        used = sum(len(v) for v in self.flash.values())
-        if not self.flash_ok or used + n > self.flash_capacity:
+        if not self.flash_ok:
             return 0
+        if sum(len(v) for v in self.flash.values()) + n > self.flash_capacity:
+            return -1
         if self.flash_fail_appends:
             self.flash_fail_appends -= 1
             return 0
@@ -463,9 +463,6 @@ class Rig:
         for k, b in enumerate(self.flash_state[:n]):
             buf[k] = b
         return min(len(self.flash_state), n)
-
-    def fs_free(self, _):
-        return self.flash_capacity - sum(len(v) for v in self.flash.values()) if self.flash_ok else -1
 
     def store_io(self):
         io = StoreIo()

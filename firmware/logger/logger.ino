@@ -478,14 +478,9 @@ int32_t sioSegLines(void *, uint32_t seq, uint32_t off) {
 int sioSegRemove(void *, uint32_t seq) { return flash_ring.remove(seq); }
 int sioSave(void *, const char *text) { return flash_ring.save(text); }
 int sioLoad(void *, char *buf, int n) { return flash_ring.load(buf, (size_t)n); }
-int32_t sioFree(void *) {  // asked only after a failed write
-  flash_ring.read();
-  if (!flash_ring.totalBytes) return -1;  // the file system does not answer
-  return flash_ring.usedBytes < flash_ring.totalBytes ? (int32_t)(flash_ring.totalBytes - flash_ring.usedBytes) : 0;
-}
 const pvstore_io_t SIO = {nullptr,      ioMillis,     sioMount,     sioSize,   sioAppend,
                           sioTail,      sioRange,     sioSegSize,   sioSegAppend, sioSegRead,
-                          sioSegLines,  sioSegRemove, sioSave,      sioLoad,   sioFree, ioLog};
+                          sioSegLines,  sioSegRemove, sioSave,      sioLoad,   ioLog};
 
 // Column of a ROM: "T1".."T7", or "-" if no table lists it.
 void romColumn(const uint8_t *rom, char *out, size_t size) {
@@ -494,16 +489,22 @@ void romColumn(const uint8_t *rom, char *out, size_t size) {
     if (memcmp(T_ROM[k], rom, 8) == 0) snprintf(out, size, "T%d", k + 1);
 }
 
-// One line for a side file, not a row. If the write fails while the card is there, only this file is damaged:
-// the rows must not find the card in error.
-void sideLine(const char *file, const char *line, const char *header) {
-  if (sd.ok() && !sd.appendLine(file, line, header)) sd.read();
+// One line for a side file, not a row: true = it is there. If the write fails while the card is there, only this
+// file is damaged: the rows must not find the card in error.
+bool sideLine(const char *file, const char *line, const char *header) {
+  if (!sd.ok()) return false;
+  if (sd.appendLine(file, line, header)) return true;
+  sd.read();
+  return false;
 }
 
-// One line of the boot ROM scan: to Serial as a '#' message and to /rom_scan.txt.
+// One line of the boot ROM scan: to Serial as a '#' message and to /rom_scan.txt, until the card refuses one:
+// a refusal can take seconds, and the first row waits for the whole scan.
+bool scan_to_card;
 void scanLine(const char *line) {
+  feedLoopWDT();
   Serial.printf("# %s\n", line);
-  sideLine("/rom_scan.txt", line, nullptr);
+  scan_to_card = scan_to_card && sideLine("/rom_scan.txt", line, nullptr);
 }
 
 // Every DS18B20 on the bus: index in the bus search, ROM, CRC, clone screening and the CSV
@@ -517,6 +518,7 @@ void reportRomScan() {
   } else {
     snprintf(when, sizeof(when), "unknown (RTC)");
   }
+  scan_to_card = true;
   int filled = 0;
   for (int k = 0; k < PVLOG_N_T; k++) filled += !romIsZero(T_ROM[k]);
   snprintf(line, sizeof(line), "boot ROM scan, UTC %s: %u DS18B20 on the bus, T_ROM has %d of %d rows",

@@ -258,8 +258,8 @@ class PvFlashRing : public FakeDevice {
     return answer(board.ring_ok);
   }
   bool read() override {
-    totalBytes = board.ring_ok ? (size_t)board.ring_kb * 1024 : 0;  // LittleFS says 0 when it cannot tell
-    usedBytes = board.ring_ok ? used_ * 4096 : 0;
+    totalBytes = (size_t)board.ring_kb * 1024;
+    usedBytes = board.ring_ok ? used_ * 4096 : totalBytes;  // LittleFS says "all of it" when it cannot tell
     return true;
   }
   const char *name() const override { return "LittleFS ring"; }
@@ -273,11 +273,12 @@ class PvFlashRing : public FakeDevice {
     });
     return n;
   }
-  int32_t size(uint32_t seq) { return board.ring_ok ? pcSize(seg(seq)) : -1; }
-  bool append(uint32_t seq, const char *d, size_t n) {
+  int32_t size(uint32_t seq) { return board.ring_ok ? pcSize(seg(seq)) : -2; }
+  int append(uint32_t seq, const char *d, size_t n) {
     const int32_t had = pcSize(seg(seq));
     const size_t more = blocks(had + (int32_t)n) - blocks(had);
-    if (!writes() || (used_ + more + 1) * 4 > board.ring_kb) return false;
+    if (!writes()) return 0;
+    if ((used_ + more + 1) * 4 > board.ring_kb) return -1;
     used_ += more;
     return pcAppend(seg(seq), d, n);
   }

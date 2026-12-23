@@ -12,14 +12,19 @@
  *     the first one after a restart) is written again, the end of its file is read, and
  *     if the line is already there it is not written a second time;
  *   - a write that was cut off leaves a fragment without a line end: the next write
- *     starts on a fresh line, so the fragment cannot join a good row;
- *   - ring full: the OLDEST segment (32 records) is given up, and counted. A flash that
- *     refuses a line for another reason costs that line at most, never the waiting ones, and
- *     one that answers nothing for a while costs nothing that waits: a segment is given up
- *     only if the flash can remove it or save the place behind it, and a segment that cannot
- *     be read only if the flash can read another file;
+ *     starts on a fresh line, so the fragment cannot join a good row, and the fragment does
+ *     not count as the row (tail_has);
+ *   - ring full, or the flash says it is full: the OLDEST segment (32 records) is given up,
+ *     and counted. A flash that refuses a line for another reason costs that line at most,
+ *     never the waiting ones, and one that answers nothing for a while costs nothing that
+ *     waits: a segment is given up only if the flash can remove it or save the place behind
+ *     it, no second one is given up for room if the one before is still there, and a segment
+ *     that cannot be read is given up only if the flash can read another file;
+ *   - the count of the lines given up is on the flash before the segment goes, and stays
+ *     there until a row on the card has said it;
  *   - a segment that is done with but cannot be removed is removed at a later row: it takes
  *     room, and after a restart it could be copied to the card once more;
+ *   - a flash that gives no answer at the start is asked again at every row;
  *   - a line the ring does not take goes to the card at once if the card is up, ahead of
  *     the older lines: out of order, but kept;
  *   - an outage of the card ends with the first line that reaches it, not with a mount (a
@@ -50,10 +55,9 @@ extern "C" {
 #define PVSTORE_REC_MAX 440        /* one ring record: kind, key length, path, line */
 #define PVSTORE_WORK_MAX 1024      /* header block + line, written in one append */
 #define PVSTORE_SEG_RECORDS 32     /* records per segment file (5 min 20 s of rows) */
-#define PVSTORE_MAX_SEGMENTS 128   /* ring capacity 4096 records: 11.4 h of 10 s rows */
-#define PVSTORE_FULL_BYTES 12288   /* less free than this (3 blocks of LittleFS): the flash is full */
+#define PVSTORE_MAX_SEGMENTS 128   /* the 1.4 MB flash is full first: about 3600 rows, 10 h */
 /* The copy of the ring back to the card goes in CHUNKS, one per row (pvstore_service), so
- * a full ring (4096 lines) never holds one loop pass near the watchdog (30 s, 15 s with
+ * a full ring never holds one loop pass near the watchdog (30 s, 15 s with
  * the load). A chunk is at most FLUSH_MAX records and FLUSH_BUDGET_MS of time (the mount
  * attempt of the row included): a record is started only if the time used so far PLUS
  * the slowest record of this chunk still fits in the budget; the first record of a chunk
@@ -84,14 +88,13 @@ typedef struct {
   int (*sd_tail)(void *ctx, const char *path, char *buf, int n);           /* last <= n bytes; count, -1 error */
   /* ring segments on the internal flash, named by their number */
   int (*fs_range)(void *ctx, uint32_t *first, uint32_t *last); /* 1 = segments exist, 0 = none, -1 = flash unusable */
-  int32_t (*fs_size)(void *ctx, uint32_t seq);                 /* bytes; -1 no such segment */
-  int (*fs_append)(void *ctx, uint32_t seq, const char *data, int n);      /* 1 = written */
+  int32_t (*fs_size)(void *ctx, uint32_t seq);                 /* bytes; -1 no such segment; -2 no answer */
+  int (*fs_append)(void *ctx, uint32_t seq, const char *data, int n);      /* 1 = written; 0 = refused; -1 = flash full */
   int (*fs_read)(void *ctx, uint32_t seq, uint32_t off, char *buf, int n); /* count, -1 error */
   int32_t (*fs_lines)(void *ctx, uint32_t seq, uint32_t off);  /* line feeds from byte off on; -1 error */
   int (*fs_remove)(void *ctx, uint32_t seq);
   int (*fs_save)(void *ctx, const char *text);                 /* the state file, replaced whole */
   int (*fs_load)(void *ctx, char *buf, int n);                 /* its text; length, -1 none */
-  int32_t (*fs_free)(void *ctx);                               /* bytes free on the flash; -1 not known */
   void (*log)(void *ctx, const char *text);                    /* a '#' line on Serial */
 } pvstore_io_t;
 
@@ -102,21 +105,24 @@ typedef struct {
   uint8_t mount_used;              /* the one mount attempt of this row is spent */
   uint8_t head_suspect;            /* the next card write may repeat a line already there */
   uint8_t ring_ok;                 /* the flash is usable */
-  uint8_t last_torn;               /* the newest segment ends in a fragment: start another */
+  uint8_t last_torn;               /* the newest segment may end in a fragment: start another */
+  uint8_t next_used;               /* a refused line may have left a file under the next number */
   uint8_t place_old;               /* the last save of the place failed: tried again at every row */
   uint8_t stale;                   /* files that are done with could not be removed: likewise */
   uint8_t full_noted, lost_noted;  /* "ring_full" / "ring_error" were reported this outage */
+  uint8_t ring_noted;              /* "ring_error" for a flash that gave no answer, since boot */
   uint8_t read_errors;             /* flash reads of the oldest record that failed in a row */
   char seen[PVK_COUNT][PVSTORE_PATH_MAX];  /* file of each kind written since boot */
   char bad[PVK_COUNT][PVSTORE_PATH_MAX];   /* file of each kind that goes on in /NAME_2.csv */
   uint8_t refused[PVK_COUNT];              /* lines of each kind the card refused in a row */
   uint8_t cut[PVK_COUNT];                  /* the last one was refused: the file may end in a part of it */
-  uint32_t told;                   /* `dropped` as the newest row on the card has it */
+  uint32_t told, noted;            /* `dropped` as the newest row on the card, and "ring_flushed", have it */
   uint32_t first_seq, last_seq, next_seq, segments;
   uint32_t first_off, first_done;  /* oldest waiting record: byte offset, records before it */
+  int32_t last_size;               /* bytes in the newest segment */
   uint8_t seg_n[PVSTORE_MAX_SEGMENTS];     /* records in each live segment (seq % MAX) */
   uint32_t waiting;                /* records in the ring, not yet on the card */
-  uint32_t dropped;                /* given up since the ring was last empty (kept on flash) */
+  uint32_t dropped;                /* given up in this outage, until a row on the card says it (kept on flash) */
   uint32_t flushed_run;            /* copied to the card since the ring was last empty */
   uint32_t n_card, n_ring, n_flushed, n_dropped, n_dedup, n_mounts;   /* since boot */
   uint32_t chunk_ms, chunk_n;      /* the last chunk: its time (mount included), its records */

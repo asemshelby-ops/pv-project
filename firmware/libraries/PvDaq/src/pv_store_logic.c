@@ -30,12 +30,15 @@ int pvstore_next_notice(pvstore_t *S, char *event, int event_size, char *detail,
 
 /* ---- state file ------------------------------------------------------------------------------- */
 
-static void save_state(pvstore_t *S, const pvstore_io_t *io) {
+/* "first segment, byte offset in it, lines given up": 1 = on the flash */
+static int save_place(const pvstore_io_t *io, uint32_t seq, uint32_t off, uint32_t dropped) {
   char text[48];
-  if (!S->ring_ok) return;
-  snprintf(text, sizeof(text), "%lu %lu %lu\n", (unsigned long)S->first_seq,
-           (unsigned long)S->first_off, (unsigned long)S->dropped);
-  S->place_old = io->fs_save(io->ctx, text) ? 0 : 1;  /* the place is still right in RAM */
+  snprintf(text, sizeof(text), "%lu %lu %lu\n", (unsigned long)seq, (unsigned long)off, (unsigned long)dropped);
+  return io->fs_save(io->ctx, text);
+}
+
+static void save_state(pvstore_t *S, const pvstore_io_t *io) {
+  if (S->ring_ok) S->place_old = !save_place(io, S->first_seq, S->first_off, S->dropped);  /* it is still right in RAM */
 }
 
 /* ---- the card --------------------------------------------------------------------------------- */
@@ -46,20 +49,34 @@ static void card_down(pvstore_t *S) {
   S->sd_up = 0;
 }
 
-/* Does the file end with this record? tail = the last n bytes of the file. The last
- * COMPLETE line (one that ends in a line feed) is compared over key_len characters. */
+static int commas(const char *s, int n) {
+  int k = 0;
+  while (n > 0) k += s[--n] == ',';
+  return k;
+}
+
+/* Does the file end with this record? tail = the last n bytes of the file. The last line is
+ * compared over key_len characters. The rest of a row may differ (it says how the row was
+ * stored), but not the number of its fields and the last one: a part of a row, closed by the
+ * line end of the next try, is not the row. A line that lacks only its line end is there. */
 static int tail_has(const char *tail, int n, const char *line, int key_len) {
   const int line_len = (int)strlen(line);
+  const char *const last = strrchr(line, ',');
+  const int last_len = last ? (int)strlen(last) : 0;
   int end = n, start;
-  if (n <= 0 || tail[n - 1] != '\n') return 0;  /* ends in a fragment: not a whole record */
-  end--;
+  if (end > 0 && tail[end - 1] == '\n') end--;
   if (end > 0 && tail[end - 1] == '\r') end--;
   start = end;
   while (start > 0 && tail[start - 1] != '\n') start--;
+  if (end <= 0) return 0;
+  tail += start;
+  n = end - start;
   if (key_len <= 0 || key_len > line_len) {  /* the whole line must be the same */
-    return end - start == line_len && memcmp(tail + start, line, (size_t)line_len) == 0;
+    return n == line_len && memcmp(tail, line, (size_t)n) == 0;
   }
-  return end - start >= key_len && memcmp(tail + start, line, (size_t)key_len) == 0;
+  return n >= key_len && n >= last_len && memcmp(tail, line, (size_t)key_len) == 0 &&
+         memcmp(tail + n - last_len, line + line_len - last_len, (size_t)last_len) == 0 &&
+         commas(tail, n) == commas(line, line_len);
 }
 
 /* One line to one file on the card. 1 = it is there (written now, or found there). */
@@ -80,7 +97,8 @@ static int sd_write(pvstore_t *S, const pvstore_io_t *io, int kind, const char *
     }
     if (n > 0 && S->work[n - 1] != '\n') lead_eol = 1;  /* a cut-off line: leave it alone */
   }
-  const int with_header = S->header[kind][0] && (size <= 0 || (first && kind == PVK_ROW));
+  /* a file shorter than its header: new, or the header was cut off */
+  const int with_header = S->header[kind][0] && (size < (int32_t)strlen(S->header[kind]) || (first && kind == PVK_ROW));
   n = snprintf(S->work, sizeof(S->work), "%s%s%s%s" EOL, lead_eol ? EOL : "",
                with_header ? S->header[kind] : "", with_header ? EOL : "", line);
   if (n <= 0 || n >= (int)sizeof(S->work)) return 0;
@@ -88,7 +106,7 @@ static int sd_write(pvstore_t *S, const pvstore_io_t *io, int kind, const char *
   snprintf(S->seen[kind], PVSTORE_PATH_MAX, "%s", path);
   S->head_suspect = S->cut[kind] = 0;
   S->n_card++;
-  if (kind == PVK_ROW) S->told = S->dropped;  /* the row's own ring_dropped says it */
+  if (kind == PVK_ROW) S->told = S->dropped;  /* the row's own ring_dropped */
   if (S->sd_out) {
     char text[64];
     snprintf(text, sizeof(text), "card works again; %lu lines wait in the buffer", (unsigned long)S->waiting);
@@ -152,10 +170,16 @@ int pvstore_remount(pvstore_t *S, const pvstore_io_t *io) {
 
 static uint8_t *seg(pvstore_t *S, uint32_t seq) { return &S->seg_n[seq % PVSTORE_MAX_SEGMENTS]; }
 
-/* Counted records of the oldest segment that are not on the card yet. */
-static uint32_t left_in_first(pvstore_t *S) {
-  const uint32_t n = *seg(S, S->first_seq);
-  return n > S->first_done ? n - S->first_done : 0;  /* a file nobody could count has n = 0 */
+/* Records of the oldest segment that are not on the card yet. One that the start could not
+ * count has seg_n 0: it is counted now, or, if that fails again, taken for a full one. */
+static uint32_t left_in_first(pvstore_t *S, const pvstore_io_t *io) {
+  uint8_t *const n = seg(S, S->first_seq);
+  if (*n == 0) {
+    const int32_t lines = io->fs_lines(io->ctx, S->first_seq, S->first_off);
+    *n = lines < 0 ? PVSTORE_SEG_RECORDS : lines > 255 ? 255 : (uint8_t)lines;
+    S->waiting += *n;
+  }
+  return *n - S->first_done;
 }
 
 /* Removes the files that are done with but could not be removed then, a few per row. They take
@@ -169,19 +193,82 @@ static void remove_stale(pvstore_t *S, const pvstore_io_t *io) {
   }
 }
 
-static void remove_seg(pvstore_t *S, const pvstore_io_t *io, uint32_t seq) {
-  if (!io->fs_remove(io->ctx, seq)) S->stale = 1;
+/* Finds what an earlier run left in the ring. While the flash gives no answer there is no
+ * buffer, and it is asked again at every row. */
+static void find_ring(pvstore_t *S, const pvstore_io_t *io) {
+  uint32_t lo = 0, hi = 0;
+  unsigned long st_first = 0, st_off = 0, st_dropped = 0;
+  const int have = io->fs_range(io->ctx, &lo, &hi);
+  int n;
+  if (have < 0) {
+    if (!S->ring_noted) notice(S, "ring_error", "LittleFS not usable: no buffer until it answers");
+    S->ring_noted = 1;
+    return;
+  }
+  S->ring_ok = 1;
+  /* the saved place: "first segment, byte offset in it, lines given up" */
+  n = io->fs_load(io->ctx, S->rec, 47);
+  if (n < 0) n = io->fs_load(io->ctx, S->rec, 47);  /* once more: without it the oldest file is copied again */
+  if (n > 0) {
+    S->rec[n] = 0;
+    sscanf(S->rec, "%lu %lu %lu", &st_first, &st_off, &st_dropped);
+  }
+  /* Segment numbers grow, also over restarts, so a saved place does not point into
+   * segments of a later outage. The one exception is below, and saves its own place. */
+  if (st_first > S->next_seq) S->next_seq = (uint32_t)st_first;
+  if (have && st_first > hi + 1) st_first = st_off = st_dropped = 0;  /* not about these segments */
+  S->dropped += (uint32_t)st_dropped;  /* no row on the card has said it yet */
+  if (!have) return;
+  /* segments before the saved place are already on the card: their removal was cut short */
+  for (; lo <= hi && (lo < st_first || hi - lo + 1 > PVSTORE_MAX_SEGMENTS); lo++)
+    if (!io->fs_remove(io->ctx, lo)) S->stale = 1;
+  if (lo <= hi) {
+    char text[96], c = 0;
+    int uncounted = 0;
+    S->first_seq = lo;
+    S->last_seq = hi;
+    S->segments = hi - lo + 1;
+    S->first_off = lo == st_first ? (uint32_t)st_off : 0;
+    for (uint32_t s = lo; s <= hi; s++) {  /* complete lines in each segment: one pass each */
+      const int32_t lines = io->fs_lines(io->ctx, s, s == lo ? S->first_off : 0);
+      *seg(S, s) = lines < 0 ? 0 : lines > 255 ? 255 : (uint8_t)lines;
+      S->waiting += *seg(S, s);
+      uncounted |= lines < 0;
+    }
+    /* New lines go to a new file: the last line of this one may be cut off. But each restart
+     * would cost a file, so from a few files on the last one goes on if it ends in a whole line. */
+    S->last_size = io->fs_size(io->ctx, hi);
+    S->last_torn = S->segments <= 8 || *seg(S, hi) == 0 || S->last_size <= 0 ||
+                   io->fs_read(io->ctx, hi, (uint32_t)S->last_size - 1, &c, 1) != 1 || c != '\n';
+    S->head_suspect = 1;   /* its oldest record may have reached the card before the stop */
+    snprintf(text, sizeof(text), "%lu lines from before the restart wait in the LittleFS buffer",
+             (unsigned long)S->waiting);
+    notice(S, "ring_found", text);
+    if (uncounted) notice(S, "ring_error", "a buffer file could not be counted: copied as far as it can be read");
+    S->next_seq = hi + 1;  /* no gap, whatever place was saved: a line after a gap would not be found */
+    save_state(S, io);     /* a place past these numbers would have the next start remove them unread */
+  }
+  if (hi + 1 > S->next_seq) S->next_seq = hi + 1;
 }
 
-/* Gives up the oldest segment: what was still waiting in it is counted as dropped. 0 = not
- * done: the flash takes no change now, not even the place, so this would make no room. */
-static int drop_oldest(pvstore_t *S, const pvstore_io_t *io) {
-  const uint32_t left = left_in_first(S);
-  if (!io->fs_remove(io->ctx, S->first_seq)) {
-    save_state(S, io);
-    if (S->place_old) return 0;
-    S->stale = 1;
+/* Why the oldest segment leaves the ring: all of it is on the card (or cannot be read), or
+ * the ring has no number left for a new one, or the flash has no room. */
+enum { DONE_WITH, RING_FULL, FLASH_FULL };
+
+/* The oldest segment leaves the ring. What still waits in it is given up and counted. The
+ * place behind it and the count are saved before the file goes: a restart can come in
+ * between. 0 = not done, nothing given up: the flash takes no change now, not even the
+ * place; or it is full and could not remove the file before this one either, so that no
+ * room would come of it. */
+static int leave_first(pvstore_t *S, const pvstore_io_t *io, int why) {
+  const uint32_t left = left_in_first(S, io);
+  const int saved = save_place(io, S->first_seq + 1, 0, S->dropped + left);
+  const int gone = io->fs_remove(io->ctx, S->first_seq);
+  if (!gone && why != DONE_WITH && (!saved || (why == FLASH_FULL && S->stale))) {
+    if (saved) save_state(S, io);  /* it stays */
+    return 0;
   }
+  if (!gone) S->stale = 1;
   S->dropped += left;
   S->n_dropped += left;
   S->waiting -= left;
@@ -190,57 +277,65 @@ static int drop_oldest(pvstore_t *S, const pvstore_io_t *io) {
   S->first_off = S->first_done = 0;
   S->segments--;
   S->head_suspect = 0;  /* the record that was suspect is gone */
-  if (!S->full_noted) {
+  S->read_errors = 0;
+  S->place_old = !saved;
+  if (!saved) save_state(S, io);  /* there may be room for it now */
+  if (why != DONE_WITH && !S->full_noted) {
     notice(S, "ring_full", "LittleFS buffer full: the oldest lines are given up (count in ring_dropped)");
     S->full_noted = 1;
   }
-  save_state(S, io);
   return 1;
 }
 
-/* The record in S->rec goes to the end of the ring: 1 = it is on the flash. */
+/* The record in S->rec goes to the end of the ring. 1 = it is on the flash, 0 = refused,
+ * -1 = refused because the flash is full. */
 static int ring_append(pvstore_t *S, const pvstore_io_t *io, int n) {
-  if (S->segments == 0) {  /* an empty ring starts a new segment */
-    S->first_seq = S->last_seq = S->next_seq++;
-    S->first_off = S->first_done = 0;
-    S->segments = 1;
-    S->last_torn = 0;
-    *seg(S, S->last_seq) = 0;
-    save_state(S, io);
-  } else if (*seg(S, S->last_seq) >= PVSTORE_SEG_RECORDS || S->last_torn) {
-    if (S->segments >= PVSTORE_MAX_SEGMENTS && !drop_oldest(S, io)) return 0;  /* ring full */
+  int r;
+  if (S->segments == 0 || *seg(S, S->last_seq) >= PVSTORE_SEG_RECORDS || S->last_torn) {  /* a new file */
+    /* what a refused line left under its number must go first */
+    if (S->next_used && !io->fs_remove(io->ctx, S->next_seq) && io->fs_size(io->ctx, S->next_seq) != -1) return 0;
+    S->next_used = 0;
+    if (S->segments >= PVSTORE_MAX_SEGMENTS && (S->sd_up || !leave_first(S, io, RING_FULL))) return 0;
     S->last_seq = S->next_seq++;
-    S->segments++;
     S->last_torn = 0;
+    S->last_size = 0;
     *seg(S, S->last_seq) = 0;
-  }
-  if (io->fs_append(io->ctx, S->last_seq, S->rec, n)) {
-    (*seg(S, S->last_seq))++;
-    S->waiting++;
-    S->n_ring++;
-    return 1;
-  }
-  S->last_torn = 1;  /* the failed append may have left a fragment */
-  if (*seg(S, S->last_seq) == 0) {  /* a new segment with nothing in it: later lines must not wait for it */
-    io->fs_remove(io->ctx, S->last_seq);
-    if (io->fs_size(io->ctx, S->last_seq) <= 0) {
-      S->next_seq = S->last_seq--;
-      S->segments--;
+    if (S->segments++ == 0) {
+      S->first_seq = S->last_seq;
+      S->first_off = S->first_done = 0;
+      save_state(S, io);
     }
   }
-  return 0;
+  r = io->fs_append(io->ctx, S->last_seq, S->rec, n);
+  if (r > 0) {
+    (*seg(S, S->last_seq))++;
+    S->last_size += n;
+    S->waiting++;
+    S->n_ring++;
+  } else if (*seg(S, S->last_seq)) {
+    S->last_torn = io->fs_size(io->ctx, S->last_seq) != S->last_size;  /* a part of the line may be in it */
+  } else {  /* nothing in the new file: later lines must not wait for it */
+    S->next_used = !io->fs_remove(io->ctx, S->last_seq);
+    S->next_seq = S->last_seq--;
+    S->segments--;
+    S->last_torn = 1;  /* the one before it was full, or torn */
+  }
+  return r;
 }
 
 int pvstore_buffer(pvstore_t *S, const pvstore_io_t *io, int kind, const char *path,
                    const char *line, int key_len) {
   const int n = snprintf(S->rec, sizeof(S->rec), "%c\t%d\t%s\t%s\n", KIND_CHAR[kind], key_len, path, line);
-  int32_t left;
+  int r;
   if (!S->ring_ok || n <= 0 || n > PVSTORE_REC_MAX) return 0;
-  if (ring_append(S, io, n)) return 1;
-  left = io->fs_free(io->ctx);
-  if (S->segments < 2 || left < 0 || left >= PVSTORE_FULL_BYTES) return 0;
-  /* the flash is full before the ring is: make room, once */
-  return drop_oldest(S, io) && ring_append(S, io, n);
+  r = ring_append(S, io, n);
+  /* The flash is full before the ring is: make room, with the next file if one cannot be
+   * removed. Not while the card is up: the oldest lines are on their way to it, and this one can
+   * go there at once. */
+  for (int k = 0; k < 2 && r < 0 && !S->sd_up && S->segments > 1 && leave_first(S, io, FLASH_FULL); k++) {
+    r = ring_append(S, io, n);
+  }
+  return r > 0;
 }
 
 void pvstore_lost(pvstore_t *S, const pvstore_io_t *io) {
@@ -253,40 +348,18 @@ void pvstore_lost(pvstore_t *S, const pvstore_io_t *io) {
   save_state(S, io);
 }
 
-/* Removes the oldest segment once everything in it is on the card (or unreadable). */
-static void finish_first(pvstore_t *S, const pvstore_io_t *io) {
-  const uint32_t left = left_in_first(S);
-  if (left) {  /* records that could not be read back */
-    S->dropped += left;
-    S->n_dropped += left;
-    S->waiting -= left;
-  }
-  remove_seg(S, io, S->first_seq);
-  *seg(S, S->first_seq) = 0;
-  S->first_seq++;
-  S->first_off = S->first_done = 0;
-  S->segments--;
-}
-
 /* Copies the oldest waiting record to the card. 1 = done (or skipped as unreadable),
  * 0 = the card refused it: stop for this row. */
 static int flush_one(pvstore_t *S, const pvstore_io_t *io) {
   char *rec = S->rec, *eol, *p1, *p2, *p3;
-  int kind = -1, key_len, len;
-  const int n = io->fs_read(io->ctx, S->first_seq, S->first_off, rec, PVSTORE_REC_MAX);
+  int kind = -1, key_len, len, n;
+  if (!left_in_first(S, io)) return leave_first(S, io, DONE_WITH);
+  n = io->fs_read(io->ctx, S->first_seq, S->first_off, rec, PVSTORE_REC_MAX);
   /* again at the next row; the file is to blame only if the flash can read another one */
-  if (n < 0 && (++S->read_errors < 3 || io->fs_load(io->ctx, S->work, 47) < 0)) return 0;
+  if (n < 0 && (io->fs_load(io->ctx, S->work, 47) < 0 || ++S->read_errors < 3)) return 0;
   S->read_errors = 0;
   eol = n > 0 ? memchr(rec, '\n', (size_t)n) : NULL;
-  if (!eol) {  /* end of the segment, a fragment, or unreadable three times: it is done */
-    if (n < 0 && *seg(S, S->first_seq) == 0) {  /* nobody could count it: given up as a full one */
-      *seg(S, S->first_seq) = PVSTORE_SEG_RECORDS;
-      S->waiting += left_in_first(S);
-    }
-    finish_first(S, io);
-    save_state(S, io);
-    return 1;
-  }
+  if (!eol) return leave_first(S, io, DONE_WITH);  /* shorter than it was, or unreadable three times */
   *eol = 0;
   len = (int)(eol - rec) + 1;
   /* "K <tab> key_len <tab> path <tab> line" */
@@ -299,17 +372,19 @@ static int flush_one(pvstore_t *S, const pvstore_io_t *io) {
     S->dropped++;  /* not a record we wrote: skip it, count it */
     S->n_dropped++;
   } else {
+    const uint32_t told = S->told;
     *p2 = *p3 = 0;
     key_len = 0;
     sscanf(p1 + 1, "%d", &key_len);
     if (!pvstore_try_card(S, io, kind, p2 + 1, p3 + 1, key_len)) return 0;
+    S->told = told;  /* a waiting row has the count of its own time */
     S->n_flushed++;
     S->flushed_run++;
   }
-  if (left_in_first(S)) S->waiting--;
+  S->waiting--;
   S->first_off += (uint32_t)len;
   S->first_done++;
-  if (S->first_done == *seg(S, S->first_seq)) finish_first(S, io);  /* not counted: at its real end */
+  if (!left_in_first(S, io)) return leave_first(S, io, DONE_WITH);
   save_state(S, io);
   return 1;
 }
@@ -332,9 +407,10 @@ static void flush_chunk(pvstore_t *S, const pvstore_io_t *io, uint32_t start) {
 
 void pvstore_service(pvstore_t *S, const pvstore_io_t *io) {
   const uint32_t start = io->millis(io->ctx);
-  int over = S->dropped && S->told == S->dropped;  /* lines were lost, and a row on the card says so */
+  const uint32_t files = S->segments;
   S->mount_used = 0;
   S->chunk_n = S->chunk_ms = 0;
+  if (!S->ring_ok) find_ring(S, io);
   if (S->place_old) save_state(S, io);
   remove_stale(S, io);
   if (!S->sd_up) mount(S, io);  /* the card is tried again at every row */
@@ -344,15 +420,19 @@ void pvstore_service(pvstore_t *S, const pvstore_io_t *io) {
     S->chunk_ms = io->millis(io->ctx) - start;
     if (S->chunk_n) S->chunks++;
     if (S->chunk_ms > S->chunk_ms_max) S->chunk_ms_max = S->chunk_ms;
-    over = 1;
   }
-  if (S->segments == 0 && over) {  /* the ring is empty again */
+  if (S->segments) return;
+  if (files || S->dropped != S->noted) {  /* the ring is empty again, or lines were lost without it */
     char text[96];
     snprintf(text, sizeof(text), "%lu lines copied from the buffer to the card in order; %lu given up",
              (unsigned long)S->flushed_run, (unsigned long)S->dropped);
     notice(S, "ring_flushed", text);
-    S->waiting = S->dropped = S->flushed_run = 0;
+    S->noted = S->dropped;
+    S->waiting = S->flushed_run = 0;
     S->full_noted = S->lost_noted = 0;
+  }
+  if (S->dropped && S->told == S->dropped) {  /* a row on the card has the count: from 0 again */
+    S->dropped = S->told = S->noted = 0;
     save_state(S, io);
   }
 }
@@ -389,57 +469,7 @@ void pvstore_set_header(pvstore_t *S, int kind, const char *header) {
 }
 
 void pvstore_begin(pvstore_t *S, const pvstore_io_t *io) {
-  uint32_t lo = 0, hi = 0;
-  unsigned long st_first = 0, st_off = 0, st_dropped = 0;
-  int have = io->fs_range(io->ctx, &lo, &hi);
-  if (have < 0) have = io->fs_range(io->ctx, &lo, &hi);  /* once more: without it no buffer until the next start */
-  S->ring_ok = have >= 0;
-  if (!S->ring_ok) notice(S, "ring_error", "LittleFS not usable: no buffer while the card is away");
-  if (S->ring_ok) {  /* the saved place: "first segment, byte offset in it, lines given up" */
-    int n = io->fs_load(io->ctx, S->rec, 47);
-    if (n < 0) n = io->fs_load(io->ctx, S->rec, 47);  /* once more: without it the oldest file is copied again */
-    if (n > 0) {
-      S->rec[n] = 0;
-      sscanf(S->rec, "%lu %lu %lu", &st_first, &st_off, &st_dropped);
-    }
-    /* Segment numbers grow, also over restarts, so a saved place does not point into
-     * segments of a later outage. The one exception is below, and saves its own place. */
-    if (st_first > S->next_seq) S->next_seq = (uint32_t)st_first;
-  }
-  if (have > 0) {
-    char text[96];
-    if (st_first > hi + 1) st_first = st_off = st_dropped = 0;  /* not about these segments */
-    S->dropped = (uint32_t)st_dropped;
-    /* segments before the saved place are already on the card: their removal was cut short */
-    while (lo < st_first && lo <= hi) remove_seg(S, io, lo++);
-    while (lo <= hi && hi - lo + 1 > PVSTORE_MAX_SEGMENTS) remove_seg(S, io, lo++);
-    if (lo <= hi) {
-      S->first_seq = lo;
-      S->last_seq = hi;
-      S->segments = hi - lo + 1;
-      S->first_off = lo == st_first ? (uint32_t)st_off : 0;
-      int uncounted = 0;
-      for (uint32_t s = lo; s <= hi; s++) {  /* complete lines in each segment: one pass each */
-        int32_t c = io->fs_lines(io->ctx, s, s == lo ? S->first_off : 0);
-        if (c < 0) {
-          c = 0;
-          uncounted = 1;
-        }
-        if (c > 255) c = 255;
-        *seg(S, s) = (uint8_t)c;
-        S->waiting += (uint32_t)c;
-      }
-      S->last_torn = 1;      /* never append to a segment an earlier run left open */
-      S->head_suspect = 1;   /* its oldest record may have reached the card before the stop */
-      snprintf(text, sizeof(text), "%lu lines from before the restart wait in the LittleFS buffer",
-               (unsigned long)S->waiting);
-      notice(S, "ring_found", text);
-      if (uncounted) notice(S, "ring_error", "a buffer file could not be counted: copied as far as it can be read");
-      S->next_seq = hi + 1;  /* no gap, whatever place was saved: a line after a gap would not be found */
-      save_state(S, io);     /* a place past these numbers would have the next start remove them unread */
-    }
-    if (hi + 1 > S->next_seq) S->next_seq = hi + 1;
-  }
+  find_ring(S, io);
   if (!mount(S, io)) {
     notice(S, "sd_lost", "no card at boot: lines go to the LittleFS buffer");
     S->sd_out = 1;

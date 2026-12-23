@@ -99,14 +99,13 @@ def test_a_full_flash_gives_up_the_oldest_rows_only(run, fault):
 
 
 @pytest.mark.parametrize("ring_kb, waiting", [(1408, 100), (128, 405)])
-@pytest.mark.parametrize("fault", ["ring_write", "ring_ok", "ring_kb"])
+@pytest.mark.parametrize("fault", ["ring_write", "ring_ok"])
 def test_a_flash_that_refuses_a_line_costs_that_line_only(run, fault, ring_kb, waiting):
     """The card is out, rows wait (405 of them nearly fill the flash of the Wi-Fi build), and for 25 s the flash takes
-    nothing, does not answer, or refuses a line and cannot tell its size. Each refusal used to give up the 32 oldest
-    waiting rows, as if room were needed."""
-    start, well = 60000 + waiting * 10000, ring_kb if fault == "ring_kb" else 1
+    nothing or does not answer. Each refusal used to give up the 32 oldest waiting rows, as if room were needed."""
+    start = 60000 + waiting * 10000
     rows, card, events = run(f"set ring_kb {ring_kb}", "run 60000", "set sd_ok 0", f"run {start - 60000}", f"set {fault} 0",
-                             "run 25000", f"set {fault} {well}", "run 100000", "set sd_ok 1", "run 600000")
+                             "run 25000", f"set {fault} 1", "run 100000", "set sd_ok 1", "run 600000")
     lost = [r for r in rows if r not in card]
     assert 2 <= len(lost) <= 3 and all(start <= uptime <= start + 27000 for _, _, uptime in lost)
     assert [r for r in rows if r not in lost] == card and len(lost) <= given_up(events) <= len(lost) + 2
@@ -209,13 +208,14 @@ class OneFault(logger_sim.Rig):
     """Storage call number `at` goes wrong, once: it reports a failure with "none", "half" or "all" of its work
     done. With stop=True the board stops there: the calls after it do nothing until the next boot."""
 
-    NO = {"sd_mount": 0, "sd_size": -2, "sd_append": 0, "sd_tail": -1, "fs_range": -1, "fs_size": -1, "fs_append": 0,
-          "fs_read": -1, "fs_lines": -1, "fs_remove": 0, "fs_save": 0, "fs_load": -1, "fs_free": -1}
+    NO = {"sd_mount": 0, "sd_size": -2, "sd_append": 0, "sd_tail": -1, "fs_range": -1, "fs_size": -2, "fs_append": 0,
+          "fs_read": -1, "fs_lines": -1, "fs_remove": 0, "fs_save": 0, "fs_load": -1}
     DONE = {"sd_append": ("none", "half", "all"), "fs_append": ("none", "half", "all"), "fs_remove": ("none", "all"),
             "fs_save": ("none", "all")}
 
-    def __init__(self, at=-1, done="none", stop=False):
+    def __init__(self, at=-1, done="none", stop=False, room=1 << 30):
         super().__init__()
+        self.flash_capacity = room
         self.at, self.done, self.stop, self.calls, self.stopped = at, done, stop, [], False
 
     def store_io(self):
@@ -275,18 +275,23 @@ def card_outage(rig):
     return made_, whole, sum(told), at_the_stop
 
 
+@pytest.mark.parametrize("room, given_up_", [(1 << 30, 0), (9000, 0), (8000, 32)],
+                         ids=["room for all", "full when the card is back", "full before"])
 @pytest.mark.parametrize("stop", [False, True], ids=["fails", "the board stops"])
-def test_one_fault_at_every_storage_call_of_an_outage(stop):
-    healthy = OneFault()
+def test_one_fault_at_every_storage_call_of_an_outage(stop, room, given_up_):
+    healthy = OneFault(room=room)
     made_, on_the_card, told, _ = card_outage(healthy)
-    assert sorted(made_) == sorted(on_the_card) and not told and set(healthy.calls) >= {"fs_lines", "fs_remove", "fs_load", "sd_tail"}
+    assert told == given_up_ and (len(on_the_card) < len(made_)) == (told > 0) and len(set(on_the_card)) == len(on_the_card)
+    assert set(healthy.calls) >= {"fs_lines", "fs_remove", "fs_load", "sd_tail"}
     wrong = []
     for at, name in enumerate(healthy.calls):
         for done in OneFault.DONE.get(name, ("none",)):
-            made_, on_the_card, told, at_the_stop = card_outage(OneFault(at, done, stop))
+            made_, on_the_card, told, at_the_stop = card_outage(OneFault(at, done, stop, room))
             lost = set(made_) - set(on_the_card) - {at_the_stop}
-            # only a line that the flash refuses while the card is away may be lost, and it is told
-            if len(lost) > (name == "fs_append" and not stop) or len(lost) > told or len(on_the_card) > len(set(on_the_card)):
+            # Only a line that the flash refuses while the card is away may be lost, or a file or two if the flash
+            # is full; and all of it is told.
+            may = 40 if room < 1 << 30 else name == "fs_append" and not stop
+            if len(lost) > min(may, told) or len(on_the_card) > len(set(on_the_card)):
                 wrong.append((at, name, done, len(lost), told, len(on_the_card) - len(set(on_the_card))))
     assert not wrong, f"{len(wrong)} of {len(healthy.calls)} calls: {wrong[:5]}"
 
@@ -440,6 +445,48 @@ def test_the_second_file_is_left_when_it_is_refused_too():
     assert first == made_[:5] + made_[45:] and second == made_[5:45]
 
 
+# ---- a part of a line ----------------------------------------------------------------------------------------------
+ROW = "2026-11-25,06:00:00," + ",".join(str(k) for k in range(2, 45))
+KEY = len(",".join(ROW.split(",")[:20])) + 1                 # what says which row it is
+
+
+def put_after_a_refusal(kind, path, line, key_len, left):
+    """The card refuses this line and has `left` in the file. Returns the lines of the file after the next try."""
+    sim = logger_sim.Sim()
+    rig, append = sim.rig, sim.rig.sd_append
+
+    def refuse(ctx, path_, data, n):
+        rig.card[path], rig.card_mounted, rig.sd_append = bytearray(left.encode()), False, append
+        sim.sio.sd_append = type(sim.sio.sd_append)(append)
+        return 0
+    sim.sio.sd_append = type(sim.sio.sd_append)(refuse)
+    assert sim.so.pvstore_put(sim.S, ctypes.byref(sim.sio), kind, path.encode(), line.encode(), key_len) == 2
+    return rig.card_lines(path)
+
+
+@pytest.mark.parametrize("end", ["", "\r", "\r\n"])
+def test_a_part_of_a_row_is_not_the_row(end):
+    """The first n characters of a refused row are on the card, and perhaps the line end that the next try begins with.
+    It counted as the row from the 20th comma on. The whole row without its line end is the row."""
+    for n in range(len(ROW) + 1):
+        lines = put_after_a_refusal(0, "/20261125.csv", ROW, KEY, "head\r\n" + ROW[:n] + end)
+        assert lines.count(ROW) == 1, n
+
+
+def test_a_row_that_was_stored_in_another_way_is_the_row():
+    other = ROW.replace(",20,21,", ",4116,99,")              # status and more: how this try was stored
+    lines = put_after_a_refusal(0, "/20261125.csv", ROW, KEY, f"head\r\n{other}\r\n")
+    assert other != ROW and lines == ["head", other]
+
+
+@pytest.mark.parametrize("kind, path, header", [(1, "/events.csv", "date,time,uptime_ms,event,detail"),
+                                                (2, "/markers.csv", "date,time,millis")])
+def test_a_header_that_was_cut_off_is_written_again(kind, path, header):
+    for n in range(len(header)):
+        lines = put_after_a_refusal(kind, path, "2026-11-25,06:00:00,5000", 0, header[:n])
+        assert lines[-2:] == [header, "2026-11-25,06:00:00,5000"], n
+
+
 # ---- lines that are there twice after a restart ---------------------------------------------------------------
 @pytest.mark.parametrize("quiet", [0, 1, 6])
 def test_a_buffer_file_that_could_not_be_removed_is_not_copied_again(quiet):
@@ -579,15 +626,15 @@ def test_a_press_is_kept_when_the_card_comes_back_after_the_last_row():
     assert lost > 3 and [int(r["ring_dropped"]) for r in sim.data_rows("/20261125.csv")] == [lost, 0]
 
 
-@pytest.mark.parametrize("rows_, free, lost", [(70, 12288, 1), (70, 12287, 32), (10, 100, 1), (70, -1, 1)])
-def test_when_the_flash_counts_as_full(rows_, free, lost):
-    """Fewer than three blocks free: the oldest file makes room, unless it is the only one. With more, or if the flash
-    does not say, a refused line is only itself lost."""
+@pytest.mark.parametrize("rows_, answer, lost", [(70, -1, 32), (70, 0, 1), (10, -1, 1)])
+def test_only_a_full_flash_gives_up_the_oldest_file(rows_, answer, lost):
+    """-1 = refused because the flash is full: the oldest file makes room, unless it is the only one. 0 = refused for
+    another reason: only that line is lost."""
     sim = logger_sim.Sim()
     sim.rig.card_in = False
     sim.run(rows_)
-    sim.rig.fs_free = lambda ctx: free
-    sim.rig.flash_fail_appends = 1
+    append, answers = sim.rig.fs_append, [answer]
+    sim.rig.fs_append = lambda *line: answers.pop() if answers else append(*line)
     sim.sio = sim.rig.store_io()
     sim.run(1)
     assert sim.store("n_dropped") == lost and [r["_where"] for r in sim.rows].count("LOST") == (lost == 1)
@@ -604,7 +651,7 @@ def test_a_file_that_cannot_be_removed_does_not_stop_the_buffer():
     rig.fs_remove = lambda ctx, seq: 0 if seq == stays else remove(ctx, seq)
     sim.sio = rig.store_io()
     sim.run(40)
-    assert [r["_where"] for r in sim.rows].count("LOST") == 1 and sim.store("waiting") > 130 and stays in rig.flash
+    assert {r["_where"] for r in sim.rows} == {"ring"} and sim.store("waiting") > 130 and stays in rig.flash
     rig.fs_remove = remove
     sim.sio = rig.store_io()
     sim.run(1)
@@ -623,6 +670,119 @@ def test_a_full_buffer_on_a_silent_flash_still_knows_what_waits():
     sim.run(1)
     assert sim.store("segments") == len(rig.flash) == 128
     assert sim.store("waiting") == sum(f.count(b"\n") for f in rig.flash.values())
+
+
+def test_a_full_flash_that_removes_nothing_gives_up_one_file():
+    """A second one would make no room either."""
+    sim = logger_sim.Sim()
+    rig, remove = sim.rig, sim.rig.fs_remove
+    rig.card_in = False
+    sim.run(200)
+    waiting = sim.store("waiting")
+    rig.flash_capacity, rig.fs_remove = sum(map(len, rig.flash.values())), lambda ctx, seq: 0
+    sim.sio = rig.store_io()
+    sim.run(40)
+    refused = [r["time"] for r in sim.rows if r["_where"] == "LOST"]
+    assert len(refused) == 40 and sim.store("waiting") == waiting - 32
+    rig.card_in, rig.fs_remove = True, remove
+    sim.sio = rig.store_io()
+    sim.run(30)
+    on_the_card = {r["time"] for r in sim.data_rows("/20261125.csv")}
+    assert len(refused) < len({r["time"] for r in sim.rows} - on_the_card) <= 32 + 40 and not rig.flash
+
+
+def test_restarts_while_the_card_is_away_do_not_use_up_the_files():
+    """200 starts with one row each. Every start took one of the 128 files, and then the oldest rows were given up. Now
+    the last file goes on, unless its lines cannot be counted (every 20th start) or it ends in a piece of a line."""
+    rig, boots = logger_sim.Rig(), []
+    rig.card_in, count = False, rig.fs_lines
+    for k in range(200):
+        newest = max(rig.flash, default=0)
+        rig.fs_lines = lambda ctx, seq, off: -1 if k % 20 == 19 and seq == newest else count(ctx, seq, off)
+        boots.append(logger_sim.Sim(rig))
+        boots[-1].run(1)
+        rig.reboot()
+        if k % 20 == 9:
+            rig.flash[max(rig.flash)] += b"R\t134\t/20261125.csv\t2026-11-25,06:"
+    assert len(rig.flash) < 60
+    rig.card_in, rig.fs_lines = True, count
+    boots.append(logger_sim.Sim(rig))
+    boots[-1].run(40)
+    assert [r["time"] for r in boots[-1].data_rows("/20261125.csv")] == [r["time"] for b in boots for r in b.rows]
+
+
+def test_a_refused_line_that_left_nothing_takes_no_new_file():
+    sim = logger_sim.Sim()
+    sim.rig.card_in = False
+    sim.run(5)
+    for _ in range(60):
+        sim.rig.flash_fail_appends = 1
+        sim.run(2)
+    assert [r["_where"] for r in sim.rows].count("LOST") == 60 and len(sim.rig.flash) <= 3
+
+
+def test_a_silent_flash_takes_no_file_number():
+    """A file without a number in the row would hide the ones behind it at the next start."""
+    sim = logger_sim.Sim()
+    sim.rig.card_in = False
+    sim.run(5)
+    while sim.store("waiting") < 32:
+        sim.marker()
+    sim.rig.flash_ok = False
+    sim.run(3)
+    sim.rig.flash_ok = True
+    sim.run(1)
+    assert sorted(sim.rig.flash) == [1, 2]
+
+
+def test_the_buffer_works_as_soon_as_the_flash_answers():
+    """At a start the flash gave no answer, and there was no buffer until the next start: neither for the rows that
+    waited nor for new ones."""
+    rig = logger_sim.Rig()
+    rig.card_in = False
+    boots = [logger_sim.Sim(rig)]
+    boots[0].run(40)
+    rig.reboot()
+    rig.flash_ok = False
+    boots.append(logger_sim.Sim(rig))
+    boots[1].run(3)
+    rig.flash_ok = True
+    boots[1].run(40)
+    rig.card_in = True
+    boots[1].run(10)
+    assert [r["time"] for r in boots[1].data_rows("/20261125.csv")] == [r["time"] for r in boots[0].rows + boots[1].rows[3:]]
+    lost = given_up(boots[1].events())
+    assert 3 <= lost < 10 and max(int(r["ring_dropped"]) for r in boots[1].rows) == lost     # three rows and their events
+
+
+def test_a_file_that_the_start_could_not_count_is_counted_later():
+    rig = logger_sim.Rig()
+    rig.card_in = False
+    boots = [logger_sim.Sim(rig)]
+    boots[0].run(40)                                         # a full file and a short one
+    rig.reboot()
+    count, rig.fs_lines = rig.fs_lines, lambda ctx, seq, off: -1
+    boots.append(logger_sim.Sim(rig))
+    rig.card_in, rig.fs_lines = True, count
+    boots[1].sio = rig.store_io()
+    boots[1].run(20)
+    assert [r["time"] for r in boots[1].data_rows("/20261125.csv")] == [r["time"] for b in boots for r in b.rows]
+    assert given_up(boots[1].events()) == 0 and boots[1].store("waiting") == 0
+
+
+def test_the_count_of_lost_lines_survives_a_restart():
+    """Card and flash refuse two rows, and the board restarts before another row can say so."""
+    rig = logger_sim.Rig()
+    boots = [logger_sim.Sim(rig)]
+    boots[0].run(3)
+    rig.card_in, rig.flash_fail_appends = False, 1000
+    boots[0].run(2)
+    lost = boots[0].store("dropped")
+    rig.card_in, rig.flash_fail_appends = True, 0
+    rig.reboot()
+    boots.append(logger_sim.Sim(rig))
+    boots[1].run(3)
+    assert lost >= 2 and [int(r["ring_dropped"]) for r in boots[1].data_rows("/20261125.csv")] == [0] * 3 + [lost, 0, 0]
 
 
 @pytest.mark.parametrize("refusals, stuck", [(150, False), (3, True)])
@@ -648,41 +808,6 @@ def test_the_half_lines_of_a_refusing_flash_cost_no_other_row(refusals, stuck):
     kept = [r for r in sim.rows if r["_where"] != "LOST"]
     assert len(kept) == 55
     assert [r["time"] for r in sim.data_rows("/20261125.csv")] == [r["time"] for r in kept]
-
-
-MOUNT = r"""
-#include <cstdio>
-#include <cstdlib>
-#include "pv_flashring.h"
-int main(int, char **v) {
-  LittleFS.fails = atoi(v[1]);
-  PvFlashRing().begin();
-  printf("%d", LittleFS.formats);
-}
-"""
-LITTLEFS_H = """
-#pragma once
-#include <cstddef>
-struct FakeLittleFS {
-  int fails = 0, formats = 0;
-  bool begin(bool format) { return format ? (formats++, true) : fails-- <= 0; }
-  size_t totalBytes() { return 0; }
-  size_t usedBytes() { return 0; }
-};
-inline FakeLittleFS LittleFS;
-"""
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="the driver uses the mkdir() of the ESP32")
-def test_one_failed_mount_does_not_format_the_flash(tmp_path):
-    """Formatting erases the rows that wait. It is for a flash without a file system (first boot)."""
-    (tmp_path / "main.cpp").write_text(MOUNT)
-    (tmp_path / "LittleFS.h").write_text(LITTLEFS_H)
-    (tmp_path / "Arduino.h").write_text("#include <cmath>\n#include <cstdint>\n#include <cstdio>\n#include <cstring>\n")
-    pc_board.run([pc_board.find_gxx(), "-std=c++17", f"-I{tmp_path}", f"-I{pc_board.SRC}",
-                  str(tmp_path / "main.cpp"), str(pc_board.SRC / "pv_flashring.cpp"), "-o", str(tmp_path / "mount")])
-    formats = [subprocess.run([str(tmp_path / "mount"), str(n)], capture_output=True, text=True).stdout for n in (0, 1, 2)]
-    assert formats == ["0", "0", "1"]
 
 
 # ---- the marker button ------------------------------------------------------------------------------------

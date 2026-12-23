@@ -3,8 +3,42 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "ff.h"
+#include "diskio_impl.h"
+// The block functions of the core's SD library (sd_diskio.cpp). Its header does not list them.
+DSTATUS ff_sd_initialize(uint8_t pdrv);
+DSTATUS ff_sd_status(uint8_t pdrv);
+DRESULT ff_sd_read(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count);
+DRESULT ff_sd_write(uint8_t pdrv, const uint8_t *buffer, DWORD sector, UINT count);
+DRESULT ff_sd_ioctl(uint8_t pdrv, uint8_t cmd, void *buff);
 
 static const char MOUNT[] = "/sd";  // where begin() mounts the card in the file system
+
+// Every block that the file system writes is read back, and written again if it differs. The
+// SD library of core 3.3.8 compares the card's answer with the wrong codes: a block that the
+// card refused, because a bit flipped on the wire, counts as written. A row would be missing,
+// or the directory would not know its length, and nobody would be told.
+static DRESULT writeAndCheck(uint8_t pdrv, const uint8_t *data, DWORD sector, UINT count) {
+  static uint8_t back[512];
+  for (int tries = 0; tries < 3; tries++) {
+    const DRESULT r = ff_sd_write(pdrv, data, sector, count);
+    if (r != RES_OK) return r;
+    UINT same = 0;
+    while (same < count && ff_sd_read(pdrv, back, sector + same, 1) == RES_OK &&
+           memcmp(back, data + sizeof(back) * same, sizeof(back)) == 0) same++;
+    if (same == count) return RES_OK;
+  }
+  return RES_ERROR;
+}
+
+static bool mountChecked(uint32_t hz, bool format_if_empty) {
+  static const ff_diskio_impl_t CHECKED = {ff_sd_initialize, ff_sd_status, ff_sd_read, writeAndCheck, ff_sd_ioctl};
+  BYTE drive = 0;
+  ff_diskio_get_drive(&drive);  // the first free one: SD.begin() takes it
+  if (!SD.begin(pins::SD_CS, SPI, hz, MOUNT, 5, format_if_empty)) return false;
+  ff_diskio_register(drive, &CHECKED);
+  return true;
+}
 
 bool PvSdCard::begin() { return mount(false); }
 
@@ -14,14 +48,14 @@ bool PvSdCard::mount(bool format_if_empty) {
   SD.end();  // allows a retry after the card was removed or failed
   SPI.begin(pins::SD_SCK, pins::SD_MISO, pins::SD_MOSI, pins::SD_CS);
   mountAttempts = 1;
-  bool mounted = SD.begin(pins::SD_CS, SPI, hz_, "/sd", 5, format_if_empty);
+  bool mounted = mountChecked(hz_, format_if_empty);
   if (!mounted) {
     mountAttempts = 2;
     // Bench 2026-11-05: after an ESP32 reset (card stays powered) every second first mount
     // failed and the next attempt succeeded. One retry after a short pause fixes that.
     SD.end();
     delay(100);
-    mounted = SD.begin(pins::SD_CS, SPI, hz_, "/sd", 5, format_if_empty);
+    mounted = mountChecked(hz_, format_if_empty);
   }
   if (!mounted) {
     type_ = CARD_NONE;
