@@ -47,8 +47,8 @@ Short log, newest first. One short entry per finished job. Older details live in
   a reviewer wrote), no line lost without being counted; one refused operation at each of 700 places of the internal
   flash cost at most the line of that moment and the next, and four times one restart; 138,252 rows with failing sensors
   and clock, no wrong value; 218 deliberately broken versions, all noticed by the tests.
-- Not compiled for the board yet in this state (`f02cf97` was, all five logger versions: `logger` 566,634 B of flash and
-  37,768 B of RAM).
+- All five logger versions compile, with no warning from our own files (`logger`: 569,006 B of flash, +6,192, and
+  38,312 B of RAM, +1,296); the tests pass on Windows and Linux. Not run on a board yet.
 - `pv_config.h` and the columns of the row file are unchanged. Not run on a board: BRINGUP §9 has a bench check of about
   20 minutes. What is left is in docs/known-issues.md.
 
