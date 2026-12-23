@@ -75,10 +75,15 @@ bool PvIna226::read() {
   return setStatus(PvStatus::Ok);
 }
 
+// The library changes a setting by reading the configuration register, changing its bits and writing it back.
+// If that read fails it writes the bits over a 0, says nothing, and the chip measures with one sample of 140 us
+// from then on. So the register is read back after every start: if it is not as asked, this reading does not
+// count, and the next one sets everything again.
 bool PvIna226::trigger(uint8_t avg, uint8_t ct) {
   if (!ok() && status() != PvStatus::ReadError) return false;  // never found: begin() first
   if (!selectChannel()) return false;
   const bool alive = ina_.isConnected();
+  bool as_asked = false;
   if (alive) {
     if (avg != avg_ || ct != ct_) {
       ina_.setAverage(avg);
@@ -88,12 +93,15 @@ bool PvIna226::trigger(uint8_t avg, uint8_t ct) {
       ct_ = ct;
     }
     ina_.setModeShuntBusTrigger();  // writing the mode starts the conversion (TI datasheet)
+    // Configuration register 00h (TI datasheet): averages in bits 11-9, conversion times 8-6 and 5-3, mode 2-0
+    const uint16_t want = avg << 9 | ct << 6 | ct << 3 | 3;
+    as_asked = ina_.getLastError() == 0 && (ina_.getRegister(0x00) & 0x0FFF) == want;
   }
   if (hub_) hub_->deselect();
-  if (!alive) {
+  if (!as_asked) {
     avg_ = ct_ = 0xFF;
     busV = shuntmV = currentA = powerW = NAN;
-    return setStatus(PvStatus::ReadError, "lost on the bus");
+    return setStatus(PvStatus::ReadError, alive ? "settings not taken" : "lost on the bus");
   }
   return true;
 }

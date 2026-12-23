@@ -23,6 +23,7 @@ class PvIna226 : public PvDevice {
   bool read() override;    // bus V, shunt mV, current, power
   // Starts one shunt + bus conversion. avg: INA226_4_SAMPLES, INA226_64_SAMPLES, ...;
   // ct: INA226_1100_us, INA226_140_us, ... (both conversions use it).
+  // false: it did not start, or not with these settings (read back from the chip).
   bool trigger(uint8_t avg, uint8_t ct = INA226_1100_us);
   bool ready();            // true once: the triggered conversion has finished
   bool fetch();            // its bus V, shunt mV, current, power (starts nothing)
