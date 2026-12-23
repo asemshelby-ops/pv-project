@@ -453,6 +453,8 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
     const char *why = NULL;
     const int read_ok = ready(L, io, PV_SENSOR_RTC) && io->rtc_read(io->ctx, &unix_s, &valid);
     L->up[PV_SENSOR_RTC] = read_ok ? 1 : 0;
+    /* millis() can count 24.8 days on from the last accepted time, then it is of no use any more */
+    if ((uint32_t)(r->uptime_ms - L->base_ms) >= 0x80000000u) L->base_valid = 0;
     if (!read_ok) {
       why = io->detail(io->ctx, PV_SENSOR_RTC);
       L->rtc_stopped_run = 0;
@@ -466,8 +468,7 @@ void pvlog_read(pvlog_t *L, const pvlog_io_t *io, pvlog_row_t *r) {
     if (ok) {
       r->have_time = 1;
       r->unix_s = unix_s;
-    } else if (!read_ok && (uint32_t)(r->uptime_ms - L->base_ms) < 0x80000000u &&
-               pvlog_time_at(L, r->uptime_ms, &unix_s)) {
+    } else if (!read_ok && pvlog_time_at(L, r->uptime_ms, &unix_s)) {
       r->have_time = 1;
       r->unix_s = unix_s;
       st |= ST_TIME_ESTIMATED;
@@ -688,7 +689,7 @@ int pvlog_commit(pvlog_t *L, pvstore_t *S, const pvstore_io_t *sio, pvlog_row_t 
     pvlog_format_row(L, r, pvstore_waiting(S), pvstore_dropped(S), line, size);
     if (!pvstore_buffer(S, sio, PVK_ROW, path, line, row_key_len(line))) where = PVSTORE_LOST;
   }
-  if (where == PVSTORE_LOST && S->sd_up) {  /* the flash refused it, the card is back: past the older lines */
+  if (where == PVSTORE_LOST && (S->sd_up || pvstore_remount(S, sio))) {  /* the flash refused it: past the older lines */
     r->status = status | ST_SD_RETRY;
     pvlog_format_row(L, r, pvstore_waiting(S), pvstore_dropped(S), line, size);
     if (pvstore_try_card(S, sio, PVK_ROW, path, line, row_key_len(line))) where = PVSTORE_SD_RETRY;

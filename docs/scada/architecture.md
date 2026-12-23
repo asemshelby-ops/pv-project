@@ -17,6 +17,7 @@ modified. The SCADA reads only what the logger already writes:
 | `/YYYYMMDD.csv` | one row every 10 s, UTC, one file per UTC day |
 | `/nodate.csv` | rows of a boot that never had RTC time |
 | `/markers.csv` | button presses and `LOAD OFF` / `LOAD ON` marks |
+| `/NAME_2.csv` of these | the same lines, when the card refuses the first file (event `file_bad`) |
 | serial, 115200 baud | the same rows as they are written, `#` status lines, marker lines |
 
 Not read yet: `/SW*.csv`, `/SS*.csv` (I-V sweeps), `/load_log.csv`, `/rom_scan.txt`

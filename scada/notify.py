@@ -299,7 +299,7 @@ def _open_line(a):
             + ("" if a["acked_wall"] is None else ", acknowledged"))
 
 
-SD_EVENTS = ("sd_lost", "sd_back", "ring_full", "ring_error", "ring_flushed")
+SD_EVENTS = ("sd_lost", "sd_back", "file_bad", "ring_full", "ring_error", "ring_flushed")
 
 
 def sd_lines(conn, now):

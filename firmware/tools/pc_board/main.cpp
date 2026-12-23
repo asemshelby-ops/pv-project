@@ -6,6 +6,7 @@
 //   set <name> <value>   a value of the fake board (board.h); before the first `run` = at power-on
 //   type <text>          a line typed on Serial
 //   run <ms>             the program runs this long
+//   skip <ms>            the clock jumps this far, and nothing runs meanwhile
 //   at <ms> <name> <value>  the same as set, this long from now, wherever the program is then
 //   lose <ms>            the power goes this long from now, wherever the program is then
 // The end of the commands also cuts the power.
@@ -76,6 +77,11 @@ int main(int argc, char **argv) {
     }
     if (word == "lose" && in >> v) {
       board.die_us = board.us + (uint64_t)(v * 1000);
+      continue;
+    }
+    if (word == "skip" && in >> v) {
+      board.us += (uint64_t)(v * 1000);
+      board.feed();
       continue;
     }
     if (word != "run" || !(in >> v)) {

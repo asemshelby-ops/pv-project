@@ -171,7 +171,7 @@ out and counted (`df.attrs["rows_malformed"]`).
 `/events.csv` (`date,time,uptime_ms,event,detail`, UTC): `boot`, `health`, `sensor_fail`,
 `sensor_ok`, `unknown_rom`, `rtc_jump`, `i2c_restart`, `config`, `events_missed`, and from
 the store `sd_lost`, `sd_back`, `ring_found`, `ring_flushed`, `ring_full`, `ring_error`,
-`ring_formatted`.
+`ring_formatted`, `file_bad`.
 
 ## 5. Card missing or failing: the LittleFS ring
 
@@ -190,26 +190,40 @@ flash); the card is reached through `PvSdCard`, the flash through `PvFlashRing`.
 4. **While anything waits in the ring, new lines go to the ring too**, even if the card is
    back. That keeps every file in the order the lines were made. One exception: a line that the
    flash refuses goes to the card at once if the card is up (`SD_RETRY` alone), ahead of the
-   older ones. `analysis/ingest.py` sorts by time. Copying is limited to 64
-   lines and 1 s per row, so a long backlog drains over several rows without stopping the
-   sampling.
+   older ones. If the card is not up, one mount is tried first, as long as this row has not
+   had its mount yet; for a press of the button always. `analysis/ingest.py` sorts by time.
+   Copying is limited to 64 lines and 1 s per row, so a long backlog drains over several rows
+   without stopping the sampling.
+
+**One damaged file on a good card** (since 2026-12-22). A bad spot under the end of one file, or
+a damaged entry in the directory, makes the card refuse every write to this file and take all
+others. Since lines wait behind older ones, one such file held up everything. Now, after six
+refusals in a row (`PVSTORE_FILE_TRIES`, about 1 min), its lines go to a second file,
+`/20261125.csv` → `/20261125_2.csv`, `/markers.csv` → `/markers_2.csv` and so on: event `file_bad`.
+If the second file is refused too, it is the card, and the first is tried again. The damaged file
+is not touched any more until the next restart, which tries it first. All programs on the PC read both files, so **copy
+everything that is on the card**. No real damaged card has been tried.
 
 **Exactly once.** A write can fail after its bytes reached the card, and power can go
 between a write and the note that it was done. So before a line is written whose earlier
 write failed, and before the first line copied after a restart, the **end of its file is
 read**: if the line is already there it is not written again. Rows are compared by their
-first 20 fields (date … `uptime_ms`), which do not change between attempts. In the same
-read a file that ends in a fragment (a write cut off by a power loss) is noticed, and the
-next line starts on a fresh line. Two faults at once can still duplicate rows: the flash
-refusing to save the place **and** a restart during the copy; `analysis/ingest.py` drops
-rows with a repeated time.
+first 20 fields (date … `uptime_ms`), which do not change between attempts. When the store
+changes between `/NAME.csv` and `/NAME_2.csv`, the end of the other one is read too. In the same
+read a file that ends in a fragment (a write cut off by a power loss or refused halfway) is
+noticed, and the next line starts on a fresh line. Two faults at once can still put a line there
+twice: the flash refusing to save the place **and** a restart during the copy. The analysis
+counts it once: `analysis/ingest.py` drops rows with a repeated time and presses with a repeated
+time and `millis`, `control/analyze.py` control events with the same date, time and number.
 
 **The ring.** Segment files `/ring/NNNNNNNN.seg` of 32 lines each, written by appending
 only (LittleFS appends cheaply but rewrites a file to change its middle), plus
 `/ring/state.txt` with the place of the oldest line not yet on the card. Everything is on
 flash: lines survive a watchdog reset and a power cut, and the next boot goes on
 (`ring_found`). A file whose lines cannot be counted at that boot is copied as far as it can be
-read (`ring_error`). A file that cannot be read at three rows in a row is given up and counted.
+read (`ring_error`). A file that cannot be read at three rows in a row is given up and counted; if
+nobody knows how many lines it had, it counts as a full one (32). When the ring is empty again,
+a segment that could not be removed before is removed, or a later boot would copy it once more.
 
 **Full.** Capacity 128 segments = 4096 lines ≈ 11 h of rows, or less if the 1.4 MB
 partition fills first. When full, the **oldest segment (32 lines) is given up** to make
@@ -287,9 +301,10 @@ store.
 
 Since 2026-12-22 the whole `logger.ino` also runs on a PC, on a fake board
 (`firmware/tools/pc_board.py`). `tests/test_logger_field_faults.py` puts it through a card that is
-away or refuses writes, a flash that is full, refuses or does not answer, a clock that comes and
-goes, failing sensors, power cuts, and marker presses at any moment of a row. It also lets every
-single storage call of an outage fail once, or the board restart in it.
+away or refuses writes, one damaged file, a flash that is full, refuses or does not answer, a clock
+that comes and goes or stays away for two months, failing sensors, power cuts, and marker presses at
+any moment of a row. It also lets every single storage call of an outage fail once, or the board
+restart in it, and mixes all storage faults at random over days (`PV_RANDOM_DAYS=100`).
 
 What they show: the decisions are right whatever the drivers return. What they do not
 show: that the real drivers return within their limits on the real buses (§8).

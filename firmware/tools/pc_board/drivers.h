@@ -207,6 +207,10 @@ class PvSdCard : public FakeDevice {
   bool read() override { return answer(board.sd_ok); }
   const char *name() const override { return "microSD"; }
   bool appendBytes(const char *path, const char *data, size_t n) {
+    if (board.sd_bad && path == (board.sd_bad == 1   ? std::string("/events.csv")
+                                 : board.sd_bad == 2 ? std::string("/markers.csv")
+                                                     : "/" + std::to_string((long)board.sd_bad) + ".csv"))
+      return answer(0);
     size_t done = 0;  // bytes of this write that are on the card
     const auto put = [&](size_t to) {
       const size_t from = done;

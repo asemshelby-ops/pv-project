@@ -76,14 +76,14 @@ train, validation and test days all contain tests.
 
 1. Read the serial status or the last SD row: logger still running, no device missing.
 2. Photograph the day's log sheet. File name: `logsheet_YYYY-MM-DD.jpg`.
-3. If the SD card is taken out: power the logger off first, copy the day files and
-   `/markers.csv`, put the card back, power on, check the status line.
+3. If the SD card is taken out: power the logger off first, copy **everything** on it (a damaged
+   file goes on in `/NAME_2.csv`), put the card back, power on, check the status line.
 
 ## 6. Every week
 
 | Check | How | Record |
 |---|---|---|
-| Copy the data | Copy all new `/YYYYMMDD.csv`, sweep files and `/markers.csv` to the PC and to a second place. Never edit the copies in `data/raw/`; write a SHA-256 list (`sha256sum * > SHA256SUMS`). | date, number of files |
+| Copy the data | Copy everything on the card (all `.csv` files, also those that end in `_2`) to the PC and to a second place. Never edit the copies in `data/raw/`; write a SHA-256 list (`sha256sum * > SHA256SUMS`). | date, number of files |
 | RTC offset | With the logger on USB, compare the UTC time in a fresh serial row with the PC's UTC clock (PC synced to internet time). | offset in seconds, to 1 s. Re-set the RTC with `set_rtc.py` only if the offset exceeds 5 s, and write the time of the re-set |
 | Row count | Each full day should have ≈ 4320 rows between 06:00 and 18:00 local. | days below 95 % |
 | Tilt and azimuth | Inclinometer on the module frame and on the PYR20 bracket; compass app corrected to true south. | degrees; flag any change above 1° |

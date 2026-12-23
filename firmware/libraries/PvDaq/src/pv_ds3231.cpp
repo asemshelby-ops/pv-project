@@ -41,7 +41,13 @@ static bool bcd(uint8_t b, uint8_t &out) {
 bool PvDs3231::read() {
   temperatureC = NAN;
   uint8_t b[7];
-  if (!readRegs(0x00, b, 7)) return setStatus(PvStatus::ReadError, "lost on the bus");
+  wire_.beginTransmission(DS3231_ADDR);
+  wire_.write((uint8_t)0x00);
+  if (wire_.endTransmission(false) != 0) return setStatus(PvStatus::ReadError, "lost on the bus");
+  if (wire_.requestFrom(DS3231_ADDR, (uint8_t)7) != 7) {
+    return setStatus(PvStatus::ReadError, "lost on the bus");
+  }
+  for (uint8_t &x : b) x = (uint8_t)wire_.read();
   uint8_t ss, mi, hh, dd, mo, yy;
   if (!bcd(b[0] & 0x7F, ss) || !bcd(b[1], mi) || !bcd(b[2], hh) || !bcd(b[4], dd) ||
       !bcd(b[5] & 0x7F, mo) || !bcd(b[6], yy) || ss > 59 || mi > 59 || hh > 23 || dd < 1 ||

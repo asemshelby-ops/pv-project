@@ -70,7 +70,7 @@ static int sd_write(pvstore_t *S, const pvstore_io_t *io, int kind, const char *
   const int32_t size = io->sd_size(io->ctx, path);
   int lead_eol = 0, n;
   if (size == -2) return 0;
-  if (size > 0 && (suspect || first)) {
+  if (size > 0 && (suspect || first || S->cut[kind])) {
     n = io->sd_tail(io->ctx, path, S->work, PVSTORE_LINE_MAX + 4);
     if (n < 0) return 0;
     if (suspect && tail_has(S->work, n, line, key_len)) {  /* already there: not again */
@@ -86,7 +86,7 @@ static int sd_write(pvstore_t *S, const pvstore_io_t *io, int kind, const char *
   if (n <= 0 || n >= (int)sizeof(S->work)) return 0;
   if (!io->sd_append(io->ctx, path, S->work, n)) return 0;
   snprintf(S->seen[kind], PVSTORE_PATH_MAX, "%s", path);
-  S->head_suspect = 0;
+  S->head_suspect = S->cut[kind] = 0;
   S->n_card++;
   if (kind == PVK_ROW) S->told = S->dropped;  /* the row's own ring_dropped says it */
   if (S->sd_out) {
@@ -102,9 +102,37 @@ int pvstore_direct(const pvstore_t *S) { return S->sd_up && S->segments == 0; }
 
 int pvstore_try_card(pvstore_t *S, const pvstore_io_t *io, int kind, const char *path,
                      const char *line, int key_len) {
-  if (sd_write(S, io, kind, path, line, key_len)) return 1;
+  char second[PVSTORE_PATH_MAX];
+  const int moved = !strcmp(S->bad[kind], path);  /* the card takes nothing more for this file */
+  snprintf(second, sizeof(second), "%.*s_2.csv", (int)strlen(path) - 4, path);
+  /* The last try can have been at the other file: is the line there? (That one unreadable: no.) */
+  if (S->head_suspect && moved == (S->refused[kind] != 0)) {
+    const char *const other = moved ? path : second;
+    if (io->sd_size(io->ctx, other) > 0 &&
+        tail_has(S->work, io->sd_tail(io->ctx, other, S->work, PVSTORE_LINE_MAX + 4), line, key_len)) {
+      S->n_dedup++;
+      S->head_suspect = 0;
+      return 1;
+    }
+  }
+  if (sd_write(S, io, kind, moved ? second : path, line, key_len)) {
+    if (moved && S->refused[kind]) {
+      char text[80];
+      snprintf(text, sizeof(text), "%s refused every line: they go to %s now", path, second);
+      notice(S, "file_bad", text);
+    }
+    S->refused[kind] = 0;
+    return 1;
+  }
   card_down(S);
   S->head_suspect = 1;  /* the bytes may have reached the card all the same */
+  S->cut[kind] = 1;     /* or some of them */
+  if (moved) {  /* the second file is refused too: it is the card */
+    S->bad[kind][0] = 0;
+    S->refused[kind] = 0;
+  } else if (++S->refused[kind] >= PVSTORE_FILE_TRIES) {
+    snprintf(S->bad[kind], PVSTORE_PATH_MAX, "%s", path);
+  }
   return 0;
 }
 
@@ -116,7 +144,7 @@ static int mount(pvstore_t *S, const pvstore_io_t *io) {
 }
 
 int pvstore_remount(pvstore_t *S, const pvstore_io_t *io) {
-  if (S->mount_used) return 0;  /* one mount attempt per row, whatever happens */
+  if (S->mount_used) return 0;  /* one mount attempt per row */
   return mount(S, io);
 }
 
@@ -230,6 +258,10 @@ static int flush_one(pvstore_t *S, const pvstore_io_t *io) {
   S->read_errors = 0;
   eol = n > 0 ? memchr(rec, '\n', (size_t)n) : NULL;
   if (!eol) {  /* end of the segment, a fragment, or unreadable three times: it is done */
+    if (n < 0 && *seg(S, S->first_seq) == 0) {  /* nobody could count it: given up as a full one */
+      *seg(S, S->first_seq) = PVSTORE_SEG_RECORDS;
+      S->waiting += left_in_first(S);
+    }
     finish_first(S, io);
     save_state(S, io);
     return 1;
@@ -249,11 +281,7 @@ static int flush_one(pvstore_t *S, const pvstore_io_t *io) {
     *p2 = *p3 = 0;
     key_len = 0;
     sscanf(p1 + 1, "%d", &key_len);
-    if (!sd_write(S, io, kind, p2 + 1, p3 + 1, key_len)) {
-      card_down(S);
-      S->head_suspect = 1;
-      return 0;
-    }
+    if (!pvstore_try_card(S, io, kind, p2 + 1, p3 + 1, key_len)) return 0;
     S->n_flushed++;
     S->flushed_run++;
   }
@@ -296,7 +324,10 @@ void pvstore_service(pvstore_t *S, const pvstore_io_t *io) {
     over = 1;
   }
   if (S->segments == 0 && over) {  /* the ring is empty again */
+    uint32_t lo, hi;
     char text[96];
+    /* a segment that could not be removed would be copied again after some later restart */
+    for (int k = 0; k < 4 && io->fs_range(io->ctx, &lo, &hi) > 0; k++) io->fs_remove(io->ctx, lo);
     snprintf(text, sizeof(text), "%lu lines copied from the buffer to the card in order; %lu given up",
              (unsigned long)S->flushed_run, (unsigned long)S->dropped);
     notice(S, "ring_flushed", text);
@@ -315,7 +346,8 @@ int pvstore_put(pvstore_t *S, const pvstore_io_t *io, int kind, const char *path
     }
   }
   if (pvstore_buffer(S, io, kind, path, line, key_len)) return PVSTORE_RING;
-  if (S->sd_up && pvstore_try_card(S, io, kind, path, line, key_len)) return PVSTORE_SD_RETRY;
+  if (kind == PVK_MARKER) S->mount_used = 0;  /* nobody presses twice: the card can be back since the row */
+  if ((S->sd_up || pvstore_remount(S, io)) && pvstore_try_card(S, io, kind, path, line, key_len)) return PVSTORE_SD_RETRY;
   pvstore_lost(S, io);
   return PVSTORE_LOST;
 }
@@ -344,7 +376,8 @@ void pvstore_begin(pvstore_t *S, const pvstore_io_t *io) {
   S->ring_ok = have >= 0;
   if (!S->ring_ok) notice(S, "ring_error", "LittleFS not usable: no buffer while the card is away");
   if (S->ring_ok) {  /* the saved place: "first segment, byte offset in it, lines given up" */
-    const int n = io->fs_load(io->ctx, S->rec, 47);
+    int n = io->fs_load(io->ctx, S->rec, 47);
+    if (n < 0) n = io->fs_load(io->ctx, S->rec, 47);  /* once more: without it the oldest file is copied again */
     if (n > 0) {
       S->rec[n] = 0;
       sscanf(S->rec, "%lu %lu %lu", &st_first, &st_off, &st_dropped);

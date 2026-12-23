@@ -766,6 +766,11 @@ void sample(uint32_t n) {
 // clock does not answer then, the older edge still serves: a marker keeps its time.
 void syncRtcEdge() {
   at(AT_RTC_EDGE);
+  const uint32_t days = (millis() - anchor_ms) / 86400000u;
+  if (anchor_s) {  // the old edge goes along with millis(): a difference is only good for 24.8 days
+    anchor_s += days * 86400u;
+    anchor_ms += days * 86400000u;
+  }
   if (!rtc.ok() || !rtc.read() || !rtc.timeValid) return;
   const uint32_t s0 = rtc.time().unixtime();
   const uint32_t start = millis();

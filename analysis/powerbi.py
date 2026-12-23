@@ -159,7 +159,7 @@ def run(data, out="out/powerbi", source="logger", log=print):
     df = ingest.read_logger(data)
     frame = ingest.detector_frame(ingest.report_rows(df))
     excluded = tests = None
-    if (data / "markers.csv").exists():
+    if ingest.card_files(data / "markers.csv"):
         m, _ = ingest.read_markers(data / "markers.csv")
         joined, _ = ingest.join_logsheets(m, data / "logsheets")
         excluded, tests = ingest.excluded_windows(joined), ingest.controlled_tests(joined)

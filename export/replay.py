@@ -158,7 +158,7 @@ def load_paper_run(run_dir=DEFAULT_RUN):
     frame = ingest.detector_frame(ingest.read_logger(raw))
     events = pd.read_csv(res / "events.csv")
     excluded = None
-    if (raw / "markers.csv").exists():
+    if ingest.card_files(raw / "markers.csv"):
         m = ingest.read_markers(raw / "markers.csv")[0]
         excluded = ingest.excluded_windows(ingest.join_logsheets(m, raw / "logsheets")[0])
     parts = detection.split_days(frame["date"].unique())

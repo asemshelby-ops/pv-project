@@ -55,9 +55,11 @@ def load(source):
             if t is not None:
                 events.append((float(t), name, line))
     first, last = events[0][0], events[-1][0]     # markers outside the replayed rows are left out
-    if (source / "markers.csv").exists():
-        lines = (source / "markers.csv").read_text(encoding="utf-8", errors="replace").splitlines()
-        headers["markers.csv"] = lines[0]
+    for name in ("markers.csv", "markers_2.csv"):
+        if not (source / name).exists() or not (source / name).stat().st_size:
+            continue
+        lines = (source / name).read_text(encoding="utf-8", errors="replace").splitlines()
+        headers[name] = lines[0]
         for line in lines[1:]:
             f = line.split(",")
             try:
@@ -65,7 +67,7 @@ def load(source):
             except (ValueError, IndexError):
                 continue
             if t_ms is not None and first <= t_ms / 1000 <= last:
-                events.append((t_ms / 1000, "markers.csv", line))
+                events.append((t_ms / 1000, name, line))
     events.sort(key=lambda e: e[0])               # stable: file order kept within a second
     return events, headers
 

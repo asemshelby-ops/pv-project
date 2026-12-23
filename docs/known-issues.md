@@ -65,13 +65,16 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 
 ## Logger in the field (audit 2026-12-21, `docs/LOGGER_FIELD_AUDIT.md`)
 Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done on `h2-rtc-clock` (`fd817aa`, `1e358f1`, `8db4920`, `06eff3e`),
-H3, M2, M3, L2 and L8 on `logger-field-faults`; nothing run on the board yet.
+H3, M2, M3, M7, L2, L8 and L14 on `logger-field-faults`; nothing run on the board yet.
 - H1 no low-battery behaviour: the FAT card is written until the supply collapses.
 - H2 RTC (hardware items only — firmware fixes (a)–(d) done on `h2-rtc-clock`, `handover/16-h2-rtc-clock.md`): check fresh LIR2032 cell and DS3231 temperature grade on the bench; optional NTP sync when `HAS_WIFI 1`.
-- A press of the marker button that begins and ends inside one write to the internal flash is not seen: the interrupt
-  is off then. Only while the card is away, or at an hourly save. To be tried on the bench (BRINGUP §9).
-- A row can be on the card twice after a restart while the internal flash refused writes. `analysis/ingest.py` drops
-  the copy.
+- A very quick press of the marker button can be missed, or 3 presses can come out as 2, while the internal flash
+  erases a block: the interrupt waits then. Only while the card is away, in the minutes after it is back, or at an
+  hourly save. Hold each press about 0.2 s and look at the code on Serial. To be tried on the bench (BRINGUP §9).
+- A line can be on the card twice after a restart while the internal flash refused writes. `analysis/ingest.py` (rows
+  and presses) and `control/analyze.py` (control events) count it once.
+- A damaged file on the card (its lines then go to `/NAME_2.csv`, event `file_bad`) was tried on a PC only. A card that
+  says "written" and stores nothing is not noticed: the logger does not read back what it wrote.
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
 - M1, M4–M6, L1, L3–L7 and L9–L13: see the report.
 - Pump, all with `ENABLE_PUMP 1` (default 0). A stop survives every reset since `pump-trip-latch` (checked with the

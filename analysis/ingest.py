@@ -63,6 +63,7 @@ Raw values are never changed, except for optional per-sensor calibration offsets
 """
 import io
 import pathlib
+import re
 import warnings
 
 import numpy as np
@@ -81,7 +82,14 @@ ENV_REQUIRED = ["T_ambient", "irradiance"]                # needed on every usab
 DS18B20_COLUMNS = BACK_SENSORS + ["T6", "T7"]             # all 7 1-Wire probe columns
 PYR20_MIN_WM2 = 0.0                                       # PYR20 physical range: 0..2000 W/m2
 PYR20_MAX_WM2 = 2000.0
-DAY_FILE = "[0-9]" * 8 + ".csv"
+DAY_FILE = re.compile(r"\d{8}(_2)?\.csv")      # _2: card_files()
+
+
+def card_files(path):
+    """Those that exist of a file of the card, /NAME.csv, and its second part, /NAME_2.csv: the logger goes on
+    there when the card refuses every line for /NAME.csv (pv_store_logic.h, event file_bad)."""
+    path = pathlib.Path(path)
+    return [f for f in (path, path.with_name(f"{path.stem}_2.csv")) if f.exists()]
 
 
 def _mask_sensor_sentinels(df):
@@ -106,11 +114,11 @@ def read_logger(src, calib=None):
     """src: one logger CSV or a folder of /YYYYMMDD.csv files.
     calib: optional {"T1": offset_C, ...}; the offset is SUBTRACTED from the reading."""
     src = pathlib.Path(src)
-    files = sorted(src.glob(DAY_FILE)) if src.is_dir() else [src]
+    files = sorted(f for f in src.iterdir() if DAY_FILE.fullmatch(f.name)) if src.is_dir() else [src]
     if not files:
         raise FileNotFoundError(f"no logger files in {src}")
-    if src.is_dir() and (src / "nodate.csv").exists():
-        files.append(src / "nodate.csv")           # rows of boots that never had RTC time
+    if src.is_dir():
+        files += card_files(src / "nodate.csv")    # rows of boots that never had RTC time
     blocks, malformed = [], 0
     for k, f in enumerate(files):
         tables, bad = _read_blocks(f)
@@ -366,22 +374,24 @@ def day_quality(df):
 # --- markers and the daily log sheet ----------------------------------------------------
 
 def read_markers(path):
-    """/markers.csv (date,time,millis; UTC with milliseconds). Returns (table, number of
-    presses that had no RTC time). `marker` numbers the presses of each LOCAL day from 1."""
-    m = pd.read_csv(path, dtype=str)
-    t = pd.to_datetime(m["date"].fillna("") + " " + m["time"].fillna(""), utc=True,
-                       errors="coerce")
+    """/markers.csv and its second part (date,time,millis[,code,meaning]; UTC with milliseconds). Returns
+    (table, number of presses that had no RTC time). `marker` numbers the presses of each LOCAL day
+    from 1, as the log sheet does, so a press counts once even if it is there twice (after a restart
+    the logger may copy a waiting line to the card again) and a line cut off before its millis is none."""
+    lines = [line.replace("\x00", "").strip().split(",") for f in card_files(path) or [pathlib.Path(path)]
+             for line in f.read_text(encoding="utf-8", errors="replace").splitlines()]
+    m = pd.DataFrame([(c + ["", ""])[:5] for c in lines if len(c) >= 3 and c[2].isdigit()], dtype=str,
+                     columns=["date", "time", "millis", "code", "meaning"]).drop_duplicates()
+    t = pd.to_datetime(m["date"] + " " + m["time"], utc=True, errors="coerce", format="ISO8601")
     no_time = int(t.isna().sum())
-    m = m.assign(t_utc=t)[t.notna()].sort_values("t_utc").reset_index(drop=True)
+    m = m.assign(t_utc=t)[t.notna()].drop_duplicates("t_utc", keep="last")     # the last: it is whole
+    m = m.sort_values("t_utc").reset_index(drop=True)
     local = m["t_utc"].dt.tz_convert(config.TZ)
     m["t_local"] = local.dt.tz_localize(None)
     m["date_local"] = local.dt.strftime("%Y-%m-%d")
     m["marker"] = m.groupby("date_local").cumcount() + 1
     cols = ["t_utc", "t_local", "date_local", "marker"]
-    for extra in ("code", "meaning"):
-        if extra in m.columns:
-            cols.append(extra)
-    return m[cols], no_time
+    return m[cols + [c for c in ("code", "meaning") if (m[c] != "").any()]], no_time
 
 
 def join_logsheets(markers, sheet_dir):

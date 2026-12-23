@@ -11,7 +11,8 @@ only — they are not measurements.
 2. Confirm the RTC reads UTC: the ds3231 test must print Makkah time **minus 3 h**, matching
    `python -c "import datetime as d; print(d.datetime.now(d.timezone.utc))"` to the second.
 3. Flash the logger and press the marker button once: Serial shows
-   `# marker: <date>,<HH:MM:SS.mmm>,<millis>` with a UTC time, and `/markers.csv` gains that row (step 9).
+   `# marker (panel_cleaned): <date>,<HH:MM:SS.mmm>,<millis>,…` with a UTC time, and `/markers.csv` gains that row
+   (step 9).
 4. **INA226 reset check (new 2026-11-13, not done yet):** the panel INA226 driver now resets
    the chip every time it starts it. Run step 4a below once with the logger that will go
    outdoors, before it goes.
@@ -353,7 +354,7 @@ is not accurate there (ESP-IDF docs). Use Modbus for low light.
 | One leg | GPIO27 (internal pull-up) |
 | Other leg | GND |
 
-Check with the logger: each press code (§16, §17 row 4) prints `# marker: …` and appends the same row to
+Check with the logger: each press code (§16, §17 row 4) prints `# marker (panel_cleaned): …` and appends the same row to
 `/markers.csv` (header `date,time,millis,code,meaning`), for example
 `2026-11-05,07:12:34.567,1234567,1,panel_cleaned`, about 2 s after the first press:
 
@@ -365,15 +366,17 @@ The DS3231 counts whole seconds, so the logger notes `millis()` at the moment th
 changes (after the first sample, then every 60 s) and times each press from that edge.
 Accuracy is a few ms `[EST]`: check it against the external logger. A press before the
 first edge is found, or with the RTC missing since the start, writes `,,millis,…`. If the RTC fails
-later, the last edge that was found still serves. 40 ms debounce.
+later, the last edge that was found still serves. 40 ms debounce; a press counts from 50 ms on. **Hold each press
+about 0.2 s**, and wait for the `# marker` line: it says what the logger understood.
 
 **Bench check, 5 minutes (firmware since 2026-12-22, checked on a PC only).** The logger used to miss
 presses while it read a row, about 1 s of every 10 s.
 
 1. Card in. Give 20 times **3 short presses**, about 7 s apart, so they fall on every moment of the 10 s row.
    Right: 20 rows `shade_cloth_on` in `/markers.csv`, no other code, none missing.
-2. Pull the card out and give 10 more. Put it back in, wait 1 minute: 30 rows. Each press now also competes with
-   the writes to the internal flash; note how many are missing.
+2. Pull the card out, wait 10 minutes, give 10 more. Put it back in and give 10 more at once, while the waiting rows
+   are copied. Wait 1 minute: 40 rows `shade_cloth_on`. These presses compete with the writes to the internal flash;
+   note how many are missing **and how many have another code** (2 presses seen instead of 3 = `tank_refilled`).
 
 The 10 s CSV schema has no test_marker column yet: it is a proposed addition awaiting
 confirmation (CLAUDE.md), so presses go to their own file. Rows written before 2026-11-10
@@ -415,6 +418,9 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
 - `wind` is `NaN` (not measured) while `HAS_ANEMOMETER` is 0; an empty field elsewhere means a failed read.
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
   first rows after every boot, start with the line `# nasim-logger-csv v2` and the header.
+- A file that the card refuses six times in a row goes on in a second one, for example `/20261125_2.csv` or
+  `/markers_2.csv` (event `file_bad`). **Copy everything that is on the card**; the PC programs read both. After
+  `file_bad` check the card on the PC, or change it.
 - `D` and `sweep_id` are always `NaN` and `0`; `load_mode` is `controller` (what `LOAD C` set;
   `LOAD R` / `resistor` exists but is unused since 2026-11-22; kept across reboots; each change
   is an event in `/events.csv`);

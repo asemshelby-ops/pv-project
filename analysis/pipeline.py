@@ -48,7 +48,7 @@ def run(data, out, reference=None, mapping=None, validation_date=None, drivers=N
 
     joined = excluded = tests = None
     dusty_dates = []
-    if (data / "markers.csv").exists():
+    if ingest.card_files(data / "markers.csv"):
         m, no_time = ingest.read_markers(data / "markers.csv")
         joined, problems = ingest.join_logsheets(m, data / "logsheets")
         excluded, tests = ingest.excluded_windows(joined), ingest.controlled_tests(joined)

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-21 · **Scope:** `firmware/logger/` and `firmware/libraries/PvDaq/src/`
 (originally audited on `main` d3b2085; updated on `h2-rtc-clock` after PR #8 and H2 fixes, and on
-`logger-field-faults`, 2026-12-22, after the H3, M2, M3, L2 and L8 fixes; line numbers are of that branch).
+`logger-field-faults`, 2026-12-23, after the H3, M2, M3, M7, L2, L8 and L14 fixes; line numbers are of that branch).
 
 **Question:** every way the logger could lose data, freeze, or write wrong values during
 weeks outdoors (box up to 70 °C, power cuts, SD card faults, watchdog resets).
@@ -10,11 +10,11 @@ weeks outdoors (box up to 70 °C, power cuts, SD card faults, watchdog resets).
 **Answer in one line:** the row/store logic is solid against a single sensor or card fault;
 the real exposure was in four places — power going down, the clock (**H2 fixed**), the marker
 button (**H3 fixed**), and the fact that nothing in the field shows a failure. Originally 4 High,
-6 Medium, 13 Low. Open now: H1 and H4; M1, M4, M6 and a part of M5; L1, L3–L7 and L9–L13 (L6 and L9 in part).
+6 Medium, 13 Low; M7 and L14 were found while fixing. Open now: H1 and H4; M1, M4, M6 and a part of M5; L1, L3–L7 and L9–L13 (L6 and L9 in part).
 
 ## How this was checked
 
-1. Read all of `logger.ino` (now 1632 lines) and all 50 files of `PvDaq/src`.
+1. Read all of `logger.ino` (now 1740 lines) and all 50 files of `PvDaq/src`.
 2. Read the pinned third-party sources where a finding depends on them: DallasTemperature
    4.0.6, RTClib 2.1.4, arduino-esp32 3.3.8 (SD driver, LittleFS, Wire, loop task).
 3. Ran four fault scenarios and a ring-size measurement on the PC simulator
@@ -43,7 +43,8 @@ Paths below: `logger.ino` = `firmware/logger/logger.ino`; `PvDaq/` = `firmware/l
 | M4 | Medium | I2C bus hang: recovery unproven, takes time + ambient + V/I together | all |
 | M5 | Medium | **Partially addressed (PR #8):** detectors now run on ≥ 3 good probes; a new probe still needs a reflash | all |
 | M6 | Medium | Pump files bypass the buffer: lost while the card is away | pump builds |
-| L1–L13 | Low | see the Low section | |
+| M7 | Medium | **FIXED (`logger-field-faults`)** — one damaged file on a good card held up every other file | all |
+| L1–L14 | Low | see the Low section | |
 
 ---
 
@@ -52,11 +53,11 @@ Paths below: `logger.ino` = `firmware/logger/logger.ino`; `PvDaq/` = `firmware/l
 ### H1 — No low-battery behaviour: the card is written until the supply collapses
 
 - **Where:** `bat_V` is measured at every row (`firmware/logger/logger.ino:601`) but is used
-  only by the pump gates (`firmware/logger/logger.ino:927`,
+  only by the pump gates (`firmware/logger/logger.ino:932`,
   `firmware/libraries/PvDaq/src/pv_ctrl_logic.c:200`). The card path has no voltage condition
-  (`firmware/libraries/PvDaq/src/pv_log_logic.c:670`,
+  (`firmware/libraries/PvDaq/src/pv_log_logic.c:671`,
   `firmware/libraries/PvDaq/src/pv_sdcard.cpp:45`). `setup()` goes straight to the card after
-  any reset, a brown-out included (`firmware/logger/logger.ino:1618`).
+  any reset, a brown-out included (`firmware/logger/logger.ino:1623`).
 - **What happens:** the logger is fed from the battery itself through the buck
   (`firmware/BRINGUP.md` §15), and the lamp can empty the 9 Ah battery overnight (open item in
   `docs/STATUS.md` §6). As the voltage sags the ESP32 brown-out detector resets the chip, and
@@ -97,10 +98,10 @@ Three separate weaknesses were found in the same place and fixed separately:
    (`firmware/logger/logger.ino:641`, `firmware/logger/logger.ino:655`). Without a base time
    after a power cut with a dead cell, rows still go to `/nodate.csv`
    (`firmware/libraries/PvDaq/src/pv_log_logic.c:254`,
-   `firmware/libraries/PvDaq/src/pv_log_logic.c:543`), and `pvlog_boot_rtc_check` /
+   `firmware/libraries/PvDaq/src/pv_log_logic.c:544`), and `pvlog_boot_rtc_check` /
    `pvlog_nvs_take_save` (`firmware/libraries/PvDaq/src/pv_log_logic.c:189`,
    `firmware/libraries/PvDaq/src/pv_log_logic.c:230`,
-   `firmware/logger/logger.ino:593`, `firmware/logger/logger.ino:1611`) persist the last
+   `firmware/logger/logger.ino:593`, `firmware/logger/logger.ino:1616`) persist the last
    accepted UTC in NVS (`"last_utc"`) at most once per hour and log an `rtc_boot` event at
    boot reporting how far the RTC is from it (never auto-correcting the RTC from NVS).
 3. **A clock that stops was accepted for ever — fixed in H2(b).**
@@ -123,22 +124,24 @@ yet run on hardware: bench check in `firmware/BRINGUP.md` §9).**
   other codes.)
 - **Cost:** `/markers.csv` is the ground truth for controlled spike tests, cleaning and the reference-logger
   alignment. A wrong code is worse than a missing one; "2 short" also resets the daily litre counter
-  (`firmware/logger/logger.ino:822`).
+  (`firmware/logger/logger.ino:827`).
 - **Now:** the interrupt notes every edge with its own `millis()` (`marker_edge()`,
   `firmware/libraries/PvDaq/src/pv_marker_logic.c:96`), up to 32 edges (16 presses) while the loop is busy, contact
   bounce not counted. `pollMarker()` (`firmware/logger/logger.ino:321`) decodes them in order, each at its own time.
   The same trial: 5,157 of 5,157 right and within 0.15 s of the press.
-- **Left:** a press that begins and ends inside one write to the internal flash is not seen, because the interrupt is
-  off then. That can only happen while the card is away or at an hourly save. The operator still gets no feedback
-  (H4: an LED).
+- **Left:** the interrupt waits while the internal flash erases a block (some 10 ms each `[EST]`). A press, or the gap
+  between two presses, that lies inside one erase is not seen, so a code can still come out one short of a press.
+  Only while the card is away, in the minutes after it is back (most of all: about 10 erases per row), and at an
+  hourly save. Presses and gaps of 0.2 s or more are long enough `[EST]`. The operator still gets no feedback (H4: an
+  LED).
 
 ### H4 — A failure in the field is silent; the buffer covers about 10–11 h
 
 - **Where:** the sketch drives no LED or buzzer. Telegram alerts exist only for `PUMP_FAULT`
-  and `TANK_LOW` (`firmware/logger/logger.ino:1090`, `1213`, `1355`, `1676`) and `HAS_WIFI`
+  and `TANK_LOW` (`firmware/logger/logger.ino:1095`, `1218`, `1360`, `1681`) and `HAS_WIFI`
   is 0 (`firmware/libraries/PvDaq/src/pv_config.h:58`). The ring holds 4096 lines
-  (`firmware/libraries/PvDaq/src/pv_store_logic.h:44`); after that the oldest segment is given
-  up (`firmware/libraries/PvDaq/src/pv_store_logic.c:134`).
+  (`firmware/libraries/PvDaq/src/pv_store_logic.h:48`); after that the oldest segment is given
+  up (`firmware/libraries/PvDaq/src/pv_store_logic.c:162`).
 - **What happens:** card dead or badly seated, "time not set", a probe off the back sheet, a
   reset loop — all are counted and logged correctly, and none is visible to a person standing
   at the rig. A card that fails on day 2 of an unattended week costs 6 days.
@@ -185,19 +188,23 @@ yet run on hardware: bench check in `firmware/BRINGUP.md` §9).**
 - **The fault:** a failed append still opened a file of the ring, every row opened a new one, and rows wait while one
   exists. **[SIM]** flash appends fail, card out for 2 rows, card back: 598 of 598 following rows lost, card healthy,
   until a reboot.
-- **Now:** a file whose first line was refused is taken back (`firmware/libraries/PvDaq/src/pv_store_logic.c:176`), and
+- **Now:** a file whose first line was refused is taken back (`firmware/libraries/PvDaq/src/pv_store_logic.c:204`), and
   a line that the ring does not take goes to the card at once if the card is up, ahead of the waiting ones
-  (`firmware/libraries/PvDaq/src/pv_log_logic.c:691`, `firmware/libraries/PvDaq/src/pv_store_logic.c:318`).
+  (`firmware/libraries/PvDaq/src/pv_log_logic.c:692`, `firmware/libraries/PvDaq/src/pv_store_logic.c:350`).
 - **Three more faults found on the way, all fixed:** (1) any refused write was taken for "flash full", so it deleted
   the 32 oldest waiting rows; now that needs less than 12 KB free (`PVSTORE_FULL_BYTES`), else only the refused line is
   lost. (2) After a restart the file numbers could jump, and rows behind the gap were given up. (3) A file whose lines
   could not be counted at boot was taken for empty and deleted after its first line: up to 31 waiting rows, and the
   event said "4294967295 given up"; now it is copied up to its real end.
-- **[SIM]** one failure, or one restart of the board, at each of the 777 storage calls of a card outage: one refused
+- **And four smaller ones:** a file of the buffer that could not be removed was copied to the card a second time after a
+  later restart; one failed read of the saved place did the same with the oldest file; a line that the flash refused
+  was given up without one more mount of the card; a press that was stored twice counted twice in the analysis, which
+  moved every later line of that day's log sheet to the wrong press. All fixed.
+- **[SIM]** one failure, or one restart of the board, at each of the 322 storage calls of a card outage: one refused
   line cost up to 30 rows before, now that line only; a restart costs at most the row in the making and doubles none.
-- **[SIM]** random faults of card, flash and supply, 105,886 rows: none lost that the card or the flash could have
-  taken. A row may be on the card twice after a restart while the flash refused writes; `analysis/ingest.py` drops the
-  copy.
+- **[SIM]** random faults of card, one file on it, flash and supply, 1,350,670 rows and 10,787 presses: none lost that the
+  card or the flash could have taken. A line may be on the card twice after a restart while the flash refused writes;
+  the analysis counts it once.
 
 ### M4 — I2C bus hang: recovery unproven, and it takes five sensors at once
 
@@ -229,8 +236,8 @@ yet run on hardware: bench check in `firmware/BRINGUP.md` §9).**
 
 ### M6 — Pump files bypass the buffer (pump builds)
 
-- **Where:** `firmware/logger/logger.ino:854` (`/pump_log.csv`),
-  `firmware/logger/logger.ino:1255` (`/PPYYYYMMDD.csv`) and
+- **Where:** `firmware/logger/logger.ino:859` (`/pump_log.csv`),
+  `firmware/logger/logger.ino:1260` (`/PPYYYYMMDD.csv`) and
   `firmware/logger/logger.ino:500` (`/rom_scan.txt`) write only `if (sd.ok())`.
 - **Cost:** the per-row pump voltage, current, duty and flow of a spray during a card outage
   are gone (the per-event totals in `/ctrl_events.csv` survive). A failed side-file write also
@@ -238,25 +245,37 @@ yet run on hardware: bench check in `firmware/BRINGUP.md` §9).**
   (`docs/paper/13-logger-robustness.md` §5); it matters once the flow-rate tests start.
 - **Fix:** send both files through `pvstore_put()` as two more line kinds.
 
+### M7 — [FIXED] One damaged file on a good card held up all the others
+
+**Status: FIXED on `logger-field-faults` (2026-12-23, PC only; found by a fresh reviewer of the M2 and M3 fixes).**
+
+- **The fault:** when the card refused one file only, the store took the whole card for broken. The line waited in the
+  buffer, and all later rows, events and markers waited behind it: 11.4 h later rows were lost, on a card that worked.
+- **When:** a bad spot under the end of the day file, or a damaged directory entry after a power cut (H1).
+- **Now:** after six refusals in a row the lines of that file go to `/NAME_2.csv`, event `file_bad`
+  (`firmware/libraries/PvDaq/src/pv_store_logic.c:133`). All programs on the PC read both files. Without the buffer it
+  costs five rows. Not tried with a real damaged card.
+
 ---
 
 ## Low
 
 | ID | Where | What | Fix |
 |---|---|---|---|
-| L1 | `firmware/logger/logger.ino:1727` | A row that overruns 10 s makes the next one be skipped: Serial warning only, no event, no status bit | `pvlog_event("overrun", …)` and a counter |
-| L2 | `firmware/libraries/PvDaq/src/pv_ds3231.cpp:57` | **FIXED (`logger-field-faults`).** `T_encl`: RTClib `getTemperature()` does not check its read; a failed read returned **17.00 °C** (the buffer still holds the register address 0x11). This is the column that watches the 70 °C box | done: registers 0x11–0x12 read with the byte count checked; a failed read is an empty field |
+| L1 | `firmware/logger/logger.ino:1732` | A row that overruns 10 s makes the next one be skipped: Serial warning only, no event, no status bit | `pvlog_event("overrun", …)` and a counter |
+| L2 | `firmware/libraries/PvDaq/src/pv_ds3231.cpp:63` | **FIXED (`logger-field-faults`).** `T_encl`: RTClib `getTemperature()` does not check its read; a failed read returned **17.00 °C** (the buffer still holds the register address 0x11). This is the column that watches the 70 °C box | done: registers 0x11–0x12 read with the byte count checked; a failed read is an empty field |
 | L3 | `firmware/logger/logger.ino:361` | `bat_V` has no fail counter and no event: a pump INA226 that drops out leaves an empty column silently | give it a `sens_fail` bit |
 | L4 | `firmware/libraries/PvDaq/src/pv_ds18b20.cpp:51` | A probe that misses the convert command returns its previous value, CRC-valid (the stuck check needs 30 min). A real reading of exactly 85.0 °C is thrown away | accept; note in the paper's uncertainty text |
 | L5 | `firmware/logger/logger.ino:450`, `firmware/libraries/PvDaq/src/pv_ds18b20.cpp:24` | The 60 s unknown-ROM scan re-runs `begin()` + `setResolution(12)`. DallasTemperature 4.0.6 rewrites the scratchpad **and copies it to EEPROM** whenever a probe's config byte is not 0x7F. Genuine probes: no write. A clone that reads back another value: one EEPROM write per probe per minute (1440 a day) | **5-min bench check:** print scratchpad byte 4 of each probe. Then scan with `OneWire::search` only, or `setAutoSaveScratchPad(false)` |
-| L6 | `firmware/libraries/PvDaq/src/pv_log_logic.c:295`, `firmware/logger/logger.ino:795` | Events carry the time they were written (up to 10 s after they happened) and wait in RAM until the next row. **Marker part FIXED (`logger-field-faults`):** a marker after one failed RTC read in the edge search had no UTC; now the last edge that was found still serves | stamp events when queued |
-| L7 | `firmware/logger/logger.ino:1726` | The 10 s grid runs on `millis()`, the label is the RTC's whole second: steps of 9 or 11 s appear, more at 70 °C | start the grid on the RTC second edge |
+| L6 | `firmware/libraries/PvDaq/src/pv_log_logic.c:295`, `firmware/logger/logger.ino:800` | Events carry the time they were written (up to 10 s after they happened) and wait in RAM until the next row. **Marker part FIXED (`logger-field-faults`):** a marker after one failed RTC read in the edge search had no UTC; now the last edge that was found still serves | stamp events when queued |
+| L7 | `firmware/logger/logger.ino:1731` | The 10 s grid runs on `millis()`, the label is the RTC's whole second: steps of 9 or 11 s appear, more at 70 °C | start the grid on the RTC second edge |
 | L8 | `firmware/logger/logger.ino:605`, `firmware/libraries/PvDaq/src/pv_probe_logic.c:36` | **FIXED (`logger-field-faults`).** The probe check's clock switched between Unix time and uptime when the RTC came and went: each switch ran a check at once, so "stuck" was flagged after 2 min instead of 30 **[SIM]** | done: it runs on uptime only |
-| L9 | `firmware/libraries/PvDaq/src/pv_flashring.cpp:18` | **Partly fixed (`logger-field-faults`): a second mount is tried first.** If LittleFS fails to mount it is formatted: buffered rows are erased, and the event says "first use" (`firmware/logger/logger.ino:1614`) | format only a blank partition; honest event text |
+| L9 | `firmware/libraries/PvDaq/src/pv_flashring.cpp:18` | **Partly fixed (`logger-field-faults`): a second mount is tried first.** If LittleFS fails to mount it is formatted: buffered rows are erased, and the event says "first use" (`firmware/logger/logger.ino:1619`) | format only a blank partition; honest event text |
 | L10 | `firmware/libraries/PvDaq/src/pv_sdcard.cpp:14`, `firmware/libraries/PvDaq/src/pv_pyr20.cpp:15`, `firmware/libraries/PvDaq/src/pv_bme280.h:21` | During a long outage every row re-mounts the card twice, re-opens the UART or re-allocates a driver object: heap churn for days. The hourly `health` event (`firmware/logger/logger.ino:742`) is the only monitor | bench: card out for 1 h, read "lowest heap" |
 | L11 | `firmware/logger/logger.ino:151` | Watchdog margin is unmeasured: slowest row ≈ 7 s of sensor time-outs `[EST]` + a failed mount (two attempts) + a failed write. If one fault pushes every row past 30 s the logger restarts for ever and stores nothing | bench: card out **and** SDA held low, read `cycle_ms` |
-| L12 | `firmware/libraries/PvDaq/src/pv_log_logic.c:671` | The result of `pvlog_format_row()` is ignored; on overflow a field is skipped but shorter ones after it are still added (shifted columns). Longest possible row today ≈ 390 of 400 characters (my count, every counter at 10 digits; ≈ 330 in practice), so no risk now, but a new column can cross | check the result; raise `PVLOG_LINE_MAX` |
-| L13 | `firmware/logger/logger.ino:461`, `firmware/logger/logger.ino:1716` | Pump builds: protection and the event clock are not serviced during a failed mount (seconds `[EST]`; known, `firmware/libraries/PvDaq/src/pv_pump.h:11`); a spray can overrun by the length of a blocked row. Wi-Fi build: the ring shrinks to 128 KB, about 1 h (known, `docs/known-issues.md`) | `background()` around the mount; keep Wi-Fi off unless needed |
+| L12 | `firmware/libraries/PvDaq/src/pv_log_logic.c:672` | The result of `pvlog_format_row()` is ignored; on overflow a field is skipped but shorter ones after it are still added (shifted columns). Longest possible row today ≈ 390 of 400 characters (my count, every counter at 10 digits; ≈ 330 in practice), so no risk now, but a new column can cross | check the result; raise `PVLOG_LINE_MAX` |
+| L13 | `firmware/logger/logger.ino:461`, `firmware/logger/logger.ino:1721` | Pump builds: protection and the event clock are not serviced during a failed mount (seconds `[EST]`; known, `firmware/libraries/PvDaq/src/pv_pump.h:11`); a spray can overrun by the length of a blocked row. Wi-Fi build: the ring shrinks to 128 KB, about 1 h (known, `docs/known-issues.md`) | `background()` around the mount; keep Wi-Fi off unless needed |
+| L14 | `firmware/libraries/PvDaq/src/pv_log_logic.c:457`, `firmware/logger/logger.ino:770` | **FIXED (`logger-field-faults`).** A clock chip that stays dead: 24.8 days after its last good read the estimated time of the rows jumped back by 49.7 days, and markers did the same | done: from then on a row has an empty date and time (`uptime_ms` still counts); markers go on counting from the last good second |
 
 Hardware notes that no code can fix: use an industrial / high-endurance card (one synced
 write per row, 8640 a day, hot box); an LIR2032 should not sit at 70 °C on a charging
@@ -268,7 +287,7 @@ RTC board — measure the box (`T_encl`) in the first days and shade or vent it.
 
 - Every wait is bounded: BME280 (own 200 ms / 100 ms limits), Modbus 300 ms, DS18B20 750 ms
   (library line 513), SD driver (500 ms waits, 3 tries per command), RTC edge 1.1 s.
-- `millis()` wrap at 49.7 days: all differences are taken with wrap-around arithmetic.
+- `millis()` wrap at 49.7 days: all differences are taken with wrap-around arithmetic (one gap: L14).
 - No heap in the row path; row text in a fixed buffer.
 - A row is on the card once after a failed write or a power cut; a cut-off line cannot join
   the next row; files written by older firmware stay readable (version block per boot).
@@ -283,8 +302,8 @@ RTC board — measure the box (`T_encl`) in the first days and shade or vent it.
 2. ~~H3: marker edges by interrupt~~ — **done on `logger-field-faults`**.
 3. H4: status LED (needs one pin from `firmware/PINMAP.md`).
 4. H1: decide the supply (supervisor: lamp power, cut-off), then the `bat_V` rule.
-5. ~~M2, M3: store logic~~ — **done on `logger-field-faults`**, with L2, L8 and parts of L6 and L9.
+5. ~~M2, M3, M7: store logic~~ — **done on `logger-field-faults`**, with L2, L8, L14 and parts of L6 and L9.
 6. Bench session: L5, L10, L11 together with `docs/paper/13-logger-robustness.md` §9.
 
-The faults of H3, M2, M3, L2, L6 and L8 are tests now: `tests/test_logger_field_faults.py` runs the real
+The faults of H3, M2, M3, M7, L2, L6, L8 and L14 are tests now: `tests/test_logger_field_faults.py` runs the real
 `logger.ino` on a PC with a fake board (`firmware/tools/pc_board.py`), `tests/test_h2_rtc_clock.py` the clock driver.

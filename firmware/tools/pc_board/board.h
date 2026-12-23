@@ -26,6 +26,8 @@ struct Board {
   double sd_write = 1;           // with sd_ok 1: 1 = writes work, 0 = nothing is written, 2 = half of it,
                                  // 3 = all of it; 0, 2 and 3 report a failed write
   double sd_cut = 0;             // 1 = a power cut in a write leaves half of it on the card, 0 = nothing
+  double sd_bad = 0;             // one file the card takes nothing for: 1 = /events.csv, 2 = /markers.csv,
+                                 // YYYYMMDD = that day file; 0 = none
   double ring_ok = 1;            // 0 = the internal flash does not answer
   double ring_write = 1;         // 0 = it can be read, but takes no writes (removing a file is one)
   double ring_kb = 1408;         // its size; the Wi-Fi build has 128
@@ -48,14 +50,14 @@ struct Board {
         {"ledc_ok", &ledc_ok}, {"sd_ok", &sd_ok}, {"float_pin", &float_pin}, {"alarm", &alarm},
         {"nvs_ok", &nvs_ok}, {"nvs_write_ok", &nvs_write_ok}, {"reset_reason", &reset_reason},
         {"sd_ms", &sd_ms}, {"seed", &seed}, {"pyr_ok", &pyr_ok}, {"env_ok", &env_ok},
-        {"sd_write", &sd_write}, {"sd_cut", &sd_cut}, {"ring_write", &ring_write},
+        {"sd_write", &sd_write}, {"sd_cut", &sd_cut}, {"sd_bad", &sd_bad}, {"ring_write", &ring_write},
         {"ring_ok", &ring_ok}, {"ring_kb", &ring_kb},
         {"button", &button}, {"button_irq", &button_irq}, {"wave", &wave}};
     for (auto &t : T) {
       if (name != t.n) continue;
       const bool edge = t.p == &button && button != v;
       *t.p = v;
-      if (edge && button_isr && button_irq) button_isr();
+      if (edge && button_isr && button_irq && (button_both || v)) button_isr();
       return true;
     }
     return false;
@@ -75,7 +77,8 @@ struct Board {
   uint32_t duty = 0;             // counts on the pump pin now
   double pulses = 0;             // flow pulses since boot
   void (*watch)() = nullptr;     // called whenever time passes (main.cpp)
-  void (*button_isr)() = nullptr;  // attachInterrupt(GPIO27, ..., CHANGE)
+  void (*button_isr)() = nullptr;  // attachInterrupt(GPIO27, ...)
+  bool button_both = true;       // CHANGE; false = FALLING (the pin goes to 0 when the button is pressed)
 
   // ---- time ----
   // Every look at the clock and every driver call takes a little time, so a wait ends, and the

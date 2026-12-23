@@ -31,7 +31,7 @@ inline int digitalPinToInterrupt(int pin) { return pin; }
 inline void noInterrupts() {}
 inline void interrupts() {}
 inline void attachInterrupt(int pin, void (*isr)(), int mode) {
-  if (pin == 27 && mode == CHANGE) board.button_isr = isr;
+  if (pin == 27) board.button_isr = isr, board.button_both = mode == CHANGE;
 }
 
 inline bool ledcAttachChannel(int, uint32_t, uint8_t, uint8_t) { return board.ledc_ok != 0; }

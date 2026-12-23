@@ -51,7 +51,10 @@ SYN = "SYNTHETIC"
 
 def read_events(folder):
     path = pathlib.Path(folder) / "ctrl_events.csv"
-    e = pd.read_csv(path, dtype=str, keep_default_na=False)
+    files = [f for f in ingest.card_files(path) if f.stat().st_size] or [path]
+    e = pd.concat([pd.read_csv(f, dtype=str, keep_default_na=False) for f in files], ignore_index=True)
+    # a line that is there twice (copied to the card again after a restart): the last one is whole
+    e = e.drop_duplicates(["date", "time", "event_id"], keep="last").reset_index(drop=True)
     e["t0"] = pd.to_datetime(e["date"] + " " + e["time"], utc=True)
     for c in ("duty_pct", "score", "G", "bat_V", "sprayed_s", "litres", "pump_Wh",
               "pump_J", "mean_pump_I"):

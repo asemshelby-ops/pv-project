@@ -19,6 +19,10 @@
  *     the older lines: out of order, but kept;
  *   - an outage of the card ends with the first line that reaches it, not with a mount (a
  *     card can mount and still refuse every write): one sd_lost and one sd_back each;
+ *   - one damaged file does not hold up the others: when the card refuses a line for
+ *     /NAME.csv PVSTORE_FILE_TRIES times in a row, the line goes to /NAME_2.csv, and so do
+ *     the next ones for that file (event file_bad). If that is refused too it is the card,
+ *     not the file, and /NAME.csv is tried again. The PC programs read both files;
  *   - the card is never formatted. Only the internal flash is, by its driver, if it
  *     holds no LittleFS at all (first boot).
  *
@@ -56,6 +60,7 @@ extern "C" {
  * for the next rows. */
 #define PVSTORE_FLUSH_MAX 64       /* records copied to the card per row, at the most */
 #define PVSTORE_FLUSH_BUDGET_MS 1000
+#define PVSTORE_FILE_TRIES 6       /* refusals of a file in a row before /NAME_2.csv is tried (1 min) */
 #define PVSTORE_NOTICES 6
 #define PVSTORE_NOTICE_MAX 112
 
@@ -97,6 +102,9 @@ typedef struct {
   uint8_t full_noted, lost_noted;  /* "ring_full" / "ring_error" were reported this outage */
   uint8_t read_errors;             /* flash reads of the oldest record that failed in a row */
   char seen[PVK_COUNT][PVSTORE_PATH_MAX];  /* file of each kind written since boot */
+  char bad[PVK_COUNT][PVSTORE_PATH_MAX];   /* file of each kind that goes on in /NAME_2.csv */
+  uint8_t refused[PVK_COUNT];              /* lines of each kind the card refused in a row */
+  uint8_t cut[PVK_COUNT];                  /* the last one was refused: the file may end in a part of it */
   uint32_t told;                   /* `dropped` as the newest row on the card has it */
   uint32_t first_seq, last_seq, next_seq, segments;
   uint32_t first_off, first_done;  /* oldest waiting record: byte offset, records before it */
