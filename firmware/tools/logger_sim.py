@@ -448,7 +448,7 @@ class Rig:
 
     def fs_remove(self, _, seq):
         self.ms += self.flash_ms
-        return int(self.flash.pop(seq, None) is not None)
+        return int(self.flash_ok and self.flash.pop(seq, None) is not None)
 
     def fs_save(self, _, text):
         self.ms += self.flash_ms

@@ -27,7 +27,7 @@ struct Board {
                                  // 3 = all of it; 0, 2 and 3 report a failed write
   double sd_cut = 0;             // 1 = a power cut in a write leaves half of it on the card, 0 = nothing
   double sd_bad = 0;             // one file the card takes nothing for: 1 = /events.csv, 2 = /markers.csv,
-                                 // YYYYMMDD = that day file; 0 = none
+                                 // 3 = the pump's /PPYYYYMMDD.csv, YYYYMMDD = that day file; 0 = none
   double ring_ok = 1;            // 0 = the internal flash does not answer
   double ring_write = 1;         // 0 = it can be read, but takes no writes (removing a file is one)
   double ring_kb = 1408;         // its size; the Wi-Fi build has 128

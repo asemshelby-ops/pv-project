@@ -366,7 +366,8 @@ The DS3231 counts whole seconds, so the logger notes `millis()` at the moment th
 changes (after the first sample, then every 60 s) and times each press from that edge.
 Accuracy is a few ms `[EST]`: check it against the external logger. A press before the
 first edge is found, or with the RTC missing since the start, writes `,,millis,…`. If the RTC fails
-later, the last edge that was found still serves. 40 ms debounce; a press counts from 50 ms on. **Hold each press
+later, the last edge that was found still serves; the time of a press then drifts like that of the rows
+(`TIME_ESTIMATED`), about 1–2 s a day `[EST]`. 40 ms debounce; a press counts from 50 ms on. **Hold each press
 about 0.2 s**, and wait for the `# marker` line: it says what the logger understood.
 
 **Bench check, 5 minutes (firmware since 2026-12-22, checked on a PC only).** The logger used to miss

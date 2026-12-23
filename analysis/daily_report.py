@@ -381,9 +381,13 @@ def sensor_checks(day, g_clear=None):
         status = CHECK
         notes.append("fault rows: " + ", ".join(f"{k} {v}" for k, v in faults.items()))
     dropped = day["ring_dropped"].dropna()
-    if len(dropped) and int(dropped.max()) > 0:
+    restarted = day["uptime_ms"].astype("float64").diff() < 0
+    rise = dropped.diff().fillna(dropped)
+    # the count starts again at 0 when the buffer is empty, and after a restart from the last saved one
+    lost = int(rise.where(rise >= 0, dropped.where(~restarted, 0)).sum())
+    if lost:
         status = BAD
-        notes.append(f"{int(dropped.max())} rows lost (SD card out, buffer full)")
+        notes.append(f"{lost} rows lost (SD card out, buffer full)")
     waiting = day["ring_rows"].dropna()
     if len(waiting) and int(waiting.iloc[-1]) > 0:
         status = _worst(status, CHECK)
@@ -392,7 +396,7 @@ def sensor_checks(day, g_clear=None):
     if len(cyc) and int(cyc.max()) > CYCLE_CHECK_MS:
         status = _worst(status, CHECK)
         notes.append(f"slowest row {int(cyc.max())} ms")
-    restarts = int((day["uptime_ms"].astype("float64").diff() < 0).sum())
+    restarts = int(restarted.sum())
     if restarts:
         status = _worst(status, CHECK)
         notes.append(f"{restarts} restart(s)")

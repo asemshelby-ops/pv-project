@@ -71,8 +71,10 @@ H3, M2, M3, M7, L2, L8 and L14 on `logger-field-faults`; nothing run on the boar
 - A very quick press of the marker button can be missed, or 3 presses can come out as 2, while the internal flash
   erases a block: the interrupt waits then. Only while the card is away, in the minutes after it is back, or at an
   hourly save. Hold each press about 0.2 s and look at the code on Serial. To be tried on the bench (BRINGUP §9).
-- A line can be on the card twice after a restart while the internal flash refused writes. `analysis/ingest.py` (rows
-  and presses) and `control/analyze.py` (control events) count it once.
+- A line can be on the card twice when two things fail together: the internal flash refuses writes, and the board
+  restarts or the card says "failed" for a line that it stored. The programs on the PC count it once.
+- An internal flash that does not start is not tried again until the next restart: until then there is no buffer (event
+  `ring_error`).
 - A damaged file on the card (its lines then go to `/NAME_2.csv`, event `file_bad`) was tried on a PC only. A card that
   says "written" and stores nothing is not noticed: the logger does not read back what it wrote.
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).

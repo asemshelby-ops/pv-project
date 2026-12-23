@@ -190,7 +190,8 @@ def _marker_time_ms(date, clock):
 
 
 def _store_marker(conn, line, source, note=None):
-    """One /markers.csv line (date,time,millis[,code,meaning]). Returns True if it was a marker."""
+    """One /markers.csv line (date,time,millis[,code,meaning]). Returns True if it was a marker.
+    A press that is there twice (after a restart, or cut off): the longest line is whole."""
     f = [x.strip() for x in line.split(",")]
     try:
         if len(f) < 3:
@@ -200,6 +201,10 @@ def _store_marker(conn, line, source, note=None):
         return False
     if note is None and len(f) >= 5 and f[4]:
         note = f[4]
+    for old in conn.execute("SELECT id, millis, note FROM markers WHERE t_utc_ms = ?", (t_ms,)).fetchall():
+        if len(f"{old['millis']}{old['note'] or ''}") >= len(f"{millis}{note or ''}"):
+            return True
+        conn.execute("DELETE FROM markers WHERE id = ?", (old["id"],))
     conn.execute("INSERT OR IGNORE INTO markers (t_utc_ms, millis, note, source) "
                  "VALUES (?, ?, ?, ?)", (t_ms, millis, note, source))
     return True

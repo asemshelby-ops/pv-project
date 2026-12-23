@@ -80,6 +80,20 @@ def test_each_injected_fault_is_flagged_on_its_own_line_and_nothing_else(tables)
         assert checks[name]["status"] == dr.OK, name
 
 
+def test_the_rows_lost_in_every_outage_of_the_day_are_counted(tables):
+    """ring_dropped rises while the buffer gives rows up and starts again at 0 when the card has taken the rest."""
+    df = tables[tables["date"] == CLEAN].reset_index(drop=True)
+    df["ring_dropped"] = 0
+    df.loc[0:1, "ring_dropped"] = 10                         # lost before the first row of the day
+    df.loc[100:104, "ring_dropped"] = [33, 66, 66, 99, 99]
+    df.loc[2000:2003, "ring_dropped"] = [1, 1, 2, 2]
+    df.loc[2004:2006, "ring_dropped"] = [1, 1, 5]
+    df.loc[2004:, "uptime_ms"] -= df.loc[2004, "uptime_ms"] - 5000       # a restart: it goes on from the count that was saved
+    df.loc[3000:3001, "ring_dropped"] = [7, 1]
+    check = by_name(dr.build_summary(df, CLEAN)[0])["Logger health"]
+    assert check["status"] == dr.BAD and f"{10 + 99 + 2 + 4 + 7 + 1} rows lost (SD card out, buffer full)" in check["note"]
+
+
 def test_the_day_that_is_still_running_is_judged_up_to_now(tables):
     now = pd.Timestamp(f"{CLEAN} 12:00:00")
     _, day = dr.pick_day(tables, CLEAN)

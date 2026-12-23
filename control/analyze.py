@@ -52,10 +52,15 @@ SYN = "SYNTHETIC"
 def read_events(folder):
     path = pathlib.Path(folder) / "ctrl_events.csv"
     files = [f for f in ingest.card_files(path) if f.stat().st_size] or [path]
-    e = pd.concat([pd.read_csv(f, dtype=str, keep_default_na=False) for f in files], ignore_index=True)
-    # a line that is there twice (copied to the card again after a restart): the last one is whole
-    e = e.drop_duplicates(["date", "time", "event_id"], keep="last").reset_index(drop=True)
-    e["t0"] = pd.to_datetime(e["date"] + " " + e["time"], utc=True)
+    e = pd.concat([pd.read_csv(f, dtype=str, keep_default_na=False) for f in files], ignore_index=True).fillna("")
+    length = e.map(len).sum(axis=1)
+    e["t0"] = pd.to_datetime(e["date"] + " " + e["time"], utc=True, errors="coerce", format="%Y-%m-%d %H:%M:%S")
+    # A line cut off in its time says nothing, nor one cut off in its uptime that has no time (the clock was dead).
+    clock = e["t0"].notna() & (e["time"].str.len() == 8)
+    e = e[clock | (e["origin"] != "")]
+    # a line that is there twice (after a restart the logger may copy it to the card again): the longest is whole
+    key = [e["event_id"], e["date"], e["time"].where(clock, e["uptime_ms"])]
+    e = e.loc[length.groupby(key).idxmax().sort_values()].reset_index(drop=True)
     for c in ("duty_pct", "score", "G", "bat_V", "sprayed_s", "litres", "pump_Wh",
               "pump_J", "mean_pump_I"):
         if c in e.columns:

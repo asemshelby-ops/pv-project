@@ -1,13 +1,15 @@
 """Tests of the paper pipeline (analysis/): ingestion of logger files, spike labelling,
 the detectors under the 10 Nov definition, scoring, gamma and the logger comparison.
 All data is synthetic and written to real files first (analysis/fake_logger.py)."""
+import shutil
+
 import numpy as np
 import pandas as pd
 import pytest
 
 import config
-from analysis import (detection, events, fake_logger, gamma, ingest, metrics, pipeline, report,
-                      validate)
+from analysis import (detection, events, fake_logger, gamma, ingest, metrics, pipeline, powerbi,
+                      report, validate)
 from data import synth
 from detect import gbt, stream
 from detect.cusum_inc import CusumIncDetector
@@ -70,6 +72,24 @@ def test_markers_join_and_windows(rig):
         minutes=10 + config.CLEANING_EXCLUDE_MIN, milliseconds=137)
     _, problems = ingest.join_logsheets(m, out / "no_such_folder")
     assert len(problems) == len(dates) and "no log sheet" in problems[0]
+
+
+@pytest.mark.parametrize("program", [pipeline, powerbi])
+def test_the_presses_can_all_be_in_the_second_file(rig, tmp_path, monkeypatch, program):
+    """The logger goes on in /markers_2.csv when the card refuses every line for /markers.csv."""
+    card = shutil.copytree(rig[0], tmp_path / "card")
+    (card / "markers.csv").rename(card / "markers_2.csv")
+
+    class Labelling(Exception):
+        """Its argument: the windows that the program leaves out."""
+
+    def label(frame, excluded, tests):
+        raise Labelling(excluded)
+
+    monkeypatch.setattr(events, "label", label)
+    with pytest.raises(Labelling) as got:
+        program.run(card, tmp_path / "out", log=lambda *a: None)
+    assert (got.value.args[0]["reason"] == "cleaning").sum() == len(rig[3])
 
 
 def test_find_rises_on_a_known_step():

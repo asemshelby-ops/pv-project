@@ -14,7 +14,12 @@
  *   - a write that was cut off leaves a fragment without a line end: the next write
  *     starts on a fresh line, so the fragment cannot join a good row;
  *   - ring full: the OLDEST segment (32 records) is given up, and counted. A flash that
- *     refuses a line for another reason costs that line at most, never the waiting ones;
+ *     refuses a line for another reason costs that line at most, never the waiting ones, and
+ *     one that answers nothing for a while costs nothing that waits: a segment is given up
+ *     only if the flash can remove it or save the place behind it, and a segment that cannot
+ *     be read only if the flash can read another file;
+ *   - a segment that is done with but cannot be removed is removed at a later row: it takes
+ *     room, and after a restart it could be copied to the card once more;
  *   - a line the ring does not take goes to the card at once if the card is up, ahead of
  *     the older lines: out of order, but kept;
  *   - an outage of the card ends with the first line that reaches it, not with a mount (a
@@ -98,7 +103,8 @@ typedef struct {
   uint8_t head_suspect;            /* the next card write may repeat a line already there */
   uint8_t ring_ok;                 /* the flash is usable */
   uint8_t last_torn;               /* the newest segment ends in a fragment: start another */
-  uint8_t place_old;               /* the last save of the place failed: tried again at the next segment */
+  uint8_t place_old;               /* the last save of the place failed: tried again at every row */
+  uint8_t stale;                   /* files that are done with could not be removed: likewise */
   uint8_t full_noted, lost_noted;  /* "ring_full" / "ring_error" were reported this outage */
   uint8_t read_errors;             /* flash reads of the oldest record that failed in a row */
   char seen[PVK_COUNT][PVSTORE_PATH_MAX];  /* file of each kind written since boot */

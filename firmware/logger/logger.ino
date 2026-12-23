@@ -494,10 +494,16 @@ void romColumn(const uint8_t *rom, char *out, size_t size) {
     if (memcmp(T_ROM[k], rom, 8) == 0) snprintf(out, size, "T%d", k + 1);
 }
 
+// One line for a side file, not a row. If the write fails while the card is there, only this file is damaged:
+// the rows must not find the card in error.
+void sideLine(const char *file, const char *line, const char *header) {
+  if (sd.ok() && !sd.appendLine(file, line, header)) sd.read();
+}
+
 // One line of the boot ROM scan: to Serial as a '#' message and to /rom_scan.txt.
 void scanLine(const char *line) {
   Serial.printf("# %s\n", line);
-  if (sd.ok()) sd.appendLine("/rom_scan.txt", line);
+  sideLine("/rom_scan.txt", line, nullptr);
 }
 
 // Every DS18B20 on the bus: index in the bus search, ROM, CRC, clone screening and the CSV
@@ -852,7 +858,7 @@ void eventLog(const char *file, const char *tag, const char *text) {
   }
   Serial.printf("# %s: %s\n", tag, line);
   protectPump();
-  if (sd.ok()) sd.appendLine(file, line, "date,time,uptime_ms,event");  // side file, not a row
+  sideLine(file, line, "date,time,uptime_ms,event");
   protectPump();
 }
 
@@ -1257,7 +1263,7 @@ void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms) {
   addField(row, have_flow ? flow.litresPerMin : NAN, 3);
   Serial.printf("# pump row: %s\n", row.c_str());
   protectPump();
-  if (sd.ok()) sd.appendLine(pp_file, row.c_str(), PUMP_HEADER);  // side file, not a row
+  sideLine(pp_file, row.c_str(), PUMP_HEADER);
   protectPump();
 }
 

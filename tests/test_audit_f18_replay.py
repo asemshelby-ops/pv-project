@@ -83,6 +83,12 @@ def test_replay_defaults_to_paper_demo_seed5_and_loads_paper_test_days(tmp_path)
     tf = loaded["test_frame"]
     assert len(tf) > 0 and (tf["date"] == test_day).all()
 
+    # the button presses of the run, all in the second file (the card refused the first)
+    assert loaded["excluded"] is None
+    fake_logger.write_markers({d: [("06:10:00", "cleaning start", ""), ("06:20:00", "cleaning end", "")] for d in dates}, raw)
+    (raw / "markers.csv").rename(raw / "markers_2.csv")
+    assert len(replay.load_paper_run(run_dir)["excluded"]) == len(dates)
+
     n = len(tf)
     p = np.full(n, 0.1)
     p[:59] = np.nan

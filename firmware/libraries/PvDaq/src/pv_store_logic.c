@@ -158,10 +158,30 @@ static uint32_t left_in_first(pvstore_t *S) {
   return n > S->first_done ? n - S->first_done : 0;  /* a file nobody could count has n = 0 */
 }
 
-/* Gives up the oldest segment: what was still waiting in it is counted as dropped. */
-static void drop_oldest(pvstore_t *S, const pvstore_io_t *io) {
+/* Removes the files that are done with but could not be removed then, a few per row. They take
+ * room, and after a restart they could be copied to the card again. */
+static void remove_stale(pvstore_t *S, const pvstore_io_t *io) {
+  uint32_t lo, hi;
+  for (int k = 0; k < 4 && S->stale; k++) {
+    const int have = io->fs_range(io->ctx, &lo, &hi);
+    if (have == 0 || (have > 0 && S->segments && lo >= S->first_seq)) S->stale = 0;
+    else if (have < 0 || !io->fs_remove(io->ctx, lo)) return;
+  }
+}
+
+static void remove_seg(pvstore_t *S, const pvstore_io_t *io, uint32_t seq) {
+  if (!io->fs_remove(io->ctx, seq)) S->stale = 1;
+}
+
+/* Gives up the oldest segment: what was still waiting in it is counted as dropped. 0 = not
+ * done: the flash takes no change now, not even the place, so this would make no room. */
+static int drop_oldest(pvstore_t *S, const pvstore_io_t *io) {
   const uint32_t left = left_in_first(S);
-  io->fs_remove(io->ctx, S->first_seq);
+  if (!io->fs_remove(io->ctx, S->first_seq)) {
+    save_state(S, io);
+    if (S->place_old) return 0;
+    S->stale = 1;
+  }
   S->dropped += left;
   S->n_dropped += left;
   S->waiting -= left;
@@ -175,6 +195,7 @@ static void drop_oldest(pvstore_t *S, const pvstore_io_t *io) {
     S->full_noted = 1;
   }
   save_state(S, io);
+  return 1;
 }
 
 /* The record in S->rec goes to the end of the ring: 1 = it is on the flash. */
@@ -187,12 +208,11 @@ static int ring_append(pvstore_t *S, const pvstore_io_t *io, int n) {
     *seg(S, S->last_seq) = 0;
     save_state(S, io);
   } else if (*seg(S, S->last_seq) >= PVSTORE_SEG_RECORDS || S->last_torn) {
-    if (S->segments >= PVSTORE_MAX_SEGMENTS) drop_oldest(S, io);  /* ring full */
+    if (S->segments >= PVSTORE_MAX_SEGMENTS && !drop_oldest(S, io)) return 0;  /* ring full */
     S->last_seq = S->next_seq++;
     S->segments++;
     S->last_torn = 0;
     *seg(S, S->last_seq) = 0;
-    if (S->place_old) save_state(S, io);
   }
   if (io->fs_append(io->ctx, S->last_seq, S->rec, n)) {
     (*seg(S, S->last_seq))++;
@@ -219,8 +239,8 @@ int pvstore_buffer(pvstore_t *S, const pvstore_io_t *io, int kind, const char *p
   if (ring_append(S, io, n)) return 1;
   left = io->fs_free(io->ctx);
   if (S->segments < 2 || left < 0 || left >= PVSTORE_FULL_BYTES) return 0;
-  drop_oldest(S, io);  /* the flash is full before the ring is: make room, once */
-  return ring_append(S, io, n);
+  /* the flash is full before the ring is: make room, once */
+  return drop_oldest(S, io) && ring_append(S, io, n);
 }
 
 void pvstore_lost(pvstore_t *S, const pvstore_io_t *io) {
@@ -241,7 +261,7 @@ static void finish_first(pvstore_t *S, const pvstore_io_t *io) {
     S->n_dropped += left;
     S->waiting -= left;
   }
-  io->fs_remove(io->ctx, S->first_seq);
+  remove_seg(S, io, S->first_seq);
   *seg(S, S->first_seq) = 0;
   S->first_seq++;
   S->first_off = S->first_done = 0;
@@ -254,7 +274,8 @@ static int flush_one(pvstore_t *S, const pvstore_io_t *io) {
   char *rec = S->rec, *eol, *p1, *p2, *p3;
   int kind = -1, key_len, len;
   const int n = io->fs_read(io->ctx, S->first_seq, S->first_off, rec, PVSTORE_REC_MAX);
-  if (n < 0 && ++S->read_errors < 3) return 0;  /* flash read failed: again at the next row */
+  /* again at the next row; the file is to blame only if the flash can read another one */
+  if (n < 0 && (++S->read_errors < 3 || io->fs_load(io->ctx, S->work, 47) < 0)) return 0;
   S->read_errors = 0;
   eol = n > 0 ? memchr(rec, '\n', (size_t)n) : NULL;
   if (!eol) {  /* end of the segment, a fragment, or unreadable three times: it is done */
@@ -314,6 +335,8 @@ void pvstore_service(pvstore_t *S, const pvstore_io_t *io) {
   int over = S->dropped && S->told == S->dropped;  /* lines were lost, and a row on the card says so */
   S->mount_used = 0;
   S->chunk_n = S->chunk_ms = 0;
+  if (S->place_old) save_state(S, io);
+  remove_stale(S, io);
   if (!S->sd_up) mount(S, io);  /* the card is tried again at every row */
   if (!S->sd_up) return;
   if (S->segments) {
@@ -324,10 +347,7 @@ void pvstore_service(pvstore_t *S, const pvstore_io_t *io) {
     over = 1;
   }
   if (S->segments == 0 && over) {  /* the ring is empty again */
-    uint32_t lo, hi;
     char text[96];
-    /* a segment that could not be removed would be copied again after some later restart */
-    for (int k = 0; k < 4 && io->fs_range(io->ctx, &lo, &hi) > 0; k++) io->fs_remove(io->ctx, lo);
     snprintf(text, sizeof(text), "%lu lines copied from the buffer to the card in order; %lu given up",
              (unsigned long)S->flushed_run, (unsigned long)S->dropped);
     notice(S, "ring_flushed", text);
@@ -391,8 +411,8 @@ void pvstore_begin(pvstore_t *S, const pvstore_io_t *io) {
     if (st_first > hi + 1) st_first = st_off = st_dropped = 0;  /* not about these segments */
     S->dropped = (uint32_t)st_dropped;
     /* segments before the saved place are already on the card: their removal was cut short */
-    while (lo < st_first && lo <= hi) io->fs_remove(io->ctx, lo++);
-    while (lo <= hi && hi - lo + 1 > PVSTORE_MAX_SEGMENTS) io->fs_remove(io->ctx, lo++);
+    while (lo < st_first && lo <= hi) remove_seg(S, io, lo++);
+    while (lo <= hi && hi - lo + 1 > PVSTORE_MAX_SEGMENTS) remove_seg(S, io, lo++);
     if (lo <= hi) {
       S->first_seq = lo;
       S->last_seq = hi;

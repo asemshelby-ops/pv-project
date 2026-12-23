@@ -201,16 +201,20 @@ inline std::string pcRead(const std::string &p) {
   return std::string(std::istreambuf_iterator<char>(f), {});
 }
 
+// Like pv_sdcard.cpp, nothing works after a failed write until begin() or read() says the card is fine again;
+// read() only looks whether one was mounted.
 class PvSdCard : public FakeDevice {
  public:
-  bool begin() override { return answer(board.sd_ok); }
-  bool read() override { return answer(board.sd_ok); }
+  bool begin() override { return mounted_ = answer(board.sd_ok); }
+  bool read() override { return answer(mounted_); }
   const char *name() const override { return "microSD"; }
   bool appendBytes(const char *path, const char *data, size_t n) {
-    if (board.sd_bad && path == (board.sd_bad == 1   ? std::string("/events.csv")
-                                 : board.sd_bad == 2 ? std::string("/markers.csv")
-                                                     : "/" + std::to_string((long)board.sd_bad) + ".csv"))
-      return answer(0);
+    if (!ok()) return false;
+    const std::string bad = board.sd_bad == 1   ? "/events.csv"
+                            : board.sd_bad == 2 ? "/markers.csv"
+                            : board.sd_bad == 3 ? "/PP"
+                                                : "/" + std::to_string((long)board.sd_bad) + ".csv";
+    if (board.sd_bad && !strncmp(path, bad.c_str(), bad.size())) return answer(0);
     size_t done = 0;  // bytes of this write that are on the card
     const auto put = [&](size_t to) {
       const size_t from = done;
@@ -232,14 +236,17 @@ class PvSdCard : public FakeDevice {
     t += std::string(line) + "\r\n";
     return appendBytes(path, t.data(), t.size());
   }
-  int32_t fileSize(const char *path) { return board.sd_ok ? pcSize(pcPath("sd", path)) : -2; }
+  int32_t fileSize(const char *path) { return !ok() ? -2 : board.sd_ok ? pcSize(pcPath("sd", path)) : -1; }
   int tail(const char *path, char *buf, size_t n) {
-    if (!board.sd_ok) return -1;
+    if (!ok() || !board.sd_ok) return -1;
     const std::string t = pcRead(pcPath("sd", path));
     const size_t k = t.size() < n ? t.size() : n;
     memcpy(buf, t.data() + t.size() - k, k);
     return (int)k;
   }
+
+ private:
+  bool mounted_ = false;
 };
 
 // Blocks of 4096 bytes, like LittleFS, which refuses a line when no block is left to copy one into.

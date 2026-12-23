@@ -10,6 +10,7 @@ import re
 
 import pytest
 
+from data.schema import STATUS_BITS
 from firmware.tools import pc_board
 
 pytestmark = pytest.mark.skipif(pc_board.find_gxx() is None, reason="no g++")
@@ -230,6 +231,16 @@ def test_the_longest_texts_arrive_whole(boot, tmp_path):
         logged = event + text.replace(",", ";")              # the event log is a CSV file
         assert [t for t in log.said(logged) if t.endswith(logged)], log.said(event)
         assert [t for t in log.said(text) if t.startswith(line) and t.endswith(text)], log.said(line)
+
+
+def test_a_damaged_pump_file_does_not_disturb_the_rows(boot, tmp_path):
+    """The card takes nothing more for /PPYYYYMMDD.csv, written after each row while the pump runs. Every next row used
+    to find the card in error, was marked as stored at the second try, and told one more outage."""
+    boot("pump", "type CTRL MANUAL", "type PUMP RESET", "run 1000", "type PUMP 60", "run 60000", "set sd_bad 3", "run 600000")
+    pump, rows = ([t.split(",") for t in (tmp_path / f"sd/{name}20261219.csv").read_text().splitlines() if t.startswith("2026")]
+                  for name in ("PP", ""))
+    assert 5 < len(pump) < 9 and len(rows) > 60 and {int(r[20]) >> STATUS_BITS["SD_RETRY"] & 1 for r in rows} == {0}
+    assert "sd_lost" not in (tmp_path / "sd/events.csv").read_text()
 
 
 # ---- a mode that a boot refuses is gone -----------------------------------------------------------------

@@ -378,13 +378,14 @@ def read_markers(path):
     (table, number of presses that had no RTC time). `marker` numbers the presses of each LOCAL day
     from 1, as the log sheet does, so a press counts once even if it is there twice (after a restart
     the logger may copy a waiting line to the card again) and a line cut off before its millis is none."""
-    lines = [line.replace("\x00", "").strip().split(",") for f in card_files(path) or [pathlib.Path(path)]
+    lines = [line.replace("\x00", "").strip() for f in card_files(path) or [pathlib.Path(path)]
              for line in f.read_text(encoding="utf-8", errors="replace").splitlines()]
-    m = pd.DataFrame([(c + ["", ""])[:5] for c in lines if len(c) >= 3 and c[2].isdigit()], dtype=str,
+    cells = [line.split(",") for line in sorted(lines, key=len)]      # of a press that is there twice the longest is whole
+    m = pd.DataFrame([(c + ["", ""])[:5] for c in cells if len(c) >= 3 and c[2].isdigit()], dtype=str,
                      columns=["date", "time", "millis", "code", "meaning"]).drop_duplicates()
     t = pd.to_datetime(m["date"] + " " + m["time"], utc=True, errors="coerce", format="ISO8601")
     no_time = int(t.isna().sum())
-    m = m.assign(t_utc=t)[t.notna()].drop_duplicates("t_utc", keep="last")     # the last: it is whole
+    m = m.assign(t_utc=t)[t.notna()].drop_duplicates("t_utc", keep="last")
     m = m.sort_values("t_utc").reset_index(drop=True)
     local = m["t_utc"].dt.tz_convert(config.TZ)
     m["t_local"] = local.dt.tz_localize(None)

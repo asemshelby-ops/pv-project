@@ -8,6 +8,7 @@ import concurrent.futures
 import ctypes
 import datetime
 import functools
+import itertools
 import math
 import os
 import random
@@ -97,15 +98,35 @@ def test_a_full_flash_gives_up_the_oldest_rows_only(run, fault):
     assert "ring_error" not in [e for e, _ in events]
 
 
-@pytest.mark.parametrize("fault", ["ring_write", "ring_ok"])
-def test_a_flash_that_refuses_a_line_costs_that_line_only(run, fault):
-    """The card is out, 100 rows wait, and for 25 s the flash takes nothing or does not answer. Each
-    refusal used to delete the 32 oldest waiting rows, as if the flash were full."""
-    rows, card, events = run("run 60000", "set sd_ok 0", "run 1000000", f"set {fault} 0", "run 25000",
-                             f"set {fault} 1", "run 600000", "set sd_ok 1", "run 600000")
+@pytest.mark.parametrize("ring_kb, waiting", [(1408, 100), (128, 405)])
+@pytest.mark.parametrize("fault", ["ring_write", "ring_ok", "ring_kb"])
+def test_a_flash_that_refuses_a_line_costs_that_line_only(run, fault, ring_kb, waiting):
+    """The card is out, rows wait (405 of them nearly fill the flash of the Wi-Fi build), and for 25 s the flash takes
+    nothing, does not answer, or refuses a line and cannot tell its size. Each refusal used to give up the 32 oldest
+    waiting rows, as if room were needed."""
+    start, well = 60000 + waiting * 10000, ring_kb if fault == "ring_kb" else 1
+    rows, card, events = run(f"set ring_kb {ring_kb}", "run 60000", "set sd_ok 0", f"run {start - 60000}", f"set {fault} 0",
+                             "run 25000", f"set {fault} {well}", "run 100000", "set sd_ok 1", "run 600000")
     lost = [r for r in rows if r not in card]
-    assert 2 <= len(lost) <= 3 and all(1060000 <= uptime <= 1087000 for _, _, uptime in lost)
+    assert 2 <= len(lost) <= 3 and all(start <= uptime <= start + 27000 for _, _, uptime in lost)
     assert [r for r in rows if r not in lost] == card and len(lost) <= given_up(events) <= len(lost) + 2
+
+
+@pytest.mark.parametrize("quiet", [20, 40, 300])
+def test_a_flash_that_does_not_answer_for_a_while_costs_nothing(run, quiet):
+    """100 rows wait and the card is back. After three rows the oldest file used to be given up as unreadable, then
+    the next one, although they could be read a little later."""
+    rows, card, events = run("run 60000", "set sd_ok 0", "run 1000000", "set ring_ok 0", "set sd_ok 1",
+                             f"run {quiet}000", "set ring_ok 1", "run 600000")
+    assert sorted(card) == rows and given_up(events) == 0
+
+
+def test_files_that_could_not_be_removed_leave_the_room_later(run):
+    """The rows are copied to the card, but the flash, nearly full, takes no change in that time. The files stayed for
+    good, and in the next outage there was no room for a single row."""
+    rows, card, events = run("set ring_kb 128", "run 60000", "set sd_ok 0", "run 4000000", "set ring_write 0", "set sd_ok 1",
+                             "run 600000", "set ring_write 1", "run 60000", "set sd_ok 0", "run 1000000", "set sd_ok 1", "run 600000")
+    assert sorted(card) == rows and given_up(events) == 0
 
 
 def test_a_new_row_passes_the_waiting_ones_when_the_flash_takes_nothing(run, tmp_path):
@@ -142,6 +163,21 @@ def test_old_files_that_the_saved_place_is_far_past(saves_fail_at_boot):
     boots[2].run(300)
     times = [r["time"] for r in boots[2].data_rows("/20261125.csv")]
     assert times == [r["time"] for b in boots for r in b.rows]
+
+
+def test_a_copied_file_that_a_restart_finds_goes_when_it_can():
+    """Two of three files are on the card already, but at the restart the flash takes no change."""
+    rig = logger_sim.Rig()
+    rig.card_in = False
+    logger_sim.Sim(rig).run(70)
+    rig.flash_state, remove = b"3 0 0", rig.fs_remove
+    rig.reboot()
+    rig.fs_remove = lambda ctx, seq: 0
+    sim = logger_sim.Sim(rig)
+    rig.fs_remove = remove
+    sim.sio = rig.store_io()
+    sim.run(1)
+    assert sorted(rig.flash) == [3, 4]
 
 
 def test_a_buffer_file_with_a_bad_place_is_copied_as_far_as_it_can_be_read():
@@ -405,26 +441,30 @@ def test_the_second_file_is_left_when_it_is_refused_too():
 
 
 # ---- lines that are there twice after a restart ---------------------------------------------------------------
-def test_a_buffer_file_that_could_not_be_removed_is_not_copied_again():
-    """One removal fails at the end of an outage. A second outage uses higher numbers, so after a restart the
-    file left over looked like one that nobody had copied, and its rows and markers went to the card again."""
+@pytest.mark.parametrize("quiet", [0, 1, 6])
+def test_a_buffer_file_that_could_not_be_removed_is_not_copied_again(quiet):
+    """At the end of an outage the flash takes no change for some rows, so copied files stay and the saved place is
+    old. After a restart they looked like files that nobody had copied, and their rows went to the card again."""
     rig = logger_sim.Rig()
     boots = [logger_sim.Sim(rig)]
-    remove, fail = rig.fs_remove, [True]
-    rig.fs_remove = lambda ctx, seq: 0 if fail and fail.pop() else remove(ctx, seq)
+    boots[0].run(3)
+    rig.card_in = False
+    with_presses(boots[0], 300)
+    rig.card_in = True
+    changes = rig.fs_remove, rig.fs_save, rig.fs_append
+    rig.fs_remove = rig.fs_save = rig.fs_append = lambda *call: 0
     boots[0].sio = rig.store_io()
-    for _ in range(2):                                       # two outages of 40 rows
-        boots[0].run(3)
-        rig.card_in = False
-        with_presses(boots[0], 40)
-        rig.card_in = True
-        boots[0].run(5)
-    assert not fail and not rig.flash
+    boots[0].run(20)
+    assert not boots[0].store("waiting") and len(rig.flash) == 12
+    rig.fs_remove, rig.fs_save, rig.fs_append = changes
+    boots[0].sio = rig.store_io()
+    boots[0].run(quiet)
     rig.reboot()
     boots.append(logger_sim.Sim(rig))
-    boots[1].run(5)
+    boots[1].run(20)
     times = [r["time"] for r in boots[1].data_rows("/20261125.csv")]
-    assert times == [r["time"] for b in boots for r in b.rows]
+    assert not rig.flash and sorted(set(times)) == [r["time"] for b in boots for r in b.rows]
+    assert len(times) == len(set(times)) or not quiet
 
 
 def test_the_saved_place_is_read_twice():
@@ -444,15 +484,16 @@ def test_the_saved_place_is_read_twice():
     assert copied > 5 and times == [r["time"] for b in boots for r in b.rows]
 
 
-def test_a_marker_that_is_there_twice_counts_once(tmp_path):
+@pytest.mark.parametrize("half, whole", [("markers", "markers_2"), ("markers_2", "markers")])
+def test_a_marker_that_is_there_twice_counts_once(tmp_path, half, whole):
     """The log sheet belongs to the presses by their number, so one marker too many moves every later line of that
-    day to the wrong press."""
+    day to the wrong press. Of a half line and a whole one the whole one counts, whichever file it is in."""
     lines = ["date,time,millis,code,meaning", "2026-11-25,06:00:00.100,500,3,shade_cloth_on",
              "2026-11-25,06:10:00.100,600500,4,shade_cloth_off", "2026-11-25,06:10:00.100,600500,4,shade_cloth_off",
              "2026-11-25,07:00:00.1", "2026-11-25,07:00:00.100,3600", "2026-11-25,07:00:00.100,3600500,1,panel_cleaned",
              ",,77,1,panel_cleaned", ",,77,1,panel_cleaned"]
-    (tmp_path / "markers.csv").write_text("\r\n".join(lines[:6]))
-    (tmp_path / "markers_2.csv").write_text("\r\n".join(lines[:1] + lines[5:]) + "\r\n")
+    (tmp_path / f"{half}.csv").write_text("\r\n".join(lines[:6]) + "\r\n" + lines[6][:-4] + "\r\n")
+    (tmp_path / f"{whole}.csv").write_text("\r\n".join(lines[:1] + lines[5:]) + "\r\n")
     (tmp_path / "logsheets").mkdir()
     (tmp_path / "logsheets/2026-11-25.csv").write_text("marker,local_time,event,notes\n1,09:00,mesh on,\n"
                                                        "2,09:10,mesh off,\n3,10:00,cleaning start,\n")
@@ -461,14 +502,29 @@ def test_a_marker_that_is_there_twice_counts_once(tmp_path):
     assert no_time == 1 and not problems
     assert list(zip(joined["meaning"], joined["event"])) == [
         ("shade_cloth_on", "mesh on"), ("shade_cloth_off", "mesh off"), ("panel_cleaned", "cleaning start")]
+    conn = historian.connect(":memory:")
+    scada_ingest.FolderIngest(conn, tmp_path).poll(wall=0)
+    assert [tuple(r) for r in conn.execute("SELECT millis, note FROM markers WHERE t_utc_ms IS NOT NULL ORDER BY t_utc_ms")] == [
+        (500, "shade_cloth_on"), (600500, "shade_cloth_off"), (3600500, "panel_cleaned")]
+    conn.close()
 
 
-def test_a_control_event_that_is_there_twice_counts_once(tmp_path):
-    head, *lines = "date,time,event_id,duty_pct", "2026-11-25,09:00:00,1,60", "2026-11-25,09:20:00,,", "2026-11-25,09:40:00,2,0"
-    (tmp_path / "ctrl_events.csv").write_text("\n".join([head, lines[0], lines[0], lines[1], lines[2][:-2]]) + "\n")
-    (tmp_path / "ctrl_events_2.csv").write_text("\n".join([head, *lines[1:]]) + "\n")
-    e = analyze.read_events(tmp_path)
-    assert list(e["event_id"]) == ["1", "", "2"] and list(e["duty_pct"])[::2] == [60, 0]
+@pytest.mark.parametrize("half, whole", [("ctrl_events", "ctrl_events_2"), ("ctrl_events_2", "ctrl_events")])
+def test_a_control_event_that_is_there_twice_counts_once(tmp_path, half, whole):
+    """A line can also end anywhere, or have no time: an alarm that was skipped because the clock was dead."""
+    head = clib.events_header()
+    first, skipped, last = (",".join(f + ["1"] * (head.count(",") + 1 - len(f))) for f in (
+        ["1", "2026-11-25", "09:00:00", "1000", "natural", "1", "60"], ["", "2026-11-25", "09:20:00", "1201000", "natural", ""],
+        ["12", "2026-11-25", "09:40:00", "2401000", "natural", "1", "50"]))
+    no_clock = [",,,77000,natural,,,,,,0.9,,,,,,,,,no_time,,", ",,,99000,natural,,,,,,0.9,,,,,,,,,no_time,,"]
+    (tmp_path / f"{whole}.csv").write_text("\n".join([head, skipped, last, *no_clock]) + "\n")
+    for n in range(1, len(last)):
+        (tmp_path / f"{half}.csv").write_text("\n".join([head, first, first, skipped, no_clock[0], no_clock[1][:n], last[:n]]) + "\n")
+        e = analyze.read_events(tmp_path)
+        started = e[e["event_id"] != ""]
+        assert sorted(zip(started["event_id"], started["duty_pct"])) == [("1", 60), ("12", 50)], n
+        assert sorted(e.loc[e["event_id"] == "", "uptime_ms"]) == ["1201000", "77000", "99000"], n
+        assert started["t0"].notna().all() and set(started["mean_pump_I"]) == {1}, n
 
 
 # ---- lines that nothing takes ---------------------------------------------------------------------------------
@@ -523,10 +579,10 @@ def test_a_press_is_kept_when_the_card_comes_back_after_the_last_row():
     assert lost > 3 and [int(r["ring_dropped"]) for r in sim.data_rows("/20261125.csv")] == [lost, 0]
 
 
-@pytest.mark.parametrize("rows_, free, lost", [(70, 12288, 1), (70, 12287, 32), (10, 100, 1)])
+@pytest.mark.parametrize("rows_, free, lost", [(70, 12288, 1), (70, 12287, 32), (10, 100, 1), (70, -1, 1)])
 def test_when_the_flash_counts_as_full(rows_, free, lost):
-    """Fewer than three blocks free: the oldest file makes room, unless it is the only one. With more, a refused
-    line is only itself lost."""
+    """Fewer than three blocks free: the oldest file makes room, unless it is the only one. With more, or if the flash
+    does not say, a refused line is only itself lost."""
     sim = logger_sim.Sim()
     sim.rig.card_in = False
     sim.run(rows_)
@@ -535,6 +591,38 @@ def test_when_the_flash_counts_as_full(rows_, free, lost):
     sim.sio = sim.rig.store_io()
     sim.run(1)
     assert sim.store("n_dropped") == lost and [r["_where"] for r in sim.rows].count("LOST") == (lost == 1)
+
+
+def test_a_file_that_cannot_be_removed_does_not_stop_the_buffer():
+    """The flash is full and works, but its oldest file stays. Its rows are given up, the next file makes room, and it
+    goes as soon as it can be removed, while the card is still away."""
+    sim = logger_sim.Sim()
+    rig, remove = sim.rig, sim.rig.fs_remove
+    rig.card_in = False
+    sim.run(200)
+    rig.flash_capacity, stays = sum(map(len, rig.flash.values())), min(rig.flash)
+    rig.fs_remove = lambda ctx, seq: 0 if seq == stays else remove(ctx, seq)
+    sim.sio = rig.store_io()
+    sim.run(40)
+    assert [r["_where"] for r in sim.rows].count("LOST") == 1 and sim.store("waiting") > 130 and stays in rig.flash
+    rig.fs_remove = remove
+    sim.sio = rig.store_io()
+    sim.run(1)
+    assert sim.store("waiting") > 130 and stays not in rig.flash
+
+
+def test_a_full_buffer_on_a_silent_flash_still_knows_what_waits():
+    """All 128 files are in use and the flash does not answer for three rows."""
+    rig = logger_sim.Rig()
+    rig.card_in, rig.convert_ms = False, 0                   # 0: only to make the rows run fast
+    sim = logger_sim.Sim(rig, scan_every=10 ** 6)
+    sim.run(4110)
+    rig.flash_ok = False
+    sim.run(3)
+    rig.flash_ok = True
+    sim.run(1)
+    assert sim.store("segments") == len(rig.flash) == 128
+    assert sim.store("waiting") == sum(f.count(b"\n") for f in rig.flash.values())
 
 
 @pytest.mark.parametrize("refusals, stuck", [(150, False), (3, True)])
@@ -766,14 +854,16 @@ def storage_day(exe, folder, seed, hours=12):
     """Some boots with random faults of the card, one of its files, and the flash, each ended by a power cut or a
     reset, with a press of the button now and then. Returns (rows, presses, what broke the rules)."""
     r = random.Random(seed)
-    board, now, left, all_rows, broken = pc_board.Board(exe, folder), T0 + r.randrange(86400), hours * HOUR, [], []
-    others, cuts = [], []                                    # lines for the marker and the event file; ends of the boots
-    while left > 0 or not all_rows or all_rows[-1][2]:       # the last boot is a healthy half hour
-        length = min(left, math.exp(r.uniform(6, 10.6))) if left > 60 else 1800
+    board, now, left, lines, broken, cuts = pc_board.Board(exe, folder), T0 + r.randrange(86400), hours * HOUR, [], [], []
+    ring_kb, room = r.choice([(1408, 4000), (128, 350)])     # the lines that the flash holds at least
+    faulty = True
+    while left > 0 or faulty:                                # the last boot is a healthy half hour
+        faulty = left > 60
+        length = min(left, math.exp(r.uniform(6, 10.6))) if faulty else 1800
         bad = collections.defaultdict(list)
         commands = [f"set utc0 {now}", "set wave 1", f"set seed {seed + 1}", f"set sd_cut {r.randint(0, 1)}",
-                    f"set reset_reason {r.choice([1, 6, 9])}", f"set sd_ms {r.choice([5, 20, 80])}"]
-        for name in ("sd_ok", "sd_write", "sd_bad", "ring_write") if left > 60 else ():
+                    f"set reset_reason {r.choice([1, 6, 9])}", f"set sd_ms {r.choice([5, 20, 80])}", f"set ring_kb {ring_kb}"]
+        for name in ("sd_ok", "sd_write", "sd_bad", "ring_write", "ring_ok") if faulty else ():
             t = math.exp(r.uniform(1.6, 10))
             while t < length:
                 back = t + math.exp(r.uniform(0, 9.3))
@@ -788,14 +878,24 @@ def storage_day(exe, folder, seed, hours=12):
             t += r.uniform(5, 2000)
         log = board.power_on(*commands, f"lose {length * 1000:.0f}", f"run {length * 1000 + 60000:.0f}")
         for ms, who, t in log:                               # a row is printed when it is stored
-            both = all(any(a <= ms / 1000 <= b for a, b in bad[x]) for x in ("sd", "ri"))
-            for f in rows([t]) if who == "|" else ():
-                all_rows.append((f, both, left > 60))
+            sd, ring = (any(a <= ms / 1000 <= b for a, b in bad[x]) for x in ("sd", "ri"))
             if who == "|" and t.startswith(("# marker (", "# event: ")):     # these are printed just before
-                others.append((t.split(": ", 1)[1], both or ms / 1000 > length - 5))
+                lines.append((t.split(": ", 1)[1], None, sd and ring or ms / 1000 > length - 5, sd, ring, len(cuts)))
+            for f in rows([t]) if who == "|" else ():
+                lines.append((key(f), f, sd and ring, sd, ring, len(cuts)))
         cuts.append(now + length)
-        left -= length if left > 60 else 60
+        left -= length if faulty else 60
         now += log[-1][0] // 1000 + r.randrange(1, 600)
+
+    def pushed_out(k):
+        """Did so many newer lines come, before ten good minutes in all, that the flash was full?"""
+        left, good = room, 0
+        for (*_, was_bad, boot), (*_, sd, ring, next_boot) in itertools.pairwise(lines[k:]):
+            left -= 33 if was_bad or boot != next_boot else 1                # the next line starts a new file
+            good += not (sd or ring)
+            if left < 0 or good == 60:
+                break
+        return left < 0
     card = collections.defaultdict(set)
     for f in on_card(folder):                                # a second copy may say that it was stored in another way
         card[key(f)].add(",".join(x for k, x in enumerate(f) if k not in STORAGE))
@@ -804,11 +904,11 @@ def storage_day(exe, folder, seed, hours=12):
             off = (float(f[column]) - shift) / scale - 60 * minute - second
             if abs((off + 1800) % 3600 - 1800) > 4:
                 broken.append(f"not its value: {key(f)}")
-    broken += [f"lost: {key(f)}" for f, may_be, _ in all_rows if key(f) not in card and not may_be]
     there = {t for p in (folder / "sd").glob("[em]*.csv") for t in p.read_text(errors="replace").splitlines()}
-    broken += [f"lost: {t}" for t, may_be in others if t not in there and not may_be]
+    broken += [f"lost: {line}" for k, (line, _, may_be, *_) in enumerate(lines)
+               if line not in card and line not in there and not may_be and not pushed_out(k)]
     broken += [f"twice, not the same: {k}" for k, texts in card.items() if len(texts) > 1]
-    broken += [f"never made: {k}" for k in card.keys() - {key(f) for f, _, _ in all_rows} if not any(
+    broken += [f"never made: {k}" for k in card.keys() - {line[0] for line in lines} if not any(
         abs(datetime.datetime.fromisoformat(f"{k[0]} {k[1]}+00:00").timestamp() - t) < 4 for t in cuts)]   # not yet printed
     # and the analysis counts each line once
     df = ingest.read_logger(folder / "sd")
@@ -816,9 +916,10 @@ def storage_day(exe, folder, seed, hours=12):
         broken.append("rows in the analysis")
     whole = {t[:23] for t in there if t.count(",") == 4 and t.endswith(",panel_cleaned") and ",marker_code," not in t}
     counted = [f"{t:%Y-%m-%d,%H:%M:%S.%f}"[:23] for t in ingest.read_markers(folder / "sd/markers.csv")[0]["t_utc"]]
-    if len(set(counted)) < len(counted) or not whole <= set(counted) <= {t[:23] for t, _ in others}:
+    pressed = {line[0][:23] for line in lines if line[1] is None}
+    if len(set(counted)) < len(counted) or not whole <= set(counted) <= pressed:
         broken.append("presses in the analysis")             # one of which only the first part was written counts too
-    return len(all_rows), len(whole), broken
+    return sum(line[1] is not None for line in lines), len(whole), broken
 
 
 @pytest.mark.filterwarnings("ignore:.*not complete rows")    # half lines of refused writes

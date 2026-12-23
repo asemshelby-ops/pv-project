@@ -17,11 +17,16 @@ Short log, newest first. One short entry per finished job. Older details live in
 - `T_encl` said 17.00 °C when its read failed, now nothing. A good back sensor was called "stuck" 2 min after the clock
   chip came and went, now not before 30 min. 24.8 days after a clock chip died the dates jumped back by 49.7 days; now
   such a row has no date.
-- On the PC a press or a control event that is on the card twice counts once.
-- Checks: one failure, or one restart, at each of 322 storage calls of an outage; 300 random days with all storage
-  faults mixed (1,350,670 rows, 10,787 presses), nothing lost that card or flash could take; 138,252 rows with failing
-  sensors and clock, no wrong value; 86 deliberately broken versions, all
-  noticed by the tests.
+- On the PC a press or a control event that is on the card twice counts once, and of a half line and a whole one the
+  whole one.
+- Two reviewers who had not seen the work found 20 things in all, fixed or written down. The worst of the second round:
+  an internal flash that answered nothing for 30 s cost 32 waiting rows that were still there, now none. Tests of such
+  spells showed one more: buffer files that could not be deleted stayed for good and took the room of the next outage.
+  Also: a damaged `/PP*.csv` looked like a card outage; the SCADA replay of a day in two files left presses out; the daily
+  report gave the rows lost in the longest outage only, now those of all. Nobody has reviewed these last fixes.
+- Checks: one failure, or one restart, at each of 321 storage calls of an outage; 300 random days with all storage
+  faults mixed (1,350,683 rows, 9,260 presses), nothing lost that card or flash could take; 138,252 rows with
+  failing sensors and clock, no wrong value; 116 deliberately broken versions, all noticed by the tests.
 - `pv_config.h` and the columns of the row file are unchanged. Not run on a board: BRINGUP §9 has a 5-minute check of
   the button. What is left is in docs/known-issues.md.
 

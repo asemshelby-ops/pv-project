@@ -54,7 +54,8 @@ def load(source):
                 t = None if t is None else t + 10
             if t is not None:
                 events.append((float(t), name, line))
-    first, last = events[0][0], events[-1][0]     # markers outside the replayed rows are left out
+    times = [e[0] for e in events]                # not in order: a day can be in two files
+    first, last = min(times), max(times)          # markers outside the replayed rows are left out
     for name in ("markers.csv", "markers_2.csv"):
         if not (source / name).exists() or not (source / name).stat().st_size:
             continue

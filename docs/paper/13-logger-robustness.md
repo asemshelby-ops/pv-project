@@ -212,25 +212,32 @@ first 20 fields (date … `uptime_ms`), which do not change between attempts. Wh
 changes between `/NAME.csv` and `/NAME_2.csv`, the end of the other one is read too. In the same
 read a file that ends in a fragment (a write cut off by a power loss or refused halfway) is
 noticed, and the next line starts on a fresh line. Two faults at once can still put a line there
-twice: the flash refusing to save the place **and** a restart during the copy. The analysis
-counts it once: `analysis/ingest.py` drops rows with a repeated time and presses with a repeated
-time and `millis`, `control/analyze.py` control events with the same date, time and number.
+twice: the flash refusing to save the place **and** a restart during the copy; or a card that
+stores a line but answers "failed" **and** a flash that refuses the next line, which then goes to
+the card first. The PC programs count it once: `analysis/ingest.py` rows and presses with a repeated
+time, `control/analyze.py` control events with the same date, time and number, the SCADA historian
+presses with a repeated time. Of a half line and a whole one the whole one counts, whichever of the
+two files it is in.
 
 **The ring.** Segment files `/ring/NNNNNNNN.seg` of 32 lines each, written by appending
 only (LittleFS appends cheaply but rewrites a file to change its middle), plus
 `/ring/state.txt` with the place of the oldest line not yet on the card. Everything is on
 flash: lines survive a watchdog reset and a power cut, and the next boot goes on
 (`ring_found`). A file whose lines cannot be counted at that boot is copied as far as it can be
-read (`ring_error`). A file that cannot be read at three rows in a row is given up and counted; if
-nobody knows how many lines it had, it counts as a full one (32). When the ring is empty again,
-a segment that could not be removed before is removed, or a later boot would copy it once more.
+read (`ring_error`). A file that cannot be read at three rows in a row, while the flash can read
+another one, is given up and counted; if nobody knows how many lines it had, it counts as a full one
+(32). A file that is copied but cannot be removed is removed at a later row: it takes room, and a
+later boot could copy it once more.
 
 **Full.** Capacity 128 segments = 4096 lines ≈ 11 h of rows, or less if the 1.4 MB
 partition fills first. When full, the **oldest segment (32 lines) is given up** to make
 room for the newest, and counted: column `ring_dropped`, event `ring_full` (once per
 outage), and the total in `ring_flushed` when the card is back. Sampling never stops.
 Only a flash with less than 12 KB free counts as full (`PVSTORE_FULL_BYTES`). A line that is
-refused for another reason is lost alone; the waiting ones stay (since 2026-12-22).
+refused for another reason is lost alone; the waiting ones stay (since 2026-12-22). They also stay
+when the flash answers nothing at all for a while, full or not: a file is given up only if it can be
+removed or the place behind it can be saved, because otherwise it would make no room (since
+2026-12-23).
 Copying a full ring back goes in **chunks, one per row** (follow-up of 2026-11-21): at
 most 64 lines and 1 s per row, the row's mount attempt included, and a line is started
 only if the time used so far plus the slowest line of this chunk still fits in the 1 s.
@@ -259,7 +266,8 @@ thing that is formatted, once, is the **internal** flash partition if it holds n
 
 Not buffered: `/rom_scan.txt`, and the pump files `/pump_log.csv` and `/PP*.csv` (only with
 `ENABLE_PUMP 1` or `HAS_FLOW 1`, bench and spray tests). They are written with the checked
-writes, but straight to the card. (The load's sweep files went with the PWM load, 2026-11-21.)
+writes, but straight to the card; a damaged one costs its own lines and does not count as an outage of
+the card. (The load's sweep files went with the PWM load, 2026-11-21.)
 
 ## 6. Watchdog and reset reason
 

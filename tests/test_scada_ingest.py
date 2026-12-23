@@ -9,7 +9,7 @@ from analysis import fake_logger
 from analysis import ingest as offline
 from data import synth
 from data.schema import STATUS_BITS
-from scada import historian, model
+from scada import historian, model, notify, replay
 from scada.ingest import FolderIngest, RowParser, SerialIngest
 
 BIT = {name: 1 << bit for name, bit in STATUS_BITS.items()}
@@ -283,6 +283,32 @@ def test_markers_file_with_and_without_time(tmp_path, conn):
     day = calendar.timegm((2026, 11, 15, 0, 0, 0)) * 1000
     assert rows == [(day + (3 * 60 + 10) * 60000 + 137, 160137), (None, 220411),
                     (day + ((7 * 60 + 15) * 60 + 30) * 1000 + 411, 280822)]
+
+
+def test_the_replay_of_a_day_in_two_files_has_every_press(days, tmp_path):
+    """The logger writes from 09:00 to 10:00 UTC to the second file: the card refused the first. Then it starts again."""
+    fake_logger.write_logger_files(days, tmp_path)
+    f = sorted(tmp_path.glob("2*.csv"))[0]
+    lines = f.read_text().splitlines()
+    second = [x for x in lines[HEAD:] if "09:00:00" <= x.split(",")[1] < "10:00:00"]
+    f.write_text("\n".join(x for x in lines if x not in second) + "\n")
+    f.with_name(f"{f.stem}_2.csv").write_text("\n".join(lines[:HEAD] + second) + "\n")
+    for other in sorted(tmp_path.glob("2*.csv"))[2:]:
+        other.unlink()
+    day = second[0].split(",")[0]
+    head, *presses = "date,time,millis,code,meaning", *(f"{day},{t}.500,{k},1,panel_cleaned" for k, t in enumerate(
+        ("03:30:00", "09:30:00", "14:30:00", "23:30:00")))
+    (tmp_path / "markers.csv").write_text("\n".join([head, presses[0]]) + "\n")
+    (tmp_path / "markers_2.csv").write_text("\n".join([head, *presses[1:]]) + "\n")
+    lines, headers = replay.load(tmp_path)
+    assert [x for _, name, x in lines if name.startswith("markers")] == presses[:3]     # 23:30: after the last row
+    assert sum(name[0] == "2" for _, name, _ in lines) == days["date"].value_counts().iloc[0] and len(headers) == 4
+
+
+def test_the_daily_message_tells_of_a_damaged_file(conn):
+    historian.insert_event(conn, {"t_utc": 1000, "uptime_ms": 5000, "event": "file_bad", "source": "events.csv", "ingested_wall": 1000,
+                                  "detail": "/markers.csv refused every line: they go to /markers_2.csv now"})
+    assert notify.sd_lines(conn, 2000)[1] == "SD events in the last 24 h: file_bad 1"
 
 
 # --- serial ---------------------------------------------------------------------------------------
