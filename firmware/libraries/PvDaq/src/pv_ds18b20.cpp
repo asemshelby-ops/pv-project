@@ -22,6 +22,9 @@ bool PvDs18b20::begin() {
   }
   if (count == 0) return setStatus(PvStatus::NotFound, "no sensor (pull-up 4.7 kOhm fitted?)");
   dt_.setResolution(12);           // 0.0625 degC steps, 750 ms conversion (Maxim datasheet)
+  // Kept in the probes' EEPROM at the first start only: the logger comes here every minute, and a
+  // clone that always answers with another resolution would be written each time.
+  dt_.setAutoSaveScratchPad(false);
   dt_.setWaitForConversion(true);
   return setStatus(PvStatus::Ok);
 }

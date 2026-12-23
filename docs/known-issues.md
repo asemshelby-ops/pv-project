@@ -90,7 +90,8 @@ H3, M2, M3, M7, M8, M9, L2, L8, L9 and L14 on `logger-field-faults`; nothing run
 - A finished buffer file that the internal flash can never delete is copied to the card again after every restart. The
   programs on the PC count its rows once.
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
-- M1, M4–M6, L1, L3–L7 and L10–L13: see the report.
+- A chip that holds the I2C bus for good (M4) needs its supply switched off and on; no firmware can free it.
+- M1, M5, M6, L1, L3, L4, L6, L7 and L10–L13: see the report.
 - Pump, all with `ENABLE_PUMP 1` (default 0). A stop survives every reset since `pump-trip-latch` (checked with the
   real logger program on a PC, `tests/test_logger_on_pc.py`; not run on a board). What is left:
   - A crash or watchdog reset may leave the pump on until `setup()`, after a hang of up to 30 s (read in the ESP-IDF

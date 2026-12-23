@@ -27,6 +27,10 @@ Short log, newest first. One short entry per finished job. Older details live in
   lost 21 % of the rows without telling it, the first version of this branch (`f02cf97`) 15 %. Now 0.01 % on the same days;
   at most 0.5 % on others, in a flash that had to be formatted. What is given up otherwise is told (`ring_dropped`), except
   when card **and** flash are dead at a restart.
+- A cloned back sensor that never shows 12 bit had its EEPROM written every minute (L5); now once per start.
+- Three points that were open for want of a board, read in the sources or tried on the PC: the ESP32's own I2C driver frees
+  a hung bus (M4), no memory is lost in a long outage (L10), the slowest storage step of a row takes 4.3 s of the
+  30 s of the watchdog (L11).
 - Instructions: how to see in two rows that the logger is fine (docs/paper/05 §2a), what to copy and when a card may be
   cleared, and a check to do **before** a laptop is plugged in while the 5 V converter runs (BRINGUP, "Before logging").
 - Checks: 300 random days of 12 h with all storage faults mixed (1,350,659 rows, 9,223 presses), nothing lost that card

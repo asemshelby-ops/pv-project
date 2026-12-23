@@ -584,8 +584,10 @@ void resetDetectors() {
 
 // ---- one sample ---------------------------------------------------------------------------
 // RTC, BME280 and PaHub share the main I2C bus. If all three are silent for several rows
-// the bus itself may be stuck (a chip holding SDA low after a glitch): start the I2C
-// driver again. [ASSUMPTION] that this frees such a bus; to be tried on the board.
+// the bus itself may be stuck: start the I2C driver again. A chip that was cut off in the
+// middle of an answer is freed by the driver at the next transfer (ESP-IDF 5.5.4 clocks it
+// out; read in its source, not seen on the board). One that holds SDA or SCL for good needs
+// its supply switched off (docs/LOGGER_FIELD_AUDIT.md, M4).
 void watchI2C(uint32_t sens_fail) {
   static uint8_t dead_rows = 0;
   const uint32_t all = (1u << PV_SENSOR_RTC) | (1u << PV_SENSOR_ENV) | (1u << PV_SENSOR_HUB);

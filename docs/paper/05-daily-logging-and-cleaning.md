@@ -66,7 +66,7 @@ day after it up to the next logged cleaning (§9).
 |---|---|---|
 | 1st (`sens_fail`) | what failed at **this** row | `4096` = the card. Any other number = a sensor: see which place below grows |
 | 2nd to 8th | rows without back sensor T1 … T5, T6, T7 | grows from row to row: that sensor fails now, look at its plug and cable. Stays the same: it failed earlier and is fine now; write it on the sheet |
-| 9th to 13th | the same for air sensor, clock, hub, current sensor, PYR20 | the same |
+| 9th to 13th | the same for air sensor, clock, hub, current sensor, PYR20 | the same. The first three grow together: one of them blocks the wires they share. Switch the logger off (§5, a USB cable out too), wait 10 seconds, switch it on |
 | 14th | rows that the card did not take | the same |
 | 15th (`ring_rows`) | rows that wait inside the logger because the card is out or refuses | push the card in. The number must go down. There is room for about 10 hours |
 | 16th (`ring_dropped`) | rows that are lost | write the number on the sheet and tell the team the same day |
