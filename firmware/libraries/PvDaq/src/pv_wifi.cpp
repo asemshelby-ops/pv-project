@@ -25,7 +25,8 @@ bool g_started = false;
 WebServer g_server(WIFI_HTTP_PORT);
 bool g_server_started = false;
 bool g_ota_running = false;
-uint32_t g_next_connect_ms = 0;
+bool g_connect_failed = false;
+uint32_t g_connect_failed_ms = 0;
 
 void handleRoot() {
   wifi_status_t snap;
@@ -62,11 +63,12 @@ void handleStatusJson() {
   g_server.send(200, "application/json", buf);
 }
 
+// true = done with this message: Telegram has it, or it can never be sent. false = try it again later.
 bool sendTelegramMessage(const char *msg) {
   if (!g_creds.tg_token || !g_creds.tg_token[0] || !g_creds.tg_chat_id || !g_creds.tg_chat_id[0])
-    return false;
+    return true;
   char escaped[TG_MSG_MAX * 2];
-  if (!wifi_json_escape(msg, escaped, sizeof(escaped))) return false;
+  if (!wifi_json_escape(msg, escaped, sizeof(escaped))) return true;
   char url[192];
   snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/sendMessage", g_creds.tg_token);
   String payload = String("{\"chat_id\":\"") + g_creds.tg_chat_id +
@@ -83,7 +85,7 @@ bool sendTelegramMessage(const char *msg) {
   http.addHeader("Content-Type", "application/json");
   const int code = http.POST(payload);
   http.end();
-  return code >= 200 && code < 300;
+  return code >= 200 && code < 500 && code != 429;  // an answer about this message; 429 = too many, later
 }
 
 void updateOtaGate() {
@@ -115,8 +117,7 @@ void updateOtaGate() {
 void ensureWifiConnected() {
   if (WiFi.status() == WL_CONNECTED) return;
   if (!g_creds.ssid || !g_creds.ssid[0]) return;
-  const uint32_t now = millis();
-  if ((int32_t)(now - g_next_connect_ms) < 0) return;
+  if (g_connect_failed && millis() - g_connect_failed_ms < WIFI_RETRY_BACKOFF_MS) return;
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);
@@ -125,9 +126,10 @@ void ensureWifiConnected() {
   while (WiFi.status() != WL_CONNECTED && (millis() - start) < WIFI_CONNECT_TIMEOUT_MS) {
     vTaskDelay(pdMS_TO_TICKS(100));
   }
-  if (WiFi.status() != WL_CONNECTED) {
+  g_connect_failed = WiFi.status() != WL_CONNECTED;
+  if (g_connect_failed) {
     WiFi.disconnect(true);
-    g_next_connect_ms = millis() + WIFI_RETRY_BACKOFF_MS;
+    g_connect_failed_ms = millis();
   }
 }
 
@@ -146,12 +148,19 @@ void wifiTask(void *) {
       g_server.handleClient();
       updateOtaGate();
 
-      char msg[TG_MSG_MAX];
-      bool has_msg = false;
-      portENTER_CRITICAL(&g_mux);
-      has_msg = tg_queue_pop(&g_tgq, msg, sizeof(msg)) != 0;
-      portEXIT_CRITICAL(&g_mux);
-      if (has_msg) sendTelegramMessage(msg);
+      static char msg[TG_MSG_MAX] = "";  // out of the queue, and kept here until it is sent
+      static bool failed = false;
+      static uint32_t failed_ms = 0;
+      if (!msg[0]) {
+        portENTER_CRITICAL(&g_mux);
+        tg_queue_pop(&g_tgq, msg, sizeof(msg));
+        portEXIT_CRITICAL(&g_mux);
+      }
+      if (msg[0] && !(failed && millis() - failed_ms < WIFI_RETRY_BACKOFF_MS)) {
+        failed = !sendTelegramMessage(msg);
+        failed_ms = millis();
+        if (!failed) msg[0] = 0;
+      }
     } else if (g_ota_running) {
       ArduinoOTA.end();
       g_ota_running = false;
@@ -164,8 +173,7 @@ void wifiTask(void *) {
 
 void pvWifiBegin(const PvWifiCreds &creds) {
   if (g_started) return;
-  g_creds = creds;
-  tg_queue_init(&g_tgq);
+  g_creds = creds;  // the queue can hold messages from setup() already
   g_status.t_mod_c = NAN;
   g_status.irradiance_wm2 = NAN;
   g_status.bat_v = NAN;

@@ -38,6 +38,10 @@ Short log, newest first. One short entry per finished job. Older details live in
   press in their order. Lines in another order gave wrong excluded periods and no message: the program now tells when a
   time on the sheet is more than 3 min from its press (`SHEET_TIME_TOL_MIN`, [ASSUMPTION]). Files of several cards can
   be in one folder (`_2` to `_9`).
+- Wi-Fi build (`HAS_WIFI 1`, not in use yet): a message to the phone that did not get through was lost, and so was always
+  the one that `setup()` had, "the pump stays stopped". It is kept and tried again now. After 25 days of Wi-Fi the
+  logger would not have connected again for up to 25 days once the network went. `tests/test_wifi_task.py` runs the
+  real `pv_wifi.cpp` on the PC.
 - Checks: 300 random days of 12 h with all storage faults mixed (1,350,659 rows, 9,223 presses), nothing lost that card
   or flash could take; every storage call of 16 typical outages failing once in every way (20,004 runs of a checker that
   a reviewer wrote), no line lost without being counted; one refused operation at each of 700 places of the internal
