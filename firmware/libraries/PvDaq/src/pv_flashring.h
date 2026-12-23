@@ -2,7 +2,7 @@
 // 4 MB layout calls "spiffs": 1.4 MB), used by the logger for ONE thing: the ring buffer
 // that holds rows while the microSD card is away (pv_store_logic.c decides what goes in
 // and out; this file only reads and writes the segment files it asks for).
-// Files: /ring/NNNNNNNN.seg (segment number, 8 digits) and /state.txt.
+// Files: /ring/NNNNNNNN.seg (segment number, 8 digits) and /state/state.txt.
 // Like the card driver, it uses the C file functions so that a failed write is seen.
 #pragma once
 #include <LittleFS.h>
@@ -10,10 +10,11 @@
 
 class PvFlashRing : public PvDevice {
  public:
-  // Mounts the partition. If it holds no LittleFS (first boot, or an old SPIFFS image) it
-  // is formatted ONCE, and `formatted` says so; so it is if it holds one that could not be
-  // mounted MOUNT_TRIES times in a row. This is the internal flash only: nothing here can
-  // touch the microSD card.
+  // Mounts the partition. It is formatted, and `formatted` says why, if it holds no LittleFS
+  // (first boot, or an old SPIFFS image), if it could not be mounted MOUNT_TRIES times in a
+  // row, or if LittleFS stopped the board three times in a row soon after its start. After six
+  // such stops it is not used any more until the next power-on. This is the internal flash
+  // only: nothing here can touch the microSD card.
   bool begin() override;
   bool read() override;            // refreshes totalBytes / usedBytes
   const char *name() const override { return "LittleFS ring"; }
@@ -28,7 +29,7 @@ class PvFlashRing : public PvDevice {
   bool save(const char *text);                      // the state file, replaced as a whole
   int load(char *buf, size_t n);                    // its length; -1 = none, or no answer
 
-  bool formatted = false;
+  const char *formatted = nullptr;                  // why, until the logger has told it
   size_t totalBytes = 0, usedBytes = 0;
 
  private:

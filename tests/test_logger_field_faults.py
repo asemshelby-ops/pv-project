@@ -128,6 +128,15 @@ def test_a_flash_that_does_not_answer_for_a_while_costs_nothing(run, quiet):
     assert sorted(card) == rows and given_up(events) == 0
 
 
+@pytest.mark.parametrize("before", [(), ("set ring_ok 0", "run 100000", "set ring_ok 1")])
+def test_a_format_of_the_flash_is_told_once(run, before):
+    """At the start, or when the flash answers again later: what waited in it is gone. The later one was not told. (Files
+    that cannot be removed have the logger look at the list of files at every row.)"""
+    _, _, events = run(*before, "set ring_format 1", "run 100000", "set sd_ok 0", "run 400000", "set ring_write 0",
+                       "set sd_ok 1", "run 100000")
+    assert [e for e in events if e[0] == "ring_formatted"] == [("ring_formatted", "internal flash formatted: the reason")]
+
+
 def test_files_that_could_not_be_removed_leave_the_room_later(run):
     """The rows are copied to the card, but the flash, nearly full, takes no change in that time. The files stayed for
     good, and in the next outage there was no room for a single row."""

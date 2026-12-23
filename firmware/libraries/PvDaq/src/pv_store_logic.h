@@ -37,8 +37,8 @@
  *     /NAME.csv PVSTORE_FILE_TRIES times in a row, the line goes to /NAME_2.csv, and so do
  *     the next ones for that file (event file_bad). If that is refused too it is the card,
  *     not the file, and /NAME.csv is tried again. The PC programs read both files;
- *   - the card is never formatted. Only the internal flash is, by its driver, if it
- *     holds no LittleFS at all (first boot).
+ *   - the card is never formatted. Only the internal flash is, by its driver: at the first
+ *     start, and if it cannot be mounted for 5 minutes or stops the board again and again.
  *
  * The ring is a row of segment files, each written by appending only (LittleFS appends
  * cheaply but rewrites a file to change its middle). A small state file holds the place

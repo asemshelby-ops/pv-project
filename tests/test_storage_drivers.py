@@ -20,8 +20,11 @@ FAKES = {
 #include <cstdio>
 #include <cstring>
 inline void delay(int) {}
+inline uint32_t now_ms;
+inline uint32_t millis() { return now_ms; }
 """,
-    # -- the internal flash. Every file function works in the folder `root`; the one called `fails` sets errno to `why`.
+    # -- the internal flash. Every file function works in the folder `root`; the one called `fails` sets errno to `why`,
+    # and in the one called `stops` the board stops.
     "files.h": """
 #pragma once
 #include <cerrno>
@@ -32,9 +35,11 @@ inline void delay(int) {}
 #include <sys/stat.h>
 #include <unistd.h>
 inline std::string root;
-inline const char *fails = "";
+inline const char *fails = "", *stops = "";
 inline int why, after;                       // it works `after` times first
+inline void (*stop)();
 inline bool bad(const char *what) {
+  if (!strcmp(what, stops)) stop();
   if (strcmp(what, fails) || after-- > 0) return false;
   errno = why;
   return true;
@@ -44,13 +49,14 @@ inline FILE *fopen_(const char *p, const char *m) { return bad("fopen") ? nullpt
 inline int fsync_(int fd) { return bad("fsync") ? -1 : fsync(fd); }
 inline int stat_(const char *p, struct stat *s) { return bad("stat") ? -1 : stat(pc(p).c_str(), s); }
 inline struct dirent *readdir_(DIR *d) { return bad("readdir") ? nullptr : readdir(d); }
+inline int unlink_(const char *p) { return bad("unlink") ? -1 : unlink(pc(p).c_str()); }
 #define fopen(p, m) fopen_(p, m)
 #define fsync(f) fsync_(f)
 #define stat(p, s) stat_(p, s)
 #define readdir(d) readdir_(d)
 #define opendir(p) opendir(pc(p).c_str())
 #define mkdir(p, m) mkdir(pc(p).c_str(), m)
-#define unlink(p) unlink(pc(p).c_str())
+#define unlink(p) unlink_(p)
 #define rename(a, b) rename(pc(a).c_str(), pc(b).c_str())
 """,
     "LittleFS.h": """
@@ -58,11 +64,24 @@ inline struct dirent *readdir_(DIR *d) { return bad("readdir") ? nullptr : readd
 #include <cstddef>
 struct FakeLittleFS {
   int mounts_fail = 0, formats = 0;
-  bool begin(bool format) { return format ? (formats++, true) : mounts_fail-- <= 0; }
-  size_t totalBytes() { return 0; }
+  bool begin(bool format) { return bad("mount"), format ? (formats++, true) : mounts_fail-- <= 0; }
+  size_t totalBytes() { return bad("info"); }
   size_t usedBytes() { return 0; }
 };
 inline FakeLittleFS LittleFS;
+""",
+    "esp_littlefs.h": """
+#pragma once
+inline int (*format_unmounted)(const char *);
+inline int esp_littlefs_format(const char *name) { return format_unmounted(name); }
+""",
+    "esp_attr.h": '#pragma once\n#define RTC_NOINIT_ATTR __attribute__((section("kept_words")))\n',
+    "esp_system.h": """
+#pragma once
+typedef enum { ESP_RST_UNKNOWN, ESP_RST_POWERON, ESP_RST_EXT, ESP_RST_SW, ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT,
+               ESP_RST_WDT, ESP_RST_DEEPSLEEP, ESP_RST_BROWNOUT } esp_reset_reason_t;
+inline esp_reset_reason_t reset_reason = ESP_RST_POWERON;
+inline esp_reset_reason_t esp_reset_reason() { return reset_reason; }
 """,
     "esp_partition.h": """
 #pragma once
@@ -142,12 +161,13 @@ int main(int, char **v) {
   root = v[1];
   uint32_t a = 0, b = 0;
   char text[48] = "";
+  printf("%d ", ring.begin());                             // its folders cannot be made
   mkdir("/littlefs", 0777);
   mkdir("/littlefs/ring", 0777);
   FILE *f = fopen("/littlefs/ring/state.txt", "w");       // where an older logger left it
   fputs("7 8 9", f);
   fclose(f);
-  ring.begin();
+  printf("%d ", ring.range(&a, &b));                       // tried again
   printf("%d ", ring.load(text, 47));
   printf("%s\n", text);
   with("", 0, [&] { return ring.range(&a, &b); });
@@ -170,7 +190,7 @@ int main(int, char **v) {
 }
 """)
     full, refused, error = "-1", "0", "-1"
-    assert got == ["5 7 8 9", "0", "1", full, full, refused, refused, "1", "135", error, error,
+    assert got == ["0 0 5 7 8 9", "0", "1", full, full, refused, refused, "1", "135", error, error,
                    "6", "-1", "-2", "1", "0", "5 1 2 3"]
     assert {errno.ENOSPC, errno.EIO} == {28, 5}              # as on the ESP32
 
@@ -194,7 +214,7 @@ static void starts(const char *first, const char *second, bool silent, int failu
   int rows = 0;
   ring.begin();
   while (!LittleFS.formats && rows < 100) ring.range(&a, &b), rows++;
-  printf("%d %d\n", LittleFS.formats, rows);
+  printf("%d %d %s\n", LittleFS.formats, rows, !ring.formatted ? "" : strstr(ring.formatted, "lost") ? "lost" : "first use");
 }
 int main() {
   starts("", "", false, 1000);
@@ -204,7 +224,98 @@ int main() {
   starts("littlefs", "littlefs", false, 29);
 }
 """)
-    assert got == ["1 0", "1 29", "1 29", "1 29", "0 100"]
+    assert got == ["1 0 first use", "1 29 lost", "1 29 lost", "1 29 lost", "0 100 "]
+
+
+def test_a_flash_that_stops_the_board_again_and_again_is_formatted(tmp_path):
+    """LittleFS divides by zero when it mounts a flash that is damaged in a certain way: the logger would start again and
+    again, and store nothing, not even on the card. After three such stops in a row it formats without a mount, and after
+    six it leaves the flash alone. X = the board stopped, F = formatted, . = the flash is used, - = it is not used."""
+    got = answers(tmp_path, "pv_flashring.cpp", r"""
+#include <algorithm>
+#include <esp_littlefs.h>
+#include <esp_system.h>
+#include <functional>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include "pv_flashring.h"
+extern char __start_kept_words[], __stop_kept_words[];
+static struct Kept { char words[64]; bool damaged, for_good, refuses; } *kept;  // what outlives a restart
+static size_t bytes() { return __stop_kept_words - __start_kept_words; }
+static void restart(int code) { memcpy(kept->words, __start_kept_words, bytes()); fflush(stdout); _exit(code); }
+typedef std::function<void(PvFlashRing &)> Use;
+
+// One start of the board, which stops in the function `in` of the mount or, with `use`, in that call after the start.
+static void start(esp_reset_reason_t reason, const char *in = "", uint32_t at_ms = 5000, Use use = nullptr) {
+  fflush(stdout);
+  if (!fork()) {
+    memcpy(__start_kept_words, kept->words, bytes());
+    reset_reason = reason, now_ms = at_ms;
+    stop = [] { printf("X"); restart(1); };
+    format_unmounted = [](const char *name) {
+      if (!strcmp(name, "spiffs") && !kept->for_good) kept->damaged = false, stops = "";
+      return kept->refuses ? -1 : 0;
+    };
+    stops = kept->damaged ? "mount" : use ? "" : in;
+    PvFlashRing ring;
+    uint32_t a, b;
+    ring.begin();
+    stops = kept->damaged ? "mount" : in;
+    if (use) use(ring);
+    stops = kept->damaged ? "mount" : "";
+    for (int k = 0; k < 100; k++) ring.range(&a, &b);
+    printf(ring.formatted ? "F" : ring.ok() ? "." : "-");
+    restart(0);                                            // for another reason
+  }
+  wait(nullptr);
+}
+static void power_on(bool damaged = false, bool for_good = false, bool refuses = false) {
+  if (kept->words[0]) puts("");
+  std::fill_n((uint32_t *)kept->words, sizeof(kept->words) / 4, 7);
+  kept->damaged = damaged, kept->for_good = for_good, kept->refuses = refuses;
+}
+int main(int, char **v) {
+  root = v[1];
+  mkdir("/littlefs", 0777);
+  kept = (Kept *)mmap(nullptr, sizeof(Kept), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  const auto again = [](int n, esp_reset_reason_t reason, const char *in = "", uint32_t ms = 5000, Use use = nullptr) {
+    while (n--) start(reason, in, ms, use);
+  };
+  power_on(true);                                          // a format helps
+  start(ESP_RST_POWERON), again(5, ESP_RST_PANIC);
+  power_on(true, true);                                    // it does not; a restart for another reason: once more
+  start(ESP_RST_POWERON), again(7, ESP_RST_PANIC);
+  power_on(false, false, true);                            // the flash refuses the format: nothing to tell
+  again(3, ESP_RST_PANIC, "mount"), start(ESP_RST_PANIC);
+  power_on();                                              // not in a row
+  again(2, ESP_RST_PANIC, "mount"), start(ESP_RST_PANIC), again(2, ESP_RST_PANIC, "mount"), start(ESP_RST_PANIC);
+  power_on();                                              // long runs, and one just short enough
+  again(5, ESP_RST_PANIC, "mount", 600000), start(ESP_RST_PANIC), again(3, ESP_RST_PANIC, "mount", 599999), start(ESP_RST_PANIC);
+  for (int k = ESP_RST_POWERON; k <= ESP_RST_BROWNOUT; k++) {  // only a crash or a watchdog says something about LittleFS
+    power_on();
+    again(3, (esp_reset_reason_t)k, "mount"), start((esp_reset_reason_t)k);
+  }
+  const struct { const char *in; Use use; } CALLS[] = {
+      {"info", [](PvFlashRing &r) { r.read(); }},
+      {"readdir", [](PvFlashRing &r) { uint32_t a, b; r.range(&a, &b); }},
+      {"stat", [](PvFlashRing &r) { r.size(1); }},
+      {"fsync", [](PvFlashRing &r) { r.append(1, "x", 1); }},
+      {"fopen", [](PvFlashRing &r) { char c; r.readAt(1, 0, &c, 1); }},
+      {"fopen", [](PvFlashRing &r) { r.countLines(1, 0); }},
+      {"unlink", [](PvFlashRing &r) { r.remove(1); }},
+      {"fsync", [](PvFlashRing &r) { r.save("1 2 3"); }},
+      {"fopen", [](PvFlashRing &r) { char c[9]; r.load(c, 9); }}};
+  for (auto &c : CALLS) {
+    power_on();
+    again(3, ESP_RST_PANIC, c.in, 5000, c.use), start(ESP_RST_PANIC);
+  }
+  puts("");
+}
+""")
+    counted, not_counted = "XXXF", "XXX."
+    assert got == ["XXXF..", "XXXXXX-X", "XXX.", "XX.XX.", "XXXXX.XXXF",
+                   not_counted, not_counted, not_counted, counted, counted, counted, counted, not_counted, not_counted,
+                   *[counted] * 9]
 
 
 def test_every_block_on_the_card_is_read_back(tmp_path):

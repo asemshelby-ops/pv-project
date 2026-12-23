@@ -467,7 +467,16 @@ int sioAppend(void *, const char *path, const char *data, int n) {
   return r;
 }
 int sioTail(void *, const char *path, char *buf, int n) { return sd.tail(path, buf, (size_t)n); }
-int sioRange(void *, uint32_t *first, uint32_t *last) { return flash_ring.range(first, last); }
+int sioRange(void *, uint32_t *first, uint32_t *last) {
+  const int have = flash_ring.range(first, last);  // also mounts it again if need be
+  if (flash_ring.formatted) {
+    char text[100];
+    snprintf(text, sizeof(text), "internal flash formatted: %s", flash_ring.formatted);
+    pvlog_event(&plog, "ring_formatted", text);
+    flash_ring.formatted = nullptr;
+  }
+  return have;
+}
 int32_t sioSegSize(void *, uint32_t seq) { return flash_ring.size(seq); }
 int sioSegAppend(void *, uint32_t seq, const char *data, int n) { return flash_ring.append(seq, data, (size_t)n); }
 int sioSegRead(void *, uint32_t seq, uint32_t off, char *buf, int n) { return flash_ring.readAt(seq, off, buf, (size_t)n); }
@@ -1624,7 +1633,6 @@ void setup() {
     pvlog_boot_rtc_check(&plog, nvs_utc, rtc_ok ? 1 : 0, (rtc_ok && rtc.timeValid) ? 1 : 0,
                          rtc_ok ? rtc.time().unixtime() : 0);
   }
-  if (flash_ring.formatted) pvlog_event(&plog, "ring_formatted", "internal flash had no LittleFS: formatted (first use)");
   // The store finds what an earlier run left in the ring and mounts the card (no format).
   pvstore_init(&store, pvlog_file_head(), PVLOG_EVENTS_HEADER, MARKERS_HEADER);
   pvstore_set_header(&store, PVK_CTRL, ctrl_events_header());

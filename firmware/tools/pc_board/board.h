@@ -31,6 +31,7 @@ struct Board {
   double ring_ok = 1;            // 0 = the internal flash does not answer
   double ring_write = 1;         // 0 = it can be read, but takes no writes (removing a file is one)
   double ring_kb = 1408;         // its size; the Wi-Fi build has 128
+  double ring_format = 0;        // 1 = it is formatted when it is asked for its files (once)
   double button = 0;             // the marker button on GPIO27: 1 = pressed
   double button_irq = 1;         // 0 = its interrupt does not come (the pin still reads right)
   double wave = 0;               // 1 = every sensor value tells the time it was read (value())
@@ -51,7 +52,7 @@ struct Board {
         {"nvs_ok", &nvs_ok}, {"nvs_write_ok", &nvs_write_ok}, {"reset_reason", &reset_reason},
         {"sd_ms", &sd_ms}, {"seed", &seed}, {"pyr_ok", &pyr_ok}, {"env_ok", &env_ok},
         {"sd_write", &sd_write}, {"sd_cut", &sd_cut}, {"sd_bad", &sd_bad}, {"ring_write", &ring_write},
-        {"ring_ok", &ring_ok}, {"ring_kb", &ring_kb},
+        {"ring_ok", &ring_ok}, {"ring_kb", &ring_kb}, {"ring_format", &ring_format},
         {"button", &button}, {"button_irq", &button_irq}, {"wave", &wave}};
     for (auto &t : T) {
       if (name != t.n) continue;

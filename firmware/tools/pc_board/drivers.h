@@ -265,6 +265,13 @@ class PvFlashRing : public FakeDevice {
   const char *name() const override { return "LittleFS ring"; }
   int range(uint32_t *first, uint32_t *last) {
     if (!board.ring_ok) return -1;
+    if (board.ring_format) {  // the driver had to
+      std::filesystem::remove_all(board.dir + "/ring");
+      std::filesystem::create_directories(board.dir + "/ring");
+      begin();
+      board.ring_format = 0;
+      formatted = "the reason";
+    }
     int n = 0;
     each([&](uint32_t s) {
       *first = n ? (s < *first ? s : *first) : s;
@@ -313,7 +320,7 @@ class PvFlashRing : public FakeDevice {
     memcpy(buf, t.data(), t.size());
     return (int)t.size();
   }
-  bool formatted = false;
+  const char *formatted = nullptr;
   size_t totalBytes = 0, usedBytes = 0;
 
  private:
