@@ -2,6 +2,15 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-23 — Air sensor and bench guide before the first bench check (`bench-group1`, from main `0bb3447`)
+- BME280/BMP280: one failed read at the start left a wrong factory calibration until the next restart (air temperature wrong,
+  but normal-looking), and a failed humidity read was logged as 100 %. The calibration is checked at the start now and
+  every measurement is read twice; if the two differ, the row has no air values and the sensor is started again.
+- `tests/test_bme280_driver.py` lets every single I2C transfer fail once: no wrong value left. Not yet built for the ESP32,
+  not yet run on a board.
+- BRINGUP §5, §10 and §17 part 5b say what the program does: with one back sensor out, `p` is empty for 10 min.
+- The rest of the review of 2026-12-23 (pump, clock, slow card) is open.
+
 ## 2026-12-23 — The logger keeps and labels all it can (`logger-field-faults`, from main `2701987`)
 - Before Campaign 1 the real `logger.ino` ran on a PC, on the fake board, with card, flash, clock, sensors and supply
   failing. Fixed from the audit: H3, M2, M3, L2, L8, L9, parts of L6, and faults that nobody knew (M7, M8, M9, L14 and

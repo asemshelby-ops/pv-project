@@ -271,8 +271,8 @@ place; new probes fill the empty rows in bus order and are marked **`position NO
 checked`**: the scan cannot know where a probe is mounted. To tie each row to its
 position, hold one probe in your hand for ~30 s and type `ROMS` again: its row shows the
 warmest temperature; move that line to its row (T1..T5 = back-sheet positions, T6 and T7
-= the two further probes), and repeat. The heatsink probe (`HEATSINK_ROM`) and ROMs with a
-bad CRC are never placed (a `// not placed:` note says why). Then flash again.
+= the two further probes), and repeat. ROMs with a bad CRC are never
+placed (a `// not placed:` note says why). Then flash again.
 **The rows must be filled in before
 logging:** since 2026-11-21 a column is the probe with the ROM of its row and nothing
 else. A row left at zero gives an empty column (and, for T1..T5, status bit 32 and no
@@ -448,7 +448,8 @@ then only when the place the rows go to changes. For a daily look use the rows: 
 - Read order in a row: time, then irradiance at once, then air, panel V/I, and the
   DS18B20 conversion last (so the temperatures are ≈ 0.1–0.9 s after the timestamp `[EST]`).
 - `p` is empty outside 06:00–18:00 Makkah time (03:00–15:00 UTC in the log), during the first 10 min of data each day (warm-up),
-  and when T1–T5, ambient, irradiance or the time is missing.
+  and when ambient, irradiance, the time or more than two of T1–T5 are missing. It is also empty for 10 min each time one
+  of T1–T5 drops out, is flagged or comes back: NASIM starts again on the probes that are good then.
 - `wind` is `NaN` (not measured) while `HAS_ANEMOMETER` is 0; an empty field elsewhere means a failed read.
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
   first rows after every boot, start with the line `# nasim-logger-csv v7` and the header.
@@ -465,8 +466,9 @@ then only when the place the rows go to changes. For a daily look use the rows: 
   `uptime_ms` is `millis()`; `status` is a bit field (table in
   `docs/paper/07-load-firmware-spec.md` §7). `32` = a T1..T5 row of `T_ROM` is not filled
   in (that column is empty); `0` = clean.
-- One failed sensor read costs one row of `p` (status bit 64), not the detector state:
-  NASIM is reset only after 5 such rows in a row (bit 128, and a `# detector reset` line).
+- One failed read of ambient, irradiance or the time costs one row of `p` (status bit 64), not the detector
+  state: NASIM is reset only after 5 such rows in a row (bit 128, and a `# detector reset` line). A failed
+  read of one of T1–T5 resets it at once (bit 128, not 64), and again when the probe is back.
 - A row without RTC time is still written (date and time empty, status bit 1).
 - **Card missing or failing (since 2026-11-21):** rows, events and markers then wait in a
   ring buffer on the ESP32's own flash (LittleFS, 10 to 11 h of rows) and are copied to the
@@ -880,7 +882,7 @@ default OFF (`HAS_FLOAT 0`, `ENABLE_WASHOUT 0`, `ENABLE_BLOCKS 0`, `HAS_WIFI 0`)
 | **3. Energy & water per spray** | `logger_pump` | Run one `AUTO` spray in a bucket while monitoring bus V and current with a multimeter; weigh caught water. | `/ctrl_events.csv` (v2, 22 columns) appends `pump_J` and `mean_pump_I`: verify `pump_J ≈ pump_Wh × 3600`, `mean_pump_I` matches multimeter, `sprayed_s` matches stopwatch, and `litres` matches bucket weight once calibrated. |
 | **4. Marker press codes** | `logger` (`ENABLE_MARKER_CODES 1`) | Press GPIO 27 button: 1 short, 2 short (within 2 s), 3 short (within 2 s), and 1 long hold (≥ 2 s). | `/markers.csv` appends `code,meaning`: `1,panel_cleaned`, `2,tank_refilled` (also resets `WATER` daily litres to `0.000 L` and logs `tank_refilled`), `3,shade_cloth_on` (in `CTRL AUTO` logs `ctrl_mark` to tag next alarm), `4,shade_cloth_off`. Contact bounce and < 50 ms glitches ignored. |
 | **5. Probe cross-check** | `logger` (`ENABLE_PROBE_CHECK 1`) | Hold one DS18B20 probe (T1..T5) > 3 °C warmer than the other four for 30 min (three 10-min checks), then release. | Raw `T1..T5` stay logged untouched; CSV v7 last column `probe_flag` sets that probe's bit (`1 << k` for deviation, `1 << (k+5)` for stuck) and `/events.csv` logs `probe_fault`, then `probe_ok` on recovery. `analysis/ingest.py` (`detector_frame`) empties the flagged probe and keeps the row as `probe_degraded` (rule of 2026-12-21). |
-| **5b. Detectors on the good probes** (2026-12-22) | `logger` | In the detector window (06:00-18:00 local), after 10 min of warm-up: unplug ONE back-sheet probe for 15 min, plug it back; then unplug THREE for 2 min. | One probe out: `p` keeps a value on every row and `status` has no `DET_SKIPPED` (mean of the 4 good probes). Three out: `p` empty and `DET_SKIPPED` on those rows, `DET_RESET` after 5 rows; output resumes after the probes return. Copy the card and run `python -m analysis.daily_report --data <copy>`: the same rows counted degraded / stopped. |
+| **5b. Detectors on the good probes** (2026-12-22) | `logger` | In the detector window (06:00-18:00 local), after 10 min of warm-up: unplug ONE back-sheet probe for 15 min, plug it back; then unplug THREE for 2 min. | One probe out: `status` has `DET_RESET` (128) on the first row and never `DET_SKIPPED` (64); **`p` is empty for 10 min**, then has values again (mean of the 4 good probes). The same once more after plugging it back; wait until `p` is there before the next step. Three out: `p` empty and `DET_SKIPPED` on those rows, `DET_RESET` after 5 rows; `p` comes back 10 min after the probes return. Copy the card and run `python -m analysis.daily_report --data <copy>`: the same rows counted degraded / stopped. |
 | **6. Washout lockout** | `ENABLE_WASHOUT 1` (keep `0` until week 1) | After fitting `WASHOUT_U_EFF` and `WASHOUT_DT_C` from the first logging week, run two sprays and observe recovery time; also unplug BME280 once. | Next event allowed once `T_mod >= T_a + G/U_eff - WASHOUT_DT_C` after 5 min floor; forced open at 30 min ceiling; missing sensor falls back cleanly to 15 min fixed lockout. |
 | **7. Spray-block scheduler** | `ENABLE_BLOCKS 1` (keep `0` until supervisor OK) | Generate `/schedule.csv` with `python -m control.schedule --seed 42 --start <YYYY-MM-DD> --days 1 --times <HH:MM> --minutes 1`, copy to SD, boot, type `SCHED`. | Serial prints loaded block count and `0 bad lines`. In `CTRL AUTO` at `start_utc`, block passes all gates (refused if low G/bat/tank) and logs in `/ctrl_events.csv` with `origin = scheduled` without advancing natural randomization `block`/`pos`. |
 | **8. Wi-Fi, OTA & Telegram** | `logger_wifi` (`HAS_WIFI 1`, `PartitionScheme=min_spiffs`) | Copy `firmware/logger/pv_secrets.example.h` → `firmware/logger/pv_secrets.h` (gitignored), enter SSID/pass/bot token/chat ID and a **non-empty** `PV_OTA_PASSWORD`, flash with `min_spiffs` partition scheme. Test with Wi-Fi router OFF, then ON. Also test booting with `PV_OTA_PASSWORD ""` once; then with password set, **flash a deliberately crashing build over OTA** (crashes/resets before 60 s) and afterward a healthy build. | With router OFF, 10 s SD logging and pump loop continue with zero overruns. With `PV_OTA_PASSWORD ""`, boot Serial prints `# wifi: OTA disabled ...` and OTA is refused. With router ON and password set: `http://<esp-ip>/` serves read-only status (no pump controls); Telegram receives event, skip, `PUMP_FAULT`, `TANK_LOW`, and sunset summary; OTA is accepted **only** in `CTRL OFF` (forces pump LOW); **the deliberately crashing OTA build automatically rolls back to the previous working image**; the healthy build confirms after 60 s uptime (`pvWifiConfirmOtaIfReady`) and persists across reboot. |

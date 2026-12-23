@@ -14,7 +14,9 @@
 // counts as "still busy", so the loop never ends if the sensor drops off the bus at that
 // moment (audit 2026-11-21, A1). beginBounded() is the library's own sequence (begin()
 // and init() of version 2.3.0, same registers, same order) through its protected
-// members, with that wait limited to 200 ms.
+// members, with that wait limited to 200 ms and the factory calibration read twice: the
+// library does not notice a failed read, and a wrong calibration would stay until the next
+// restart and give wrong temperatures that look normal (review 2026-12-23).
 class PvBoundedBme280 : public Adafruit_BME280 {
  public:
   bool beginBounded(uint8_t addr, TwoWire *wire) {
@@ -30,9 +32,23 @@ class PvBoundedBme280 : public Adafruit_BME280 {
       delay(10);
     }
     readCoefficients();
+    const bme280_calib_data first = _bme280_calib;
+    if (read8(BME280_REGISTER_CHIPID) != 0x60) return false;
+    readCoefficients();
+    if (!same(first, _bme280_calib)) return false;
     setSampling();
     delay(100);
     return true;
+  }
+
+ private:
+  static bool same(const bme280_calib_data &a, const bme280_calib_data &b) {
+    return a.dig_T1 == b.dig_T1 && a.dig_T2 == b.dig_T2 && a.dig_T3 == b.dig_T3 &&
+           a.dig_P1 == b.dig_P1 && a.dig_P2 == b.dig_P2 && a.dig_P3 == b.dig_P3 &&
+           a.dig_P4 == b.dig_P4 && a.dig_P5 == b.dig_P5 && a.dig_P6 == b.dig_P6 &&
+           a.dig_P7 == b.dig_P7 && a.dig_P8 == b.dig_P8 && a.dig_P9 == b.dig_P9 &&
+           a.dig_H1 == b.dig_H1 && a.dig_H2 == b.dig_H2 && a.dig_H3 == b.dig_H3 &&
+           a.dig_H4 == b.dig_H4 && a.dig_H5 == b.dig_H5 && a.dig_H6 == b.dig_H6;
   }
 };
 
@@ -55,6 +71,8 @@ class PvBme280 : public PvDevice {
   bool readChipId(uint8_t addr, uint8_t &id) { return readReg(addr, 0xD0, id); }
   bool waitIdle(uint32_t timeout_ms);   // status bit 3 "measuring" clear; false on error
   bool configure();          // forced mode, 1x oversampling, filter off
+  bool startBmp();           // library start, done twice to check the calibration
+  void readValues(float &t, float &rh, float &p);   // the finished measurement
   TwoWire &wire_;
   PvBoundedBme280 bme_;
   Adafruit_BMP280 bmp_;
