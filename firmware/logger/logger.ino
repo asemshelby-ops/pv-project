@@ -1429,17 +1429,19 @@ void command(const char *c) {
                      ENABLE_PUMP ? " | PUMP <percent> | PUMP OFF | PUMP RESET | PUMP" : "");
 }
 
+// Blanks around a command do not count: "PUMP OFF " has to stop the pump.
 void readCommands() {
   static char buf[48];  // the longest: ARMS with 8 arms
   static uint8_t n = 0;
   while (Serial.available()) {
-    const char c = (char)Serial.read();
+    const int c = Serial.read();
     if (c == '\n' || c == '\r') {
+      while (n && buf[n - 1] == ' ') n--;
       buf[n] = 0;
       if (n) command(buf);
       n = 0;
-    } else if (n < sizeof(buf) - 1) {
-      buf[n++] = (char)toupper(c);
+    } else if (n < sizeof(buf) - 1 && (n || c > ' ')) {
+      buf[n++] = c > ' ' ? (char)toupper(c) : ' ';  // a tab is a blank too
     }
   }
 }

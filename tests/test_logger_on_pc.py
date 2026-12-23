@@ -139,6 +139,15 @@ def test_a_low_tank_stops_a_run_that_was_asked_for_just_before(boot):
         assert len(on) == len(off) and all(b - a < 1000 for a, b in zip(on, off)), ms
 
 
+@pytest.mark.parametrize("typed", ["PUMP OFF ", "  pump off", "\tPump  off\t ", "PUMP\tOFF\r", "PUMP OFF" + 60 * " "],
+                         ids=["behind", "before", "tabs", "tab between", "many"])
+def test_blanks_around_pump_off_do_not_keep_the_pump_running(boot, typed):
+    log = boot("pump", "run 1000", "type PUMP RESET", "type CTRL MANUAL", "run 1000", "type PUMP 60", "run 5000",
+               f"type {typed}", "run 5000")
+    on, off = log.board("pump on"), log.board("pump off")
+    assert len(on) == len(off) == 1 and 4900 < off[0] - on[0] < 5100, log.said("commands:")
+
+
 @pytest.mark.parametrize("card_ms", [5, 18, 21, 24, 27, 30, 34, 100, 400, 2000])
 def test_a_slow_card_neither_delays_an_over_current_trip_nor_hides_it(boot, card_ms):
     log = boot("pump", *AUTO, f"set sd_ms {card_ms}", FAULTS["over-current"], "set alarm 1", "run 60000")
