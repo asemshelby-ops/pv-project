@@ -7,6 +7,11 @@ pv_pump.cpp, on a fake board (firmware/tools/pc_board: clock, sensors, pump, car
     log = b.power_on("type CTRL AUTO", "set alarm 1", "run 60000")   # ends with the power lost
     log = b.power_on("run 60000")                                    # the next boot: same flash
 
+By hand, one start with a new card and flash; the files stay in out/pc_board/ to look at:
+    python firmware/tools/pc_board.py "run 60000"
+    python firmware/tools/pc_board.py -DENABLE_PUMP=1 "run 1000" "type PUMP RESET" "type CTRL MANUAL" "type PUMP 60" "run 5000"
+Commands: "run <ms>", "type <text>", "set <name> <value>" (names: Board::set() in pc_board/board.h).
+
 It checks the program's logic, above all what survives a reset. It is not the board: no timing,
 no electrical behaviour, and the pump current is a number the test chooses.
 """
@@ -100,3 +105,19 @@ class Board:
         """The bytes stored under this key, None if there is none."""
         p = self.folder / "nvs" / key
         return p.read_bytes() if p.exists() else None
+
+
+def main(args):
+    defines = [a for a in args if a.startswith("-D")]
+    commands = [a for a in args if not a.startswith("-D")] or ["run 60000"]
+    if not find_gxx():
+        sys.exit("no g++ on this computer: the logger can't run on the PC here")
+    out = ROOT / "out/pc_board"
+    shutil.rmtree(out, ignore_errors=True)
+    for ms, who, text in Board(build(out / "build", *defines), out / "board").power_on(*commands):
+        print(ms, who, text)
+    print(f"card and flash of this run: {out / 'board'}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

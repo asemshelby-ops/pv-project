@@ -2,6 +2,11 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-24 — One routine to check a change (`verify-skill`)
+- `.claude/skills/verify/SKILL.md`: watch the change work on the simulated board, run the tests for it, build it, then say
+  what only the real board can show. Tried once: with the over-current stop taken out on purpose, its pump run shows no trip.
+- `python firmware/tools/pc_board.py "run 60000"` runs the real logger on the simulated board by hand.
+
 ## 2026-12-23 — Air sensor and bench guide before the first bench check (`bench-group1`, from main `0bb3447`)
 - BME280/BMP280: one failed read at the start left a wrong factory calibration until the next restart (air temperature wrong,
   but normal-looking), and a failed humidity read was logged as 100 %. The calibration is checked at the start now and

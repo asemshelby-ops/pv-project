@@ -50,6 +50,7 @@ If two files disagree, trust the code, then `docs/STATUS.md` §2, and say so in 
 | Only documents, comments or wording | Nothing |
 | Code | `python tests/changed.py` once, after your last edit. It runs the tests that use what this branch changed. For a follow-up, use the `--since` it printed: that leaves out what already passed |
 | Firmware | The same, plus the build it names, such as `python firmware/build_all.py logger` |
+| Logger, pump or control code, or "verify" / "check it" | The `verify` skill (`.claude/skills/verify/SKILL.md`): it runs the logger on the simulated board, then the two rows above, and names what needs the real board |
 | End of a long code job, or before a merge or pull request | `python tests/changed.py --full` once, instead of the run above; all builds once if firmware changed |
 | Pump safety, data loss, the CSV format, a bug that is hard to reproduce | As much as you need; say why. For pump safety, also give the diff to a new agent that hasn't seen the work and ask how the pump could still run when it must not |
 
