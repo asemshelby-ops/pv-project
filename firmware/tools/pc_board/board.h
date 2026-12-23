@@ -21,6 +21,7 @@ struct Board {
   double probes = 5;             // back-sheet probes that answer
   double t1 = -999;              // the first one's own temperature; -999 = like the others
   double amps = -1;              // pump current; -1 = 0.6 A x duty (a made-up healthy pump)
+  double amps_sign = 1;          // -1 = the two current wires of the pump's sensor are swapped
   double water = 1;              // 1 = the flow sensor counts while the pump runs
   double flow_ok = 1, ina_ok = 1, hub_ok = 1, ledc_ok = 1, sd_ok = 1, pyr_ok = 1, env_ok = 1;
   double sd_write = 1;           // with sd_ok 1: 1 = writes work, 0 = nothing is written, 2 = half of it,
@@ -41,12 +42,14 @@ struct Board {
   double nvs_write_ok = 1;       // 0 = it opens, but every write fails; -1 = says OK, stores nothing
   double reset_reason = 1;       // esp_reset_reason(): 1 power-on, 6 task watchdog, 9 brown-out
   double sd_ms = 5;              // time one card write takes
+  double sd_mount_ms = 0;        // time a mount takes that finds no card
   double seed = 1;
 
   bool set(const std::string &name, double v) {
     struct { const char *n; double *p; } T[] = {
         {"utc0", &utc0}, {"rtc_ok", &rtc_ok}, {"rtc_valid", &rtc_valid}, {"g", &g}, {"ta", &ta},
         {"t_mod", &t_mod}, {"bat_v", &bat_v}, {"probes", &probes}, {"t1", &t1}, {"amps", &amps},
+        {"amps_sign", &amps_sign}, {"sd_mount_ms", &sd_mount_ms},
         {"water", &water}, {"flow_ok", &flow_ok}, {"ina_ok", &ina_ok}, {"hub_ok", &hub_ok},
         {"ledc_ok", &ledc_ok}, {"sd_ok", &sd_ok}, {"float_pin", &float_pin}, {"alarm", &alarm},
         {"nvs_ok", &nvs_ok}, {"nvs_write_ok", &nvs_write_ok}, {"reset_reason", &reset_reason},
@@ -118,7 +121,7 @@ struct Board {
     if (!counts && duty) say("@", "pump off");
     duty = counts;
   }
-  double pump_amps() const { return amps >= 0 ? amps : 0.6 * duty / 2048.0; }
+  double pump_amps() const { return amps_sign * (amps >= 0 ? amps : 0.6 * duty / 2048.0); }
 
   uint32_t random() {
     seed = std::fmod(seed * 48271.0, 2147483647.0);

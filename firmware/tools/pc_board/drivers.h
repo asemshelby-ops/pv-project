@@ -205,7 +205,10 @@ inline std::string pcRead(const std::string &p) {
 // read() only looks whether one was mounted.
 class PvSdCard : public FakeDevice {
  public:
-  bool begin() override { return mounted_ = answer(board.sd_ok); }
+  bool begin() override {
+    if (!board.sd_ok) board.pass_us((uint64_t)(1000 * board.sd_mount_ms));
+    return mounted_ = answer(board.sd_ok);
+  }
   bool read() override { return answer(mounted_); }
   const char *name() const override { return "microSD"; }
   bool appendBytes(const char *path, const char *data, size_t n) {

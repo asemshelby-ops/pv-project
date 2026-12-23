@@ -1229,10 +1229,11 @@ void pumpLoop() {
   const pump_t &P = pump.P;
   const uint32_t now = P.state;  // a trip during the card write below is the next pass's news
   if (now == state) return;
-  char text[112];
+  char text[144];
   if (now == PUMP_TRIP) {
-    snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET",
-             pump_trip_text(P.trip_reason), P.i_last);
+    snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET%s",
+             pump_trip_text(P.trip_reason), P.i_last,
+             P.i_last < -P.cfg.i_dry_a ? "; minus: the two current wires of the pump's sensor are swapped" : "");
     pumpLog(text);
     wifiFaultAlert("PUMP_FAULT", text);
   } else if (now != PUMP_RUN || state != PUMP_RAMP) {  // ramp -> run is not worth a line

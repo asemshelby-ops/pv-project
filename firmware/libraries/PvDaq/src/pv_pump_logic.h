@@ -15,11 +15,15 @@
 //   RUN   duty = request
 //   TRIP  duty 0 until pump_clear(): a person looks at the pump first. Reasons:
 //           over-current  i_trip_n readings in a row above i_trip_a (blocked pump or
-//                         nozzle, short circuit; one reading alone is a start-up peak)
+//                         nozzle, short circuit; one reading alone is a start-up peak).
+//                         The sign does not count: with the sensor's two current wires
+//                         swapped every current reads negative
 //           dry run       current below i_dry_a for dry_ms, once the pump has been at
 //                         its requested duty and prime_ms have passed since it started
 //                         (a self-priming pump draws air at first). A pump that moves no
-//                         water draws less current [ASSUMPTION: to be shown in the bucket test]
+//                         water draws less current [ASSUMPTION: to be shown in the bucket test].
+//                         A negative current is below i_dry_a too: with swapped wires a
+//                         healthy pump stops here
 //           sensor        ina_fail_limit failed readings in a row: without the current
 //                         there is no protection, so the pump may not run
 //
@@ -47,7 +51,7 @@ typedef struct {
   uint32_t ramp_ms;         // soft start: time from duty 0 to duty 1
   uint32_t max_step_ms;     // longest time one pump_service() call may advance the ramp by
   float d_min;              // a request below this is treated as 0 (the pump would stall)
-  float i_trip_a;           // over-current threshold, A
+  float i_trip_a;           // over-current threshold, A, in either direction
   uint32_t i_trip_n;        // readings in a row above it that trip
   float i_dry_a;            // dry-run threshold, A
   uint32_t prime_ms;        // no dry-run check before this long after the start

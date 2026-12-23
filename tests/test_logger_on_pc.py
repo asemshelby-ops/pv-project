@@ -156,6 +156,21 @@ def test_a_slow_card_neither_delays_an_over_current_trip_nor_hides_it(boot, card
     assert log.said("TRIP: over-current") and log.said("end: pump_fault")
 
 
+WIRES = "; minus: the two current wires of the pump's sensor are swapped"
+
+
+@pytest.mark.parametrize("amps, trip, ms", [(2.5, "over-current", 150), (-1, "dry run", 13500)],
+                         ids=["blocked", "healthy"])
+def test_swapped_sensor_wires_stop_the_pump_and_are_named(boot, tmp_path, amps, trip, ms):
+    log = boot("pump", "set amps_sign -1", *AUTO, f"set amps {amps}", "set alarm 1", "run 60000")
+    on, off = log.board("pump on"), log.board("pump off")
+    assert len(on) == len(off) == 1 and off[0] - on[0] < ms
+    text = log.said("# pump: ")
+    assert [t for t in text if f"TRIP: {trip} (last I -" in t and t.endswith(WIRES)], text
+    assert WIRES + "\n" in (tmp_path / "sd/pump_log.csv").read_text().replace("\r", "")
+    assert not boot("pump", "type PUMP RESET", "set amps 0.05", *AUTO, *SPRAY).said(WIRES)
+
+
 @pytest.mark.parametrize("card_ms", [5, 24, 100])
 def test_a_trip_while_the_start_is_being_logged_is_reported(boot, card_ms):
     for ms in range(0, 400, 20):

@@ -149,6 +149,27 @@ def test_over_current_cuts_the_pump_after_three_readings_in_a_row(lib):
     assert lib.pump_trip_text(OVERCURRENT) == b"over-current"
 
 
+@pytest.mark.parametrize("running_ms", [300, 1500, 60000])
+def test_swapped_sensor_wires_do_not_hide_an_over_current(lib, running_ms):
+    """With + and - of the current sensor swapped every current reads negative."""
+    r = Rig(lib)
+    lib.pump_request(r.p, 1.0)
+    r.run(running_ms)
+    for _ in range(3):
+        assert r.p.state in (RAMP, RUN)
+        lib.pump_reading(r.p, r.now, -2.0, 1)
+    assert r.p.state == TRIP and r.p.trip_reason == OVERCURRENT and r.p.i_last == -2.0
+
+
+def test_with_swapped_sensor_wires_a_healthy_pump_still_stops(lib):
+    r = Rig(lib)
+    lib.pump_request(r.p, 1.0)
+    r.run(12900, current=-0.6)
+    assert r.p.state == RUN
+    r.run(400, current=-0.6)                              # 10 s priming + 3 s
+    assert r.p.state == TRIP and r.p.trip_reason == DRY and r.p.i_last < -r.p.cfg.i_dry_a
+
+
 def test_one_high_reading_between_normal_ones_does_not_trip(lib):
     r = Rig(lib)
     lib.pump_request(r.p, 1.0)

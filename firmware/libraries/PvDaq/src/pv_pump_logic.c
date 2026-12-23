@@ -1,5 +1,6 @@
 #include "pv_pump_logic.h"
 
+#include <math.h>
 #include <stdio.h>
 
 static void pump_off(pump_t *p) {
@@ -63,7 +64,7 @@ void pump_reading(pump_t *p, uint32_t now_ms, float i_a, int ok) {
   }
   p->fail_n = 0;
   p->i_last = i_a;
-  if (i_a > p->cfg.i_trip_a) {
+  if (fabsf(i_a) > p->cfg.i_trip_a) {  // minus: the sensor's two current wires are swapped
     if (++p->over_n >= p->cfg.i_trip_n) pump_trip(p, PUMP_TRIP_OVERCURRENT);
     return;
   }
