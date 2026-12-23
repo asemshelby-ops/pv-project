@@ -15,11 +15,15 @@
  *     starts on a fresh line, so the fragment cannot join a good row, and the fragment does
  *     not count as the row (tail_has);
  *   - ring full, or the flash says it is full: the OLDEST segment (32 records) is given up,
- *     and counted. A flash that refuses a line for another reason costs that line at most,
- *     never the waiting ones, and one that answers nothing for a while costs nothing that
- *     waits: a segment is given up only if the flash can remove it or save the place behind
- *     it, no second one is given up for room if the one before is still there, and a segment
- *     that cannot be read is given up only if the flash can read another file;
+ *     and counted, but not while the card is up: the segment is on its way to it. A flash
+ *     that refuses a line for another reason costs that line at most, never the waiting
+ *     ones, and one that answers nothing for a while costs nothing that waits: a segment is
+ *     given up only if the flash can remove it or save the place behind it, no second one
+ *     is given up for room if the one before is still there, and a segment that cannot be
+ *     read is given up only if the flash can read another file;
+ *   - the first line after a restart starts a new segment, because the last one may end in a
+ *     cut line. With more than 8 segments it goes on in the last one if that ends in a whole
+ *     line, so that restarts do not use up the segments;
  *   - the count of the lines given up is on the flash before the segment goes, and stays
  *     there until a row on the card has said it;
  *   - a segment that is done with but cannot be removed is removed at a later row: it takes

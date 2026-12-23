@@ -57,8 +57,8 @@ int PvFlashRing::range(uint32_t *first, uint32_t *last) {
   DIR *d = opendir(DIR_PATH);
   if (!d) return -1;
   bool any = false;
-  errno = 0;  // the only sign that tells a read error from the end of the list
-  for (struct dirent *e = readdir(d); e; errno = 0, e = readdir(d)) {
+  struct dirent *e;
+  while (errno = 0, (e = readdir(d)) != nullptr) {  // errno alone tells a read error from the end of the list
     unsigned long seq;
     char ext[8];
     if (sscanf(e->d_name, "%8lu.%3s", &seq, ext) != 2 || strcmp(ext, "seg") != 0) continue;

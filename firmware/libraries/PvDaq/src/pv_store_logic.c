@@ -278,7 +278,6 @@ static int leave_first(pvstore_t *S, const pvstore_io_t *io, int why) {
   S->segments--;
   S->head_suspect = 0;  /* the record that was suspect is gone */
   S->read_errors = 0;
-  S->place_old = !saved;
   if (!saved) save_state(S, io);  /* there may be room for it now */
   if (why != DONE_WITH && !S->full_noted) {
     notice(S, "ring_full", "LittleFS buffer full: the oldest lines are given up (count in ring_dropped)");

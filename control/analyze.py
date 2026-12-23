@@ -29,6 +29,7 @@ Per event (t0 = the trigger time in the events file; T = mean of T1..T5):
 """
 import argparse
 import pathlib
+import re
 
 import numpy as np
 import pandas as pd
@@ -36,7 +37,7 @@ from scipy import stats
 
 import config
 from analysis import ingest
-from data.schema import BACK_SENSORS
+from data.schema import BACK_SENSORS, CTRL_EVENTS_COLUMNS, CTRL_ORIGINS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "out/control/analysis"
@@ -50,23 +51,26 @@ SYN = "SYNTHETIC"
 
 
 def read_events(folder):
+    """/ctrl_events.csv and its second part, line by line and by position, so that a damaged line hides no other one
+    (0x00 and bytes that are not text end a line: what comes behind them can belong to another one).
+    Lines written before 2026-12-10 lack the last two columns (data/schema.py)."""
     path = pathlib.Path(folder) / "ctrl_events.csv"
-    files = [f for f in ingest.card_files(path) if f.stat().st_size] or [path]
-    e = pd.concat([pd.read_csv(f, dtype=str, keep_default_na=False) for f in files], ignore_index=True).fillna("")
-    length = e.map(len).sum(axis=1)
+    lines = [line.strip() for f in ingest.card_files(path) or [path] for line in
+             re.split("[\r\n\x00\ufffd]", f.read_text(encoding="utf-8", errors="replace"))]
+    cells, width = [line.split(",") for line in sorted(lines, key=len, reverse=True)], len(CTRL_EVENTS_COLUMNS)
+    e = pd.DataFrame([c + [""] * (width - len(c)) for c in cells if len(c) <= width],
+                     columns=CTRL_EVENTS_COLUMNS, dtype=str)
     e["t0"] = pd.to_datetime(e["date"] + " " + e["time"], utc=True, errors="coerce", format="%Y-%m-%d %H:%M:%S")
-    # A line cut off in its time says nothing, nor one cut off in its uptime that has no time (the clock was dead).
     clock = e["t0"].notna() & (e["time"].str.len() == 8)
-    e = e[clock | (e["origin"] != "")]
-    # a line that is there twice (after a restart the logger may copy it to the card again): the longest is whole
-    key = [e["event_id"], e["date"], e["time"].where(clock, e["uptime_ms"])]
-    e = e.loc[length.groupby(key).idxmax().sort_values()].reset_index(drop=True)
-    for c in ("duty_pct", "score", "G", "bat_V", "sprayed_s", "litres", "pump_Wh",
-              "pump_J", "mean_pump_I"):
-        if c in e.columns:
-            e[c] = pd.to_numeric(e[c], errors="coerce")
-        else:
-            e[c] = np.nan
+    skipped = ((e["event_id"] + e["arm"] == "") & e["origin"].isin(CTRL_ORIGINS)
+               & (clock | (e["date"] + e["time"] == "")))
+    e = e[skipped | clock & e["event_id"].str.fullmatch(r"\d+")]
+    # Each once, by its longest line. No two events start in one second, but two alarms can be skipped in one.
+    more = (e["uptime_ms"] + e["origin"]).where(e["event_id"] == "", "")
+    e = e[~e.assign(more=more).duplicated(["date", "time", "more"])]
+    e = e.sort_values(["t0", "uptime_ms"]).reset_index(drop=True)
+    for c in ("duty_pct", "score", "G", "bat_V", "sprayed_s", "litres", "pump_Wh", "pump_J", "mean_pump_I"):
+        e[c] = pd.to_numeric(e[c], errors="coerce")
     return e
 
 
@@ -98,13 +102,14 @@ def _pre_charge_limited(rows, t0, pre_s=PRE_S):
 
 def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT_RANGE,
               washout_min=25.0, washout_tol_c=1.0):
-    """One line per started event (skipped alarms are counted, not analysed)."""
+    """One line per started event (skipped alarms are counted, not analysed). The numbers of the events start again
+    at 1 when the logger loses its saved state, so nothing here goes by them."""
     ev = events[events["event_id"] != ""].copy()
     ev = ev.sort_values("t0").reset_index(drop=True)
     grid = np.arange(0, GAIN_S + 1, 10)
     recs, courses = [], {}
     prev_by_day = {}
-    for _, e in ev.iterrows():
+    for k, e in ev.iterrows():
         t0 = e["t0"]
         t_local = t0.tz_convert(config.TZ)
         local_day = t_local.strftime("%Y-%m-%d")
@@ -118,7 +123,7 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
         pre = None if c is None else c.loc[c.index < 0]
         post = None if c is None else c.loc[(c.index >= POST_S[0]) & (c.index <= POST_S[1])]
         if c is None or pre.empty or post.empty:
-            recs.append(dict(event_id=int(e["event_id"]), usable=False, tod_h=tod_h,
+            recs.append(dict(usable=False, tod_h=tod_h,
                              prev_duty_pct=prev_duty, gap_from_prev_min=gap_min,
                              pre_charge_limited=pre_cl, carryover_flagged=False))
             prev_by_day[local_day] = {"t0": t0, "duty_pct": float(e["duty_pct"]), "t_pre": np.nan}
@@ -130,13 +135,13 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
                  or (pd.notna(prev["t_pre"]) and (t_pre - prev["t_pre"]) < -washout_tol_c))
         )
         c = c.reindex(grid)
-        courses[int(e["event_id"])] = pd.DataFrame({"dT": c["T"] - t_pre, "G": c["G"]})
-        recs.append(dict(event_id=int(e["event_id"]), usable=True, t_pre=t_pre,
+        courses[k] = pd.DataFrame({"dT": c["T"] - t_pre, "G": c["G"]})
+        recs.append(dict(usable=True, t_pre=t_pre,
                          drop_C=t_pre - float(post["T"].mean()), tod_h=tod_h,
                          prev_duty_pct=prev_duty, gap_from_prev_min=gap_min,
                          pre_charge_limited=pre_cl, carryover_flagged=carryover))
         prev_by_day[local_day] = {"t0": t0, "duty_pct": float(e["duty_pct"]), "t_pre": t_pre}
-    out = ev.assign(event_id=ev["event_id"].astype(int)).merge(pd.DataFrame(recs), on="event_id")
+    out = ev.assign(event_id=ev["event_id"].astype(int)).join(pd.DataFrame(recs))
     wh_j = out["pump_Wh"].fillna(0.0) * 3600
     if "pump_J" in out.columns:
         out["pump_J"] = pd.to_numeric(out["pump_J"], errors="coerce").fillna(wh_j)
@@ -146,13 +151,13 @@ def per_event(rows, events, gamma=config.GAMMA_LIT, gamma_range=config.GAMMA_LIT
         out[col] = np.nan
     out["net_method"] = ""
     for mode, g in out[out["usable"]].groupby("load_mode"):
-        ctrl_ids = g.loc[g["duty_pct"] == 0, "event_id"]
-        if len(ctrl_ids) < MIN_CONTROLS:
+        controls = g.index[g["duty_pct"] == 0]
+        if len(controls) < MIN_CONTROLS:
             continue
         out.loc[g.index, "effect_C"] = g["drop_C"] - g.loc[g["duty_pct"] == 0, "drop_C"].mean()
-        dT0 = pd.concat([courses[i]["dT"] for i in ctrl_ids], axis=1).mean(axis=1)
+        dT0 = pd.concat([courses[k]["dT"] for k in controls], axis=1).mean(axis=1)
         for k, e in g.iterrows():
-            c = courses[e["event_id"]]
+            c = courses[k]
             cooling = (dT0 - c["dT"]).fillna(0.0)
             p_ref = P_NOM_W * c["G"].fillna(0.0) / 1000
             gam = {name: abs(x) * (p_ref * cooling).sum() * 10
@@ -331,7 +336,11 @@ def run(folder, out=None, label=SYN):
     out.mkdir(parents=True, exist_ok=True)
     rows = ingest.read_logger(folder)
     events = read_events(folder)
+    if (events["event_id"] == "").all():
+        raise SystemExit(f"no control event has started yet ({len(events)} skipped alarms in ctrl_events.csv)")
     ev = per_event(rows, events)
+    if not ev["usable"].any():
+        raise SystemExit(f"none of the {len(ev)} control events has rows before and after it in the day files")
     arms = per_arm(ev)
     ev.drop(columns=["t0"]).to_csv(out / "per_event.csv", index=False)
     arms.to_csv(out / "per_arm.csv", index=False)

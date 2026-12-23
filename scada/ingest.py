@@ -14,11 +14,12 @@ old (16) and bare-schema (14) formats all load; a column a format lacks is store
 Without a header (serial stream joined after boot) the format is taken from the number of
 fields. A row LONGER than its header (an old file continued by new firmware: columns are
 only ever appended) is read by its own count. A row SHORTER than its header is accepted
-only if its field count matches a known older format (scada/model.py FORMATS) AND it has a
-valid date and time (complete rows of an older CSV version under a newer header); any other
-cut-off or untimed shorter line is a bad line (counted in bad_lines). Leading NUL bytes (a
-card cluster allocated but never written before a power cut) are stripped; a line with NUL
-bytes inside is a bad line.
+only if its field count matches a known older format (scada/model.py FORMATS), it has a
+valid date and time, and no row as wide as its header came before it (complete rows of an
+older CSV version under a newer header); any other shorter line is cut off: a bad line
+(counted in bad_lines), so that the whole row the logger writes after it is the one stored.
+Leading NUL bytes (a card cluster allocated but never written before a power cut) are
+stripped; a line with NUL bytes inside is a bad line.
 DS18B20 readings of 85.0 / -127.0 degC (data/schema.py DS18B20_SENTINELS_C) are stored as
 NULL, like analysis/ingest.py does, for all seven probes (T1..T5 back sheet, T6 tank water,
 T7 spare), and marked in the derived column ds_sentinel (bit k-1 = Tk), which raises the
@@ -57,7 +58,9 @@ def _number(text, integer=False):
 
 
 def _utc_seconds(date, clock):
-    """'2026-11-15', '03:00:00' -> Unix seconds. ValueError if malformed."""
+    """'2026-11-15', '03:00:00' -> Unix seconds. ValueError if malformed (also "6-11-15": the end of a date)."""
+    if len(date) != 10:
+        raise ValueError("not a date")
     y, m, d = (int(x) for x in date.split("-"))
     hh, mm, ss = (int(x) for x in clock.split(":"))
     if not (1 <= m <= 12 and 1 <= d <= 31 and 0 <= hh < 24 and 0 <= mm < 60 and 0 <= ss < 60):
@@ -79,11 +82,12 @@ class RowParser:
         self.last_uptime = s.get("last_uptime")
         self.line_no = s.get("line_no", 0)
         self.bad_lines = s.get("bad_lines", 0)
+        self.full = s.get("full", False)      # a row as wide as its header was there
 
     def state(self):
         return {"header": self.header, "boot_no": self.boot_no, "anchor_ms": self.anchor_ms,
                 "last_uptime": self.last_uptime, "line_no": self.line_no,
-                "bad_lines": self.bad_lines}
+                "bad_lines": self.bad_lines, "full": self.full}
 
     def parse(self, line, wall, pc_time=None):
         """One line -> (kind, row, new_anchor).
@@ -103,7 +107,7 @@ class RowParser:
             return "skip", None, False
         shorter = bool(self.header and len(fields) < len(self.header))
         if self.header and len(fields) == len(self.header):
-            names = self.header
+            names, self.full = self.header, True
         else:
             names = model.FORMATS.get(len(fields))
         if names is None:
@@ -123,7 +127,7 @@ class RowParser:
         except ValueError:
             self.bad_lines += 1
             return "bad", None, False
-        if shorter and t_rtc is None:
+        if shorter and (self.full or t_rtc is None):
             self.bad_lines += 1
             return "bad", None, False
         if any(c in raw for c in BACK_SENSORS):
@@ -212,7 +216,8 @@ def _store_marker(conn, line, source, note=None):
 
 def _store_event(conn, line, source, wall):
     """One /events.csv line ("date,time,uptime_ms,event,detail", UTC) -> logger_events.
-    Header, comments and lines that are not events are skipped. 1 if it was new."""
+    Header, comments and lines that are not events are skipped. 1 if it was new. Of an event
+    that is there cut off and whole, the whole one is kept."""
     line = line.strip()
     if not line or line.startswith(("#", "date,")):
         return 0
@@ -224,6 +229,14 @@ def _store_event(conn, line, source, wall):
         up = _number(f[2], integer=True)
     except ValueError:
         return 0
+    text = ",".join(f[3:]).strip()
+    for old in conn.execute("SELECT id, event, detail FROM logger_events WHERE t_utc IS ? AND uptime_ms IS ?",
+                            (t, up)).fetchall():
+        have = f"{old['event']},{old['detail']}".rstrip(",")
+        if have.startswith(text):
+            return 0
+        if text.startswith(have):
+            conn.execute("DELETE FROM logger_events WHERE id = ?", (old["id"],))
     return historian.insert_event(conn, {"t_utc": t, "uptime_ms": up, "event": f[3].strip(),
                                          "detail": f[4].strip() if len(f) > 4 else "",
                                          "source": source, "ingested_wall": wall})
@@ -306,7 +319,8 @@ class FolderIngest:
             got = self._new_lines(path)
             if got is not None:
                 lines, _, offset, key = got
-                n += sum(store(line, path.name) for line in lines)
+                n += sum(store(part, path.name) for line in lines
+                         for part in re.split("[\x00\ufffd]", line))   # damage (0x00, not text) ends a line
                 self._save(key, offset, {}, wall)
         return n
 

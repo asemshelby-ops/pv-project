@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from analysis import ingest
 from control import analyze, clib, sim
 
 pytestmark = pytest.mark.skipif(clib.find_gcc() is None, reason="no gcc")
@@ -25,6 +26,13 @@ def test_every_event_is_analysed_in_its_assigned_arm(done):
     assert sorted(ev["event_id"]) == sorted(started["event_id"].astype(int))
     assert ev["usable"].all()
     assert set(ev["end"]) >= {"done", "pump_fault", "reboot"}         # intention to treat
+
+
+def test_events_whose_numbers_start_again_are_not_mixed_up(done):
+    """The logger counts from 1 again when its saved state is lost."""
+    rows, events = ingest.read_logger(done[0]), analyze.read_events(done[0])
+    again = events.assign(event_id=events["event_id"].mask(events["event_id"] != "", "7"))
+    pd.testing.assert_frame_equal(analyze.per_event(rows, again).drop(columns="event_id"), done[2].drop(columns="event_id"))
 
 
 def test_spraying_cools_against_arm_0_and_more_water_cools_more(done):

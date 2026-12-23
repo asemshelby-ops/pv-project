@@ -61,6 +61,7 @@ loss, a line damaged on the card): it is left out and COUNTED in
 `df.attrs["rows_malformed"]`, with a warning.
 Raw values are never changed, except for optional per-sensor calibration offsets.
 """
+import csv
 import io
 import pathlib
 import re
@@ -225,7 +226,8 @@ def _read_blocks(path):
     def close():
         if header and lines:
             text = "\n".join([",".join(header)] + lines)
-            tables.append(pd.read_csv(io.StringIO(text), dtype=str).assign(csv_version=version))
+            tables.append(pd.read_csv(io.StringIO(text), dtype=str, quoting=csv.QUOTE_NONE)
+                          .assign(csv_version=version))
 
     for line in pathlib.Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.lstrip("\x00").strip()   # leading NULs: a card cluster after a power cut
@@ -378,9 +380,9 @@ def read_markers(path):
     (table, number of presses that had no RTC time). `marker` numbers the presses of each LOCAL day
     from 1, as the log sheet does, so a press counts once even if it is there twice (after a restart
     the logger may copy a waiting line to the card again) and a line cut off before its millis is none."""
-    lines = [line.replace("\x00", "").strip() for f in card_files(path) or [pathlib.Path(path)]
-             for line in f.read_text(encoding="utf-8", errors="replace").splitlines()]
-    cells = [line.split(",") for line in sorted(lines, key=len)]      # of a press that is there twice the longest is whole
+    lines = [line for f in card_files(path) or [pathlib.Path(path)] for line in        # damage (0x00, not text) ends a line
+             re.split("[\r\n\x00\ufffd]", f.read_text(encoding="utf-8", errors="replace"))]
+    cells = [[c.strip() for c in line.split(",")] for line in sorted(lines, key=len)]    # there twice: the longest is whole
     m = pd.DataFrame([(c + ["", ""])[:5] for c in cells if len(c) >= 3 and c[2].isdigit()], dtype=str,
                      columns=["date", "time", "millis", "code", "meaning"]).drop_duplicates()
     t = pd.to_datetime(m["date"] + " " + m["time"], utc=True, errors="coerce", format="ISO8601")

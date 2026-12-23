@@ -133,6 +133,7 @@ def test_what_the_flash_driver_answers_when_a_file_function_fails(tmp_path):
 static PvFlashRing ring;
 template <class F> void with(const char *name, int error, F call, int works = 0) {
   fails = name, why = error, after = works;
+  errno = EIO;                                             // left over from something else
   const long answer = (long)call();
   fails = "";
   printf("%ld\n", answer);

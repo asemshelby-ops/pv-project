@@ -86,6 +86,14 @@ def test_a_card_that_comes_after_the_start(run):
     assert card == rows and [e for e, _ in events if e.startswith("sd_")] == ["sd_lost", "sd_back"]
 
 
+def test_the_scan_at_the_start_asks_a_refusing_card_once(run, tmp_path):
+    """It writes eight lines to the card. With 3 s for each refusal the first row came half a minute late."""
+    run("run 1000")
+    assert len((tmp_path / "sd/rom_scan.txt").read_text().splitlines()) == 8
+    first = run("set sd_write 0", "set sd_ms 3000", "run 30000")[0][0]
+    assert first[2] < 12000
+
+
 @pytest.mark.parametrize("fault", ["sd_ok 0", "sd_write 0"])
 def test_a_full_flash_gives_up_the_oldest_rows_only(run, fault):
     """The Wi-Fi build has 128 KB for the buffer, about 1.2 h of rows; the card is away for 2 h."""
@@ -670,25 +678,64 @@ def test_a_full_buffer_on_a_silent_flash_still_knows_what_waits():
     sim.run(1)
     assert sim.store("segments") == len(rig.flash) == 128
     assert sim.store("waiting") == sum(f.count(b"\n") for f in rig.flash.values())
+    # The card is back and takes one waiting row at a time. A new row that would need a 129th file goes straight to it.
+    lost, rig.card_in, rig.sd_write_ms = sim.store("n_dropped"), True, 900
+    sim.run(31)
+    assert sim.store("segments") == 128 and sim.store("n_dropped") == lost
+    assert {r["_where"] for r in sim.rows[-31:]} == {"ring", "sd_retry"}
 
 
-def test_a_full_flash_that_removes_nothing_gives_up_one_file():
-    """A second one would make no room either."""
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("saves", [True, False])
+def test_a_full_flash_that_removes_nothing_gives_up_one_file(saves, restart):
+    """A second one would make no room either. If it cannot even save the place behind the file, none is given up."""
+    rig = logger_sim.Rig()
+    boots, rig.card_in = [logger_sim.Sim(rig)], False
+    boots[0].run(200)
+    waiting, remove, save = boots[0].store("waiting"), rig.fs_remove, rig.fs_save
+    rig.flash_capacity, rig.fs_remove = sum(map(len, rig.flash.values())), lambda ctx, seq: 0
+    if not saves:
+        rig.fs_save = lambda ctx, text: 0
+    boots[0].sio = rig.store_io()
+    boots[0].run(40)
+    refused = [r["time"] for r in boots[0].rows if r["_where"] == "LOST"]
+    assert len(refused) == 40 and boots[0].store("waiting") == waiting - 32 * saves
+    rig.card_in = True
+    assert boots[0].marker() == 2                            # the card is back since the last row and takes a press
+    rig.fs_remove, rig.fs_save = remove, save
+    boots[0].sio = rig.store_io()
+    if restart:
+        rig.reboot()
+        boots.append(logger_sim.Sim(rig))
+    boots[-1].run(30)
+    on_the_card = {r["time"] for r in boots[-1].data_rows("/20261125.csv")}
+    missing = len({r["time"] for b in boots for r in b.rows} - on_the_card)
+    assert (40 < missing <= 32 + 40 if saves else missing == 40) and not rig.flash
+
+
+def test_the_place_is_saved_as_soon_as_a_full_flash_has_room():
+    """It has no room for the saved place either until the oldest file is gone. If the board stops right after that, the
+    count of the lines given up must be on the flash."""
     sim = logger_sim.Sim()
-    rig, remove = sim.rig, sim.rig.fs_remove
+    rig, save = sim.rig, sim.rig.fs_save
     rig.card_in = False
     sim.run(200)
-    waiting = sim.store("waiting")
-    rig.flash_capacity, rig.fs_remove = sum(map(len, rig.flash.values())), lambda ctx, seq: 0
+    rig.flash_capacity = sum(map(len, rig.flash.values()))
+    rig.fs_save = lambda ctx, text: sum(map(len, rig.flash.values())) < rig.flash_capacity - 100 and save(ctx, text)
     sim.sio = rig.store_io()
+    sim.run(1)
+    assert sim.store("n_dropped") == 32 and rig.flash_state.split()[2] in ("32", b"32")
+
+
+def test_a_flash_that_refuses_every_third_read_costs_no_row():
+    sim = logger_sim.Sim()
+    rig, read, calls = sim.rig, sim.rig.fs_read, itertools.count()
+    rig.card_in = False
     sim.run(40)
-    refused = [r["time"] for r in sim.rows if r["_where"] == "LOST"]
-    assert len(refused) == 40 and sim.store("waiting") == waiting - 32
-    rig.card_in, rig.fs_remove = True, remove
+    rig.card_in, rig.fs_read = True, lambda *call: -1 if next(calls) % 3 == 2 else read(*call)
     sim.sio = rig.store_io()
-    sim.run(30)
-    on_the_card = {r["time"] for r in sim.data_rows("/20261125.csv")}
-    assert len(refused) < len({r["time"] for r in sim.rows} - on_the_card) <= 32 + 40 and not rig.flash
+    sim.run(60)
+    assert [r["time"] for r in sim.data_rows("/20261125.csv")] == [r["time"] for r in sim.rows] and not sim.store("n_dropped")
 
 
 def test_restarts_while_the_card_is_away_do_not_use_up_the_files():
@@ -755,16 +802,21 @@ def test_the_buffer_works_as_soon_as_the_flash_answers():
     assert 3 <= lost < 10 and max(int(r["ring_dropped"]) for r in boots[1].rows) == lost     # three rows and their events
 
 
-def test_a_file_that_the_start_could_not_count_is_counted_later():
+@pytest.mark.parametrize("files", [2, 11])
+def test_a_file_that_the_start_could_not_count_is_counted_later(files):
+    """The last one is a short one. No new row goes into it."""
     rig = logger_sim.Rig()
     rig.card_in = False
     boots = [logger_sim.Sim(rig)]
-    boots[0].run(40)                                         # a full file and a short one
+    boots[0].run(32 * files - 22)
+    assert len(rig.flash) == files
     rig.reboot()
     count, rig.fs_lines = rig.fs_lines, lambda ctx, seq, off: -1
     boots.append(logger_sim.Sim(rig))
-    rig.card_in, rig.fs_lines = True, count
+    rig.fs_lines = count
     boots[1].sio = rig.store_io()
+    boots[1].run(1)
+    rig.card_in = True
     boots[1].run(20)
     assert [r["time"] for r in boots[1].data_rows("/20261125.csv")] == [r["time"] for b in boots for r in b.rows]
     assert given_up(boots[1].events()) == 0 and boots[1].store("waiting") == 0
@@ -783,6 +835,10 @@ def test_the_count_of_lost_lines_survives_a_restart():
     boots.append(logger_sim.Sim(rig))
     boots[1].run(3)
     assert lost >= 2 and [int(r["ring_dropped"]) for r in boots[1].data_rows("/20261125.csv")] == [0] * 3 + [lost, 0, 0]
+    rig.reboot()                                             # it has been said: not again
+    boots.append(logger_sim.Sim(rig))
+    boots[2].run(3)
+    assert [int(r["ring_dropped"]) for r in boots[2].data_rows("/20261125.csv")][6:] == [0] * 3
 
 
 @pytest.mark.parametrize("refusals, stuck", [(150, False), (3, True)])
