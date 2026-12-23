@@ -160,8 +160,8 @@ CSV v2 the unmapped column is **empty**; in older files T1..T5 followed the scan
 Bit 8 (`SD_RETRY`) now reads "not on the card at the first attempt" (second attempt, or
 through the ring). New bit 9 (`SD_BUFFERED`): the row waited in the ring (§5).
 
-**Version line.** Every block of rows starts with the line `# nasim-logger-csv v2` and
-the header line. The logger writes such a block at the top of a new file and with the
+**Version line.** Every block of rows starts with the line `# nasim-logger-csv v2` (today `v7`: the
+number went up with every new column) and the header line. The logger writes such a block at the top of a new file and with the
 first rows after every boot, so a file may contain several blocks, also of different
 formats (a firmware update at midday). Files without the line are older: 16 columns
 (version 0) or 21 (version 1). `analysis/ingest.py` reads block by block and gives every
@@ -195,13 +195,20 @@ flash); the card is reached through `PvSdCard`, the flash through `PvFlashRing`.
    Copying is limited to 64 lines and 1 s per row, so a long backlog drains over several rows
    without stopping the sampling.
 
+**Every block on the card is read back** (since 2026-12-23). The SD library of the ESP32 core 3.3.8 has a fault: when
+the card refuses a **single** block (a bit flipped on the wire, a bad spot), the library reports it as written
+(`sd_diskio.cpp`, `sdWriteSector`). The logger then said "stored" and the row was gone without a trace. Now the logger
+reads each block it wrote and compares it, and writes it again up to three times (`pv_sdcard.cpp`); if it still differs
+the write counts as refused and the line goes the usual way. Tried on a PC with the real library, FAT code and card
+protocol: one refused block at every place of an append, 176 cases, nothing missing.
+
 **One damaged file on a good card** (since 2026-12-22). A bad spot under the end of one file, or
 a damaged entry in the directory, makes the card refuse every write to this file and take all
 others. Since lines wait behind older ones, one such file held up everything. Now, after six
 refusals in a row (`PVSTORE_FILE_TRIES`, about 1 min), its lines go to a second file,
 `/20261125.csv` → `/20261125_2.csv`, `/markers.csv` → `/markers_2.csv` and so on: event `file_bad`.
 If the second file is refused too, it is the card, and the first is tried again. The damaged file
-is not touched any more until the next restart, which tries it first. All programs on the PC read both files, so **copy
+is not touched any more until the next restart, which tries it first. The programs on the PC read both files, so **copy
 everything that is on the card**. No real damaged card has been tried.
 
 **Exactly once.** A write can fail after its bytes reached the card, and power can go
@@ -221,7 +228,10 @@ two files it is in.
 
 **The ring.** Segment files `/ring/NNNNNNNN.seg` of 32 lines each, written by appending
 only (LittleFS appends cheaply but rewrites a file to change its middle), plus
-`/ring/state.txt` with the place of the oldest line not yet on the card. Everything is on
+`/state/state.txt` with the place of the oldest line not yet on the card (until 2026-12-23
+`/ring/state.txt`, which is still taken over). It has a folder of its own because every save writes the list of files
+of its folder again: that of `/ring` is long, and that of the top folder stands in the two blocks without which the
+flash cannot be mounted at all. Everything is on
 flash: lines survive a watchdog reset and a power cut, and the next boot goes on
 (`ring_found`). A file whose lines cannot be counted at that boot is copied as far as it can be
 read (`ring_error`). A file that cannot be read at three rows in a row, while the flash can read
@@ -229,11 +239,12 @@ another one, is given up and counted; if nobody knows how many lines it had, it 
 (32). A file that is copied but cannot be removed is removed at a later row: it takes room, and a
 later boot could copy it once more.
 
-**Full.** Capacity 128 segments = 4096 lines ≈ 11 h of rows, or less if the 1.4 MB
-partition fills first. When full, the **oldest segment (32 lines) is given up** to make
+**Full.** Capacity 128 segments = 4096 lines ≈ 11 h of rows (today's rows, 234 bytes each in the buffer), or less if
+the 1.4 MB partition fills first: with lines above 256 bytes it takes about 3,580 rows, 10 h (the real LittleFS code on
+a PC). When full, the **oldest segment (32 lines) is given up** to make
 room for the newest, and counted: column `ring_dropped`, event `ring_full` (once per
 outage), and the total in `ring_flushed` when the card is back. Sampling never stops.
-Only a flash with less than 12 KB free counts as full (`PVSTORE_FULL_BYTES`). A line that is
+Only "no space" from the file system counts as full. A line that is
 refused for another reason is lost alone; the waiting ones stay (since 2026-12-22). They also stay
 when the flash answers nothing at all for a while, full or not: a file is given up only if it can be
 removed or the place behind it can be saved, because otherwise it would make no room (since
@@ -244,8 +255,9 @@ only if the time used so far plus the slowest line of this chunk still fits in t
 (Before, the check was only "1 s not yet over", so the last line could end past it: on a
 card taking 300 ms per write the fake measured 1.24 s per chunk, now ≤ 0.95 s.) A card
 that stalls on one write overshoots by that write only, and the stall then ends the
-chunk. With the fake's card times a full ring (4096 lines) goes back in 186 rows, about
-23 lines per row, ≈ 31 min `[EST]`, no chunk over 1 s and no row over 1.2 s; a card at
+chunk. **A full ring needs about an hour to go back** `[EST]`: 0.8 to 1.2 h on a PC with the real LittleFS code and
+typical times (45 ms to erase a block, 30 to 60 ms per line on the card), about 13 lines per row, 1 s of work per
+row, at most 2 s. (With the fake flash, which costs no time, it is 186 rows, 31 min.) A card at
 450 ms per write still gets 2 lines per row, so the backlog shrinks, slowly. Tests:
 `test_a_full_ring_goes_back_…`, `test_a_record_that_might_not_fit_…`,
 `test_a_card_that_stalls_…`, `test_full_ring_and_every_sensor_at_its_time_out_…`
@@ -253,16 +265,29 @@ chunk. With the fake's card times a full ring (4096 lines) goes back in 186 rows
 meanwhile join the end of the ring; if the ring is still full when one arrives, the
 oldest segment is given up as above. If
 the flash itself cannot be used, a line that cannot reach the card is counted the same way
-(`ring_error`) and the next row that reaches the card carries `SD_RETRY`.
+(`ring_error`) and the next row that reaches the card carries `SD_RETRY`. A flash that does not answer is asked again at
+every row, so the buffer comes back by itself.
 
 **One outage, two events** (since 2026-12-22). `sd_lost` comes with the first failure, `sd_back` with
 the first line that reaches the card, not with the mount: a card can mount and still refuse every
 write.
 
-**Never formatted.** The logger mounts the card with `PvSdCard::begin()`, which cannot
-format; the store's driver table has no format function; a test checks both. The one
-thing that is formatted, once, is the **internal** flash partition if it holds no LittleFS
-(first boot of this firmware, after two failed mounts): event `ring_formatted`.
+**Never formatted: the card.** The logger mounts it with `PvSdCard::begin()`, which cannot
+format; the store's driver table has no format function; a test checks both.
+
+**When the internal flash is formatted** (`pv_flashring.cpp`; always told, event `ring_formatted` with the reason):
+
+| Situation | What happens | Lost |
+|---|---|---|
+| It holds no LittleFS (first start of this firmware) | formatted at once | nothing |
+| It holds one, or does not answer, and cannot be mounted | tried again at every row; formatted after 30 failures in a row (5 min) | the rows that waited in it; the event says so, not how many |
+| LittleFS stopped the board 3 times in a row within 10 min of a start | formatted before the next mount | the same |
+| It stopped the board 6 times in a row | left alone until the power is cut: the logger goes on with the card only | nothing more |
+
+Why the last two (since 2026-12-23): LittleFS can stop the board itself, with an "assert" after a refused write or
+erase, or with a division by zero at **every** mount if the flash is damaged in the wrong place. One stop is one restart
+and costs no stored row. But the second kind restarted the board for ever, and no row was stored, not even on a good
+card. Found on a PC with the real LittleFS code and made-up flash faults, never seen on a board.
 
 Not buffered: `/rom_scan.txt`, and the pump files `/pump_log.csv` and `/PP*.csv` (only with
 `ENABLE_PUMP 1` or `HAS_FLOW 1`, bench and spray tests). They are written with the checked
@@ -294,7 +319,7 @@ bad read), to **disappear** (no answer) or to be **slow** (each call takes as lo
 driver allows). The fake card can be pulled and put back, can refuse a write, can write
 half a line, and can report failure for a write that did land; the fake flash can be
 full, refuse writes or be unusable; `rig.reboot()` is a restart with the card and the
-flash as they were. `tests/test_logger_robustness.py`, 81 tests: the row text (every
+flash as they were. `tests/test_logger_robustness.py`, 86 tests: the row text (every
 field, empty fields, date arithmetic against Python), the ROM table (scan order, missing
 probe, zero rows, unknown ROMs once), retry at the next row, counters and the one report,
 the PaHub rule, every sensor gone at once, the slowest possible row, the time rules, the
@@ -303,7 +328,7 @@ failed write, a write that failed but landed, a half-written line, order during 
 flush, the flush limits, ring full, flash full, flash unusable, a restart with lines in
 the ring (also with a full ring), a power cut between the card write and the saved place, markers and events in
 the ring, an outage over midnight, an old-format day file on the card; and loading the
-simulated card with `analysis/ingest.py`. Four more pin the sketch's text: the watchdog,
+simulated card with `analysis/ingest.py`. Some pin the sketch's text: the watchdog,
 the first statement of `setup()`, the boot event, and that nothing is written past the
 store.
 
@@ -313,6 +338,8 @@ away or refuses writes, one damaged file, a flash that is full, refuses or does 
 that comes and goes or stays away for two months, failing sensors, power cuts, and marker presses at
 any moment of a row. It also lets every single storage call of an outage fail once, or the board
 restart in it, and mixes all storage faults at random over days (`PV_RANDOM_DAYS=100`).
+`tests/test_storage_drivers.py` compiles the two real drivers (card and internal flash) against small stand-ins of the
+ESP32 functions they call, and lets each of those fail.
 
 What they show: the decisions are right whatever the drivers return. What they do not
 show: that the real drivers return within their limits on the real buses (§8).
@@ -474,7 +501,8 @@ normal build again. Also power-cycle once: `…,boot,reset=POWERON (1); heap …
 
 **Step 5 — first boot of this firmware**: the Serial banner must show
 `# watchdog on the loop task: 30000 ms; LittleFS ring: ready, 0 lines waiting`, and
-`/events.csv` a `ring_formatted` line once (never again at later boots).
+`/events.csv` a line `ring_formatted,internal flash formatted: it held no LittleFS (first use)` once. A later one
+gives another reason and means damage (§5).
 
 ## 10. Needs board
 
@@ -514,9 +542,10 @@ Cannot be confirmed without hardware; none of it is claimed.
 13. **LittleFS on the real flash**: mount and first format on this board (partition
     `spiffs`, 1.4 MB), time of one append and of one state save (they add to `cycle_ms`
     during an outage and a flush), behaviour when the partition is full, and that the
-    files survive a reset and a power cut as the design assumes.
+    files survive a reset and a power cut as the design assumes. (On a PC the real LittleFS
+    code does all of this; its flash is a model.)
 14. **A long outage**: a night without the card (≈ 4000 lines), then the copy back:
-    duration, `cycle_ms` during it, and `ring_dropped` = 0.
+    duration (about an hour expected), `cycle_ms` during it, and `ring_dropped` = 0.
 15. ~~Load build~~: removed with the PWM load (2026-11-21). For the pump build
     (`logger_pump`): the pump protection is not serviced during a card flush or a device
     restart; check the trip reaction time with the pump running while the card is pulled.

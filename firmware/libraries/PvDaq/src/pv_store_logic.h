@@ -59,7 +59,7 @@ extern "C" {
 #define PVSTORE_REC_MAX 440        /* one ring record: kind, key length, path, line */
 #define PVSTORE_WORK_MAX 1024      /* header block + line, written in one append */
 #define PVSTORE_SEG_RECORDS 32     /* records per segment file (5 min 20 s of rows) */
-#define PVSTORE_MAX_SEGMENTS 128   /* the 1.4 MB flash is full first: about 3600 rows, 10 h */
+#define PVSTORE_MAX_SEGMENTS 128   /* 4096 records, 11.4 h of rows; above 255 bytes each the 1.4 MB flash is full first (10 h) */
 /* The copy of the ring back to the card goes in CHUNKS, one per row (pvstore_service), so
  * a full ring never holds one loop pass near the watchdog (30 s, 15 s with
  * the load). A chunk is at most FLUSH_MAX records and FLUSH_BUDGET_MS of time (the mount

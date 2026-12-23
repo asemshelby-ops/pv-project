@@ -16,6 +16,22 @@ only — they are not measurements.
 4. **INA226 reset check (new 2026-11-13, not done yet):** the panel INA226 driver now resets
    the chip every time it starts it. Run step 4a below once with the logger that will go
    outdoors, before it goes.
+5. Temperature sensors: water bath, `T_ROM` filled in (section 5), and written down with a photo which number sits
+   where on the module.
+6. Button check (section 9) and fault test: unplug a sensor, the hub, the card
+   (`docs/paper/13-logger-robustness.md` section 9, about 30 min).
+7. **USB check `[OPEN]`, 1 minute.** Outdoors the 5 V converter feeds the board; for the daily check a laptop is
+   plugged in as well. Nobody has checked yet whether our board may have both. (Espressif says for its own
+   ESP32-DevKitC: one supply at a time, or the board or the supply can be damaged.) Converter on, USB cable in the
+   board, its other end free: hold a 1 kΩ resistor across the two **outer** contacts of the USB-A plug and measure the
+   voltage over it `[REC]` (without the resistor the meter can show a few volts that are only leakage).
+   Below 0.5 V: the board lets nothing back into the cable, so the laptop may be plugged in while the converter runs.
+   More: **never plug the laptop in while the converter feeds the board**; read the card instead (doc 05 §2a). Write
+   the result here.
+8. Clear the bench data away: copy the whole card to `data/raw/bench_<date>/`, check that the copy opens, then delete
+   the files on the card. Otherwise the button presses made on the bench that day are counted as the first lines of
+   the first log sheet.
+9. First evening outdoors: read two rows (doc 05 §2a). Do not wait a week for the first look.
 
 ## Soiling: cleaning schedule and markers (short form)
 
@@ -36,12 +52,14 @@ Full protocol and log sheet: `docs/paper/05-daily-logging-and-cleaning.md`.
 
 ```bash
 python firmware/build_all.py                 # compile everything (no flashing)
-arduino-cli upload -p COM3 firmware/tests/ds3231
+arduino-cli upload -p COM3 --input-dir out/firmware_build/ds3231 firmware/tests/ds3231
 arduino-cli monitor -p COM3 -c baudrate=115200
 ```
 
-The logger needs the NASIM include paths, so build it with `build_all.py logger`, then
-upload with `arduino-cli upload -p COM3 --input-dir out/firmware_build/logger firmware/logger`.
+`build_all.py <name>` builds only the sketches with that name in theirs; each build lies in
+`out/firmware_build/<name>`, so every upload needs its `--input-dir`. The logger needs the NASIM include paths, so
+always build it that way, then
+`arduino-cli upload -p COM3 --input-dir out/firmware_build/logger firmware/logger`.
 
 Every sketch drives the pump (GPIO32) LOW first, then the two outputs reserved for Stage 2 (GPIO33, GPIO14). Even so, fit
 the 10 kΩ gate pull-down before connecting the pump MOSFET.
@@ -112,9 +130,9 @@ UTC; every logged timestamp is UTC, and the logger adds +3 h (Makkah) only for N
 Drift record: before it sets the clock, the script asks the sketch for the RTC time
 (command `NOW`, answered at the RTC's second edge) and appends one line to
 `firmware/tools/rtc_set_log.csv`: the offset RTC − PC and, from the second run on, the
-drift in s/day and ppm since the previous setting. Re-run it weekly during the campaign
-(this needs the ds3231 test sketch flashed, then the logger flashed again) and commit the
-log file. Expect below ≈ 0.3 s/day (datasheet); an older ds3231 sketch without `NOW`
+drift in s/day and ppm since the previous setting. During the campaign compare the clock once a week by eye (doc 05
+§6) and set it again only if it is more than 5 s off: setting it needs the ds3231 test sketch flashed, then the logger
+flashed again. Commit the log file. Expect below ≈ 0.3 s/day (datasheet); an older ds3231 sketch without `NOW`
 still sets the clock, and the log line says the offset was not measured.
 
 Correct output: one line per second, the seconds counting up, die temperature near room
@@ -209,8 +227,9 @@ Flash the logger (`build_all.py logger`, upload from `out/firmware_build/logger`
 | 6 | Re-start path: while the logger runs, pull the panel unit's Grove cable, wait two rows, plug it back. (Hot-plugging glitched the bus on our bench once: if other devices drop out, note it and power-cycle.) | Rows without the unit: empty `voltage,current,power`, `status` with bit 16, `sens_fail` with 1024 (INA226) and `f_ina` counting. First row after plugging back: values as in 1, bit 16 gone, and **`current` not 0** (the unit was re-powered: the calibration must have been written again) |
 | 7 | Flash `tests/ina226`. | Still `IDs 0x5449 / 0x2260` and `current LSB 500.0 uA`; values update every second |
 
-Record date, meter model, and the rows of steps 1–6. All seven must pass before the
-logger is installed outdoors. If one fails: do not deploy; the fix is to remove the
+Record date, meter model, and the rows of steps 1–6. Steps 1–4, 6 and 7 must pass before the
+logger is installed outdoors; step 5 needs the pump, so it follows after the bucket test. If one fails: do not
+deploy; the fix is to remove the
 `ina_.reset()` line in `pv_ina226.cpp` (the logger then behaves as before 2026-11-13) and
 report it.
 
@@ -368,16 +387,21 @@ Accuracy is a few ms `[EST]`: check it against the external logger. A press befo
 first edge is found, or with the RTC missing since the start, writes `,,millis,…`. If the RTC fails
 later, the last edge that was found still serves; the time of a press then drifts like that of the rows
 (`TIME_ESTIMATED`), about 1–2 s a day `[EST]`. 40 ms debounce; a press counts from 50 ms on. **Hold each press
-about 0.2 s**, and wait for the `# marker` line: it says what the logger understood.
+about half a second**, and wait for the `# marker` line: it says what the logger understood. (While the internal flash
+erases a block, the button is not read: typically 45 ms, at most 400 ms by the data sheet of a common 4 MB chip,
+W25Q32JV; which chip is in our module is not known. That is why 0.2 s, the old advice, is too short.)
 
-**Bench check, 5 minutes (firmware since 2026-12-22, checked on a PC only).** The logger used to miss
+**Bench check, about 20 minutes (firmware since 2026-12-22, checked on a PC only).** The logger used to miss
 presses while it read a row, about 1 s of every 10 s.
 
 1. Card in. Give 20 times **3 short presses**, about 7 s apart, so they fall on every moment of the 10 s row.
-   Right: 20 rows `shade_cloth_on` in `/markers.csv`, no other code, none missing.
+   Right: 20 rows `shade_cloth_on` in `/markers.csv`, no other code, none missing. Anything else: look for the cause
+   (button, wire, GPIO27) before the logger goes out.
 2. Pull the card out, wait 10 minutes, give 10 more. Put it back in and give 10 more at once, while the waiting rows
-   are copied. Wait 1 minute: 40 rows `shade_cloth_on`. These presses compete with the writes to the internal flash;
-   note how many are missing **and how many have another code** (2 presses seen instead of 3 = `tank_refilled`).
+   are copied. Wait 1 minute: 40 rows `shade_cloth_on`. These presses compete with the writes to the internal flash,
+   so up to 2 of these 20 may be missing or have another code (2 presses seen instead of 3 = `tank_refilled`). That is
+   no reason to stop: on the roof every mark is **one** press of half a second. More than 2: tell the team. Write the
+   number down.
 
 The 10 s CSV schema has no test_marker column yet: it is a proposed addition awaiting
 confirmation (CLAUDE.md), so presses go to their own file. Rows written before 2026-11-10
@@ -391,16 +415,19 @@ Correct output on Serial:
 # PV Phase 0 logger. NASIM-GBT (no wind, double) trained on SYNTHETIC data.
 # alarm = 1 NASIM-GBT (p >= 0.980, 2 rows) + 2 threshold (rise >= 2.70 C in 10 min) + 4 CUSUM (kappa 0.020 C, h 2.00 C); settings from SYNTHETIC data
 # timestamps are UTC (DS3231)
-# boot ROM scan, UTC 2026-11-05 06:59:48: 7 DS18B20 on the bus, T_ROM has 7 of 7 rows
+# boot ROM scan, UTC 2026-12-02 07:00:00: 5 DS18B20 on the bus, T_ROM has 5 of 7 rows
 # 0,28-xx-xx-xx-xx-00-00-xx,crc ok,genuine pattern,T1
 # ... (one line per sensor; the same lines go to /rom_scan.txt)
-# nasim-logger-csv v3
-date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,wind,p,alarm,D,load_mode,sweep_id,uptime_ms,status,T6,T7,pyr_mV,sens_fail,f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,ring_rows,ring_dropped,cycle_ms,bat_V
-2026-11-05,07:00:00,41.1250,...,812,13.9120,4.8810,67.9049,NaN,,0,NaN,controller,0,12345,0,40.0625,39.8750,809,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12.954
-# status: DS3231=ok; BME280=ok; PaHub=ok; INA226 panel=ok; DS18B20=ok; PYR20 Modbus=ok; PYR20 analog=ok (presence cannot be detected on an analog pin); microSD=ok;
+# watchdog on the loop task: 30000 ms; LittleFS ring: ready, 0 lines waiting
+# nasim-logger-csv v7
+date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,wind,p,alarm,D,load_mode,sweep_id,uptime_ms,status,T6,T7,pyr_mV,sens_fail,f_T1,f_T2,f_T3,f_T4,f_T5,f_T6,f_T7,f_env,f_rtc,f_hub,f_ina,f_pyr,f_sd,ring_rows,ring_dropped,cycle_ms,bat_V,ctrl_mode,event_id,arm,T_encl,probe_flag
+2026-12-02,07:00:00,30.0115,30.1116,30.2117,30.3118,30.4119,20.00,20.00,100,10.0008,1.0004,10.0047,NaN,0.010000,0,NaN,controller,0,353,0,,,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12.800,off,,,40.00,0
+# status: DS3231=ok; BME280=ok; PaHub=ok; INA226 panel=ok; DS18B20=ok; PYR20 Modbus=ok; PYR20 analog=ok; microSD=ok; LittleFS ring=ok;
 ```
 
-(The values in this example are illustrative, not measurements.)
+(The values come from the logger's program on a PC, not from a measurement. `T_ROM has 5 of 7 rows`: the two further
+probes, T6 and T7, are not fitted yet, so their columns are empty.) The `# status:` line comes after the first row and
+then only when the place the rows go to changes. For a daily look use the rows: doc 05 §2a.
 
 - Date and time are UTC (10:00 in Makkah = 07:00 in the log).
 - One row every 10 s; the time column steps by 10 s with no drift (millis schedule).
@@ -418,14 +445,14 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
   and when T1–T5, ambient, irradiance or the time is missing.
 - `wind` is `NaN` (not measured) while `HAS_ANEMOMETER` is 0; an empty field elsewhere means a failed read.
 - SD files: `/YYYYMMDD.csv` per UTC day (03:00 to 03:00 Makkah time). A new file, and the
-  first rows after every boot, start with the line `# nasim-logger-csv v2` and the header.
+  first rows after every boot, start with the line `# nasim-logger-csv v7` and the header.
 - A file that the card refuses six times in a row goes on in a second one, for example `/20261125_2.csv` or
-  `/markers_2.csv` (event `file_bad`). **Copy everything that is on the card**; the PC programs read both. After
+  `/markers_2.csv` (event `file_bad`). **Copy everything that is on the card** (doc 05 §6); the PC programs read both. After
   `file_bad` check the card on the PC, or change it.
 - `D` and `sweep_id` are always `NaN` and `0`; `load_mode` is `controller` (what `LOAD C` set;
   `LOAD R` / `resistor` exists but is unused since 2026-11-22; kept across reboots; each change
   is an event in `/events.csv`);
-- `bat_V` (last column, CSV v3): the battery voltage from the pump/battery INA226, every row;
+- `bat_V` (since CSV v3): the battery voltage from the pump/battery INA226, every row;
   empty = no reading. The analysis flags rows where it stays ≥ 13.7 V for more than two rows
   (`charge_limited`, `config.CHARGE_LIMIT_V`): a full battery, the controller cuts the
   module's current and the module heats;
@@ -436,11 +463,12 @@ date,time,T1,T2,T3,T4,T5,T_ambient,humidity,irradiance,voltage,current,power,win
   NASIM is reset only after 5 such rows in a row (bit 128, and a `# detector reset` line).
 - A row without RTC time is still written (date and time empty, status bit 1).
 - **Card missing or failing (since 2026-11-21):** rows, events and markers then wait in a
-  ring buffer on the ESP32's own flash (LittleFS, about 11 h of rows) and are copied to the
+  ring buffer on the ESP32's own flash (LittleFS, 10 to 11 h of rows) and are copied to the
   card, in order, when it is back; the card is tried again at every row. Such rows carry
   status 256 + 512 and `sens_fail` 4096; `ring_rows` shows how many lines wait. The logger
   never formats the card. On its very first boot this firmware formats the *internal*
-  flash partition once (`ring_formatted` in `/events.csv`).
+  flash partition once (`ring_formatted`, "it held no LittleFS (first use)", in `/events.csv`). The same event with
+  another reason later on means that the internal flash was damaged and what waited in it is lost.
 - **Watchdog (since 2026-11-21):** if `loop()` does not come round for 30 s the chip
   resets and goes on logging. Every boot writes a `boot` line to `/events.csv` with the
   reset reason (`POWERON`, `TASK_WDT`, `BROWNOUT`, ...) and, after a watchdog reset, the
@@ -744,6 +772,8 @@ watts can flatten it overnight. The controller's load output usually switches th
 low voltage (LVD — check the manual), but the logger is on the battery itself, through the
 buck: once the battery is that low the logger loses power too. Decide with the supervisor:
 lamp power, and whether the lamp may follow the controller's LVD or a timer at night.
+**Until that is decided `[REC]`:** lamp off in the evening (after 18:00), on again at the morning check, both times on
+the log sheet.
 
 **First check (10 min):** type `LOAD` → `controller`; rows show `load_mode = controller` and a
 plausible `bat_V`; `/events.csv` has a `load_mode` line at the boot. (Command check only:
@@ -792,8 +822,7 @@ Code: `PvDaq/src/pv_ctrl_logic.h` (rules), `control/` (PC copy, simulation, anal
    rise after it is the spike (the supervisor counts it). Write the times on the day's sheet.
 4. Leave it. Each alarm → an event (≈ 6 rows with `event_id`/`arm`) or a skipped alarm with its
    reason in `/ctrl_events.csv`. Re-heat alarms after a spray are skipped as `lockout`.
-5. Evening: `CTRL OFF`. Copy the card: the day files, `/ctrl_events.csv`, `/events.csv`,
-   `/pump_log.csv`, `/PP*.csv`, `/markers.csv`. Weigh the tank.
+5. Evening: `CTRL OFF`. Copy **everything** on the card (doc 05 §5 and §6). Weigh the tank.
 
 **What stops a spray** (each is in the events file):
 

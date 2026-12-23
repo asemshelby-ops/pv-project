@@ -4,33 +4,40 @@ Short log, newest first. One short entry per finished job. Older details live in
 
 ## 2026-12-23 — The logger keeps and labels all it can (`logger-field-faults`, from main `2701987`)
 - Before Campaign 1 the real `logger.ino` ran on a PC, on the fake board, with card, flash, clock, sensors and supply
-  failing. Fixed from the audit: H3, M2, M3, L2, L8, parts of L6 and L9, and faults that nobody knew (M7, L14 and smaller
-  ones).
+  failing. Fixed from the audit: H3, M2, M3, L2, L8, L9, parts of L6, and faults that nobody knew (M7, M8, M9, L14 and
+  smaller ones).
 - Marker button: 8.8 % of the codes were lost or saved as another one, because nobody looked at the button for about
   1 s of every row. An interrupt notes every edge now: 5,157 of 5,157 right, at the right time, also while the clock
-  chip does not answer.
-- Buffer: a card that refuses writes for 11 h cost 2,601 rows, now none (14 h: 3,687, now the 988 that no longer fit).
-  One line that the flash refused cost up to 30 waiting rows, now only itself. A buffer file that could not be counted
-  at boot was deleted after its first line. One outage gives one `sd_lost` and one `sd_back`.
+  chip does not answer. Press for half a second: the interrupt waits while the internal flash erases a block.
+- Buffer: a card that refuses writes for 11 h cost 2,600 rows, now none (14 h: 3,687, now the 988 that no longer fit).
+  An internal flash that answers badly for a while costs only the lines it refuses in that time.
+- **The SD library of the core says "written" when the card refused a block** (M8): the row was gone and nothing told
+  it. `pv_sdcard.cpp` reads every block back now. In 176 places, one refused block each: no row missing.
 - One damaged file on a good card held up every other file. Its lines go to `/NAME_2.csv` now (event `file_bad`), and
-  all programs on the PC read both files. **Copy everything that is on the card**, not only the day files.
+  the PC programs read both files. **Copy everything that is on the card**, not only the day files.
+- A damaged internal flash can no longer restart the board for ever (M9; the first repair of this branch had made that
+  possible). It is formatted once, told by `ring_formatted`.
 - `T_encl` said 17.00 °C when its read failed, now nothing. A good back sensor was called "stuck" 2 min after the clock
   chip came and went, now not before 30 min. 24.8 days after a clock chip died the dates jumped back by 49.7 days; now
   such a row has no date.
-- On the PC a press or a control event that is on the card twice counts once, and of a half line and a whole one the
-  whole one.
-- Two reviewers who had not seen the work found 20 things in all, fixed or written down. The worst of the second round:
-  an internal flash that answered nothing for 30 s cost 32 waiting rows that were still there, now none. Tests of such
-  spells showed one more: buffer files that could not be deleted stayed for good and took the room of the next outage.
-  Also: a damaged `/PP*.csv` looked like a card outage; the SCADA replay of a day in two files left presses out; the daily
-  report gave the rows lost in the longest outage only, now those of all. Nobody has reviewed these last fixes.
-- Checks: one failure, or one restart, at each of 321 storage calls of an outage; 300 random days with all storage
-  faults mixed (1,350,683 rows, 9,260 presses), nothing lost that card or flash could take; 138,252 rows with
-  failing sensors and clock, no wrong value; 116 deliberately broken versions, all noticed by the tests.
-- All five logger versions compile (`logger`: 566,634 B of flash, +3,820, and 37,768 B of RAM, +752); the tests pass on
-  Windows and Linux.
-- `pv_config.h` and the columns of the row file are unchanged. Not run on a board: BRINGUP §9 has a 5-minute check of
-  the button. What is left is in docs/known-issues.md.
+- On the PC: a press or a control event that is on the card twice counts once; a damaged or half line hides no whole
+  one, stops no program and makes up no press. The daily report adds up the rows lost in all outages of a day.
+- Five reviewers who had not seen the work looked at storage, flash and card chips, PC programs and instructions. On a
+  bench made of the real LittleFS and SD library code, with made-up faults that are far more frequent than real ones, `main`
+  lost 21 % of the rows without telling it, the first version of this branch (`f02cf97`) 15 %. Now 0.01 % on the same days;
+  at most 0.5 % on others, in a flash that had to be formatted. What is given up otherwise is told (`ring_dropped`), except
+  when card **and** flash are dead at a restart.
+- Instructions: how to see in two rows that the logger is fine (docs/paper/05 §2a), what to copy and when a card may be
+  cleared, and a check to do **before** a laptop is plugged in while the 5 V converter runs (BRINGUP, "Before logging").
+- Checks: 300 random days of 12 h with all storage faults mixed (1,350,659 rows, 9,223 presses), nothing lost that card
+  or flash could take; every storage call of 16 typical outages failing once in every way (20,004 runs of a checker that
+  a reviewer wrote), no line lost without being counted; one refused operation at each of 700 places of the internal
+  flash cost at most the line of that moment and the next, and four times one restart; 138,252 rows with failing sensors
+  and clock, no wrong value; 218 deliberately broken versions, all noticed by the tests.
+- Not compiled for the board yet in this state (`f02cf97` was, all five logger versions: `logger` 566,634 B of flash and
+  37,768 B of RAM).
+- `pv_config.h` and the columns of the row file are unchanged. Not run on a board: BRINGUP §9 has a bench check of about
+  20 minutes. What is left is in docs/known-issues.md.
 
 ## 2026-12-22 — A bad back sensor no longer counts in the reports (`daily-report-bad-sensor`)
 - The daily report, the 08:00 Telegram message (`scada/notify.py`) and the Power BI table leave out a back sensor that

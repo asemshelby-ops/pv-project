@@ -6,7 +6,10 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 ## Hardware / firmware (STATUS §6)
 - Values still assumed until the bucket test: PUMP_D_MIN 0.50, PUMP_I_DRY_A 0.20 A
   (the dry-current threshold is above the twin pump's ≈ 0.17 A at 30 %, a simulation value).
-- Night energy risk: the always-on lamp can drain the 9 Ah battery, which also feeds the logger.
+- Night energy risk: the always-on lamp can drain the 9 Ah battery, which also feeds the logger. Until the supervisor
+  decides: lamp off in the evening, on in the morning (BRINGUP §15).
+- Laptop on USB while the 5 V converter feeds the board: not checked whether our board may have both. Until the check in
+  BRINGUP, "Before logging", is done: never both; read the card instead.
 - charge_limited: a full battery cuts the module current and heats the module on spray days.
 - Not measured yet: M5 Grove I2C idle voltage (level shifter or not), CHARGE_LIMIT_V,
   YF-S401 output type, T_ROM rows, ESP32 header spacing.
@@ -65,20 +68,29 @@ Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 
 ## Logger in the field (audit 2026-12-21, `docs/LOGGER_FIELD_AUDIT.md`)
 Found by reading the code and by PC simulation; H2 firmware fixes (a)–(d) done on `h2-rtc-clock` (`fd817aa`, `1e358f1`, `8db4920`, `06eff3e`),
-H3, M2, M3, M7, L2, L8 and L14 on `logger-field-faults`; nothing run on the board yet.
+H3, M2, M3, M7, M8, M9, L2, L8, L9 and L14 on `logger-field-faults`; nothing run on the board yet.
 - H1 no low-battery behaviour: the FAT card is written until the supply collapses.
 - H2 RTC (hardware items only — firmware fixes (a)–(d) done on `h2-rtc-clock`, `handover/16-h2-rtc-clock.md`): check fresh LIR2032 cell and DS3231 temperature grade on the bench; optional NTP sync when `HAS_WIFI 1`.
 - A very quick press of the marker button can be missed, or 3 presses can come out as 2, while the internal flash
-  erases a block: the interrupt waits then. Only while the card is away, in the minutes after it is back, or at an
-  hourly save. Hold each press about 0.2 s and look at the code on Serial. To be tried on the bench (BRINGUP §9).
+  erases a block: the interrupt waits then, typically 45 ms, at most 400 ms. Only while the card is away, in the hour
+  after it is back, or at an hourly save. So: one press of about half a second, at least 3 s apart. To be tried on the
+  bench (BRINGUP §9).
 - A line can be on the card twice when two things fail together: the internal flash refuses writes, and the board
   restarts or the card says "failed" for a line that it stored. The programs on the PC count it once.
-- An internal flash that does not start is not tried again until the next restart: until then there is no buffer (event
-  `ring_error`).
-- A damaged file on the card (its lines then go to `/NAME_2.csv`, event `file_bad`) was tried on a PC only. A card that
-  says "written" and stores nothing is not noticed: the logger does not read back what it wrote.
+- A damaged file on the card (its lines then go to `/NAME_2.csv`, event `file_bad`) was tried on a PC only.
+- The SD library of the ESP32 core 3.3.8 reports a single block that the card refused as written. `pv_sdcard.cpp` works
+  round it (it reads every block back); a sketch that uses `SD` without that driver still has the fault. Look again when
+  the core is updated.
+- A refused write or erase of the internal flash can make LittleFS stop the board: one restart, about 10 s, no stored row
+  lost. If that happens again and again soon after the start, the flash is formatted and then left alone
+  (`docs/paper/13-logger-robustness.md` §5). Seen on a PC with made-up faults only.
+- Rows that waited in an internal flash that had to be formatted are gone. The event `ring_formatted` says so, but not
+  how many. And if card **and** internal flash refuse everything and the board restarts in that time, the number of rows
+  lost until then is lost too.
+- A finished buffer file that the internal flash can never delete is copied to the card again after every restart. The
+  programs on the PC count its rows once.
 - H4 a failure in the field is silent (no LED; Telegram only for pump and tank).
-- M1, M4–M6, L1, L3–L7 and L9–L13: see the report.
+- M1, M4–M6, L1, L3–L7 and L10–L13: see the report.
 - Pump, all with `ENABLE_PUMP 1` (default 0). A stop survives every reset since `pump-trip-latch` (checked with the
   real logger program on a PC, `tests/test_logger_on_pc.py`; not run on a board). What is left:
   - A crash or watchdog reset may leave the pump on until `setup()`, after a hang of up to 30 s (read in the ESP-IDF

@@ -1,6 +1,7 @@
 # Daily logging and cleaning protocol
 
-Status: first version, 2026-11-11. Applies from the first outdoor day. Times on the log
+Status: first version, 2026-11-11; changed 2026-12-23: how to check the logger (§2a), press the
+button (§3) and take out and copy the card (§5, §6). Applies from the first outdoor day. Times on the log
 sheet are **local time read from a phone**; the logger and `/markers.csv` are in UTC
 (local − 3 h). The analysis joins them through the marker number.
 
@@ -20,15 +21,14 @@ check that can show later whether it is more than needed. Soiling itself is not 
 
 1. Look at the rig: stand, tilt, cables, sensor covers, PYR20 dome, load heatsink. Note
    anything that changed.
-2. Check the logger: the status line shows every device `ok`; the last row's time is
-   current; the SD file of today exists.
-3. Press the **marker** button. Write its time and "cleaning start" on the log sheet.
+2. Check the logger: read two rows and look for the sixteen zeros (§2a, about 2 minutes).
+3. Press the **marker** button once (how: §3). Write the time and "cleaning start" on the log sheet.
 4. Clean the module glass with distilled or RO water and a clean microfibre cloth: wet,
    wipe top to bottom, dry with a second cloth. No detergent, no abrasive, no pressure
    washer `[ASSUMPTION: no manufacturer cleaning guidance is available for this module]`.
    Do not wet the back sheet or the sensors.
 5. Wipe the PYR20 dome with a damp cloth, then dry.
-6. Press the marker again: "cleaning end".
+6. Press the marker once more: "cleaning end".
 7. Write the sky condition and anything unusual (dust storm overnight, dew, birds).
 
 Data from the cleaning start until 30 min after the cleaning end is excluded from spike
@@ -42,12 +42,51 @@ in the morning for the night before): press the marker and write a line with the
 middle of the day; clean as usual the next morning. The analysis flags that day and every
 day after it up to the next logged cleaning (§9).
 
+## 2a. Is the logger fine? Two rows tell it
+
+**Get two rows**, one of these ways:
+
+- Laptop on the logger's USB, `arduino-cli monitor -p COM3 -c baudrate=115200`, wait 20 seconds. Opening it can
+  restart the logger: no harm, one more `boot` line in `/events.csv`. **Only after the USB check** in
+  `firmware/BRINGUP.md`, "Before logging": here the laptop and the 5 V converter both feed the board.
+- Or without USB: switch the logger off (§5), put the card in the laptop, open the newest day file
+  (`YYYYMMDD.csv`), look at the last two rows. Card back in, switch on.
+
+**A healthy row** (made by the logger's program on a PC, not a measurement):
+
+```
+2026-12-02,07:00:10,30.1115,30.2116,30.3117,30.4118,30.5119,20.10,20.00,102,10.0208,1.0104,10.1249,NaN,0.010000,0,NaN,controller,0,10353,0,,,800,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,878,12.800,off,,,40.00,0
+```
+
+- It starts with the time: the phone's time **minus 3 hours**, at most a few seconds off. Then the five
+  temperatures of the module. An empty place there = that sensor gives nothing.
+- `800` is the PYR20 in millivolts (yours differs). After it come **sixteen zeros**. That is the check:
+
+| Place after the millivolts | What it counts | If it is not 0 |
+|---|---|---|
+| 1st (`sens_fail`) | what failed at **this** row | `4096` = the card. Any other number = a sensor: see which place below grows |
+| 2nd to 8th | rows without back sensor T1 … T5, T6, T7 | grows from row to row: that sensor fails now, look at its plug and cable. Stays the same: it failed earlier and is fine now; write it on the sheet |
+| 9th to 13th | the same for air sensor, clock, hub, current sensor, PYR20 | the same |
+| 14th | rows that the card did not take | the same |
+| 15th (`ring_rows`) | rows that wait inside the logger because the card is out or refuses | push the card in. The number must go down. There is room for about 10 hours |
+| 16th (`ring_dropped`) | rows that are lost | write the number on the sheet and tell the team the same day |
+
+- After the sixteen: how long the row took (ms) and the battery voltage. The very last number is 0 too. Not 0 = a
+  back sensor reads unlike the others. After a still night that is often a false alarm (`docs/known-issues.md`): look
+  again in the evening, and check that sensor's tape if it is still not 0.
+
+The counters start again at 0 with every restart. What happened before stands in `/events.csv` on the card (§6).
+
 ## 3. During the day
 
 - Every deliberate action near the rig gets a marker press and a log-sheet line: a test
   starting or ending, touching a cable, a person standing in front of the module.
 - One marker press = one line on the sheet. The marker number is counted from the first
-  press of the day (1, 2, 3 …). No press-count coding: the meaning is on the sheet.
+  press of the day (1, 2, 3 …). The meaning stands on the sheet, not in the button.
+- **How to press: once, for about half a second, and at least 3 seconds before the next press.** Two or three quick
+  presses, or a hold of 2 seconds, make **one** row with another code (`tank_refilled`, `shade_cloth_on`,
+  `shade_cloth_off`). Those codes are for the days with the pump (`BRINGUP.md` §16). Every single press is
+  called `panel_cleaned` in the file, whatever it was for: that is fine.
 - If the button was pressed by mistake, still write the line: "accidental".
 
 ## 4. Controlled tests
@@ -74,17 +113,23 @@ train, validation and test days all contain tests.
 
 ## 5. Every evening (after 18:00 local)
 
-1. Read the serial status or the last SD row: logger still running, no device missing.
+1. Read two rows (§2a): the logger still runs, sixteen zeros. On the first evening do it without fail.
 2. Photograph the day's log sheet. File name: `logsheet_YYYY-MM-DD.jpg`.
-3. If the SD card is taken out: power the logger off first, copy **everything** on it (a damaged
-   file goes on in `/NAME_2.csv`), put the card back, power on, check the status line.
+
+**Taking the card out:**
+
+1. Look at the 15th number (§2a). Not 0 = rows are still being copied to the card: wait until it is 0.
+2. Switch the logger off: unplug the 5 V lead between the converter and the board. **Never the battery's wires or
+   fuse**: the charge controller needs the battery for as long as the module is connected (`BRINGUP.md` §15).
+3. Copy the card (§6), put it back, plug the 5 V lead in, read two rows (§2a).
 
 ## 6. Every week
 
 | Check | How | Record |
 |---|---|---|
-| Copy the data | Copy everything on the card (all `.csv` files, also those that end in `_2`) to the PC and to a second place. Never edit the copies in `data/raw/`; write a SHA-256 list (`sha256sum * > SHA256SUMS`). | date, number of files |
-| RTC offset | With the logger on USB, compare the UTC time in a fresh serial row with the PC's UTC clock (PC synced to internet time). | offset in seconds, to 1 s. Re-set the RTC with `set_rtc.py` only if the offset exceeds 5 s, and write the time of the re-set |
+| Copy the data | **Everything** on the card, not only the day files: a damaged file goes on in a second one (`NAME_2.csv`), and the PC programs read both. Each copy goes into a **new folder** in `data/raw/` (date and card number, for example `2027-01-07_card1`), never over an older copy. Then a second copy in another place. Never edit the copies; write a SHA-256 list (in Git Bash: `sha256sum * > SHA256SUMS`). Nothing is deleted from the card, and it is not formatted, before both copies are there. Better: delete nothing until the campaign is over, a day takes about 1.8 MB. Then the newest copy holds every day, and it is the one folder to give to the PC programs (`--data data/raw/2027-01-07_card1`; for `daily-report.bat` write the path in `daily-report.cfg`). | date, number of files |
+| What happened | Open `/events.csv` and look at the last week for `file_bad` (test or change the card), `ring_full` (rows lost), `ring_formatted` (after the first start: the internal flash was damaged, rows may be lost), `sensor_fail`, and `boot` with `BROWNOUT` (the supply dips) or `TASK_WDT` / `PANIC` (the program stopped). | what was found |
+| RTC offset | Compare the UTC time of a fresh row with the PC's UTC clock (PC synced to internet time); a row is written every 10 s, so compare the moment it appears. | offset in seconds, to 1 s. Set the clock again only if it is more than 5 s off (`BRINGUP.md` §2), and write the time of it |
 | Row count | Each full day should have ≈ 4320 rows between 06:00 and 18:00 local. | days below 95 % |
 | Tilt and azimuth | Inclinometer on the module frame and on the PYR20 bracket; compass app corrected to true south. | degrees; flag any change above 1° |
 | Sensors | Tape and covers of T1..T5 still tight; BME280 shield clean; PYR20 level with the module. | photo if anything was fixed |
@@ -101,7 +146,7 @@ exists. Days that fail are listed in the paper with the reason.
 ```
 PV rig daily log                      Date (local): ____-__-__     Observer: __________
 
-Morning check   time: __:__    all devices ok?  Y / N     notes: ____________________
+Morning check   time: __:__    sixteen zeros?   Y / N     notes: ____________________
 Cleaning        start __:__  (marker #__)   end __:__  (marker #__)   or  NOT CLEANED
 Sky at start    clear / haze / dust / scattered cloud / overcast
 Wind as felt    calm / light / breezy
@@ -124,7 +169,7 @@ gamma end / sync event / maintenance / accidental / other (describe)
 Sky during the day (clouds? dust? when?): ____________________________________________
 Dust storm today or last night?  N / Y -> marker #__ , line "dust storm" above
 PYR20 dome cleaned with the module?  Y / N
-Evening check   time: __:__    logger running?  Y / N     SD copied?  Y / N
+Evening check   time: __:__    sixteen zeros?   Y / N     SD copied?  Y / N
 Anything unusual: _____________________________________________________________________
 ```
 
@@ -132,7 +177,7 @@ The `#` column is the marker number of the day: the first press is 1. The analys
 reads `/markers.csv`, numbers the presses of each local day in order, and joins them to
 the typed copy of this sheet (`data/logsheets/YYYY-MM-DD.csv`, columns
 `marker,local_time,event,notes`). A mismatch between the number of presses and the number
-of lines is reported, not guessed.
+of lines is reported, not guessed: then compare the times of the rows with the sheet.
 
 ## 9. Soiling: what the analysis does with these lines (a check, not a result)
 
