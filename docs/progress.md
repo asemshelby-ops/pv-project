@@ -2,6 +2,17 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-24 — Pump faults fixed before a pump is connected (`pump-group2`, from main `6004bde`)
+- `PUMP OFF` with a space or tab around it was ignored and the pump kept running. Blanks no longer count, in any command.
+- With the two current wires of the pump's INA226 swapped, a blocked pump stopped after 13 s instead of 0.1 s. The
+  over-current check looks at the size of the current now, and the `TRIP` line says that the wires are swapped.
+- One failed transfer could leave that INA226 on one short sample for the rest of the run. Its settings are read back at
+  every reading now; `tests/test_ina226_driver.py` lets every transfer fail once: 266 wrong currents before, 0 now.
+- Daily self-test: the card and the RTC edge ran into its 2 s (pump on for up to 13 s; false `DRY_OR_OPEN` with the card
+  out). It starts after the row now, and rows and marker lines wait for it.
+- No limit changed. BRINGUP §4, §11, §14, §16, §17: first `PUMP RESET`, swapped wires, 22 columns, arms for the self-test.
+  Not yet run on a board or with a pump.
+
 ## 2026-12-24 — One routine to check a change (`verify-skill`)
 - `.claude/skills/verify/SKILL.md`: watch the change work on the simulated board, run the tests for it, build it, then say
   what only the real board can show. Tried once: with the over-current stop taken out on purpose, its pump run shows no trip.
