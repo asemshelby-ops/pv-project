@@ -126,6 +126,19 @@ def test_schedule_and_gates_allow_once_per_utc_day_in_auto_only():
     assert so.selftest_maybe_start(ctypes.byref(st), clib.AUTO, 0, 1, t_0600 + 86400, 0, 12.8, 0, 1, 250, 9000) == 1
 
 
+def test_the_two_seconds_count_from_the_start_of_the_pump():
+    so, st, cfg, out = clib.lib(), clib.SelfTest(), _cfg(), clib.SelfTestOut()
+    s, o = ctypes.byref(st), ctypes.byref(out)
+    so.selftest_init(s, ctypes.byref(cfg))
+    assert so.selftest_maybe_start(s, clib.AUTO, 0, 1, 1795586400, 0, 12.8, 0, 1, 100, 1000) == 1
+    so.selftest_begin_run(s, 130, 7000)                       # the lines about the start took 6 s
+    so.selftest_sample(s, 7999, 2.0, 1)                       # soft start: does not count
+    so.selftest_sample(s, 8000, 0.65, 1)
+    assert so.selftest_service(s, 8999, 280, 0, 0, 0, o) == 0
+    assert so.selftest_service(s, 9000, 280, 0, 0, 0, o) == 1
+    assert (out.result, out.run_ms, out.samples, out.pulses) == (PASS, 2000, 1, 150)
+
+
 def test_failed_selftest_latches_fault_until_pump_reset_and_survives_restore():
     so = clib.lib()
     st = clib.SelfTest()
@@ -177,4 +190,5 @@ def test_selftest_config_assumptions_and_sketch_wiring():
     assert "selftest_clear_fault(&selftest);" in _body("void pumpCommand(const char *c) {")
     assert "selftest_abort(&selftest);" in _body("void ctrlCommand(const char *c) {")
     assert '"PUMP_FAULT"' in _body("void selftestLoop() {")
-    assert "pump.request(1.0f);" in _body("void sample(uint32_t n) {")
+    start = _body("void selftestStart() {")
+    assert start.index("pumpLog(") < start.index("selftest_begin_run(") < start.index("pump.request(1.0f);")

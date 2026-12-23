@@ -239,6 +239,7 @@ ctrl_t ctrl;                      // arms, randomization, the running event (pv_
 float_guard_t float_guard;        // tank low-level float switch debouncer (pv_float_logic.c)
 selftest_t selftest;              // daily 2 s pump self-test (pv_selftest_logic.c)
 uint32_t selftest_last_seq = 0;   // tracks pump.readSeq for fresh INA226 samples
+struct { bool have_time; uint32_t unix_s; float bat_v; } last_row;  // what its gates need of the last row
 bool tankLow() { return HAS_FLOAT && float_guard.tank_low != 0; }
 
 void saveSelfTest() { nvs.putUInt("st_day", selftest.last_day); }  // its fault: savePumpLatch
@@ -695,19 +696,7 @@ void sample(uint32_t n) {
     sched_entry_t se = {};
     if (sched_due(&sched, row.unix_s, SCHED_GRACE_S, &se)) ctrlScheduled(row, se);
   }
-  if (ENABLE_PUMP && ENABLE_PUMP_SELFTEST && !ctrl.active && !selftest.active) {
-    if (selftest_maybe_start(&selftest, ctrl_mode, ctrl.active ? 1 : 0, row.have_time,
-                             row.unix_s, tankLow() ? 1 : 0, row.bat_v,
-                             (pumpFault() || ctrl.flow_fault) ? 1 : 0,
-                             (HAS_FLOW && flow.ok()) ? 1 : 0, flowCount(), millis())) {
-      selftest_last_seq = pump.readSeq;
-      saveSelfTest();
-      pvlog_event(&plog, "pump_selftest", "daily 2 s self-test started at 100 % duty");
-      pumpLog("daily self-test started (2 s at 100 %)");
-      if (pumpMayStart()) pump.request(1.0f);  // through normal pump driver: soft start + trips active
-      else selftest_abort(&selftest);          // pumpLoop() says why
-    }
-  }
+  last_row = {row.have_time != 0, row.unix_s, row.bat_v};  // for selftestStart()
   row.event_id = ctrl.active ? ctrl.ev.id : 0;  // the trigger row already carries its event
   row.arm = ctrl.active ? ctrl.ev.arm : -1;
   row.p = p;
@@ -1077,6 +1066,22 @@ void ctrlLoop() {
   }
 }
 
+// After every row (ENABLE_PUMP && ENABLE_PUMP_SELFTEST), as the last thing of it. While the test runs nothing
+// else may take long, or its 2 s and its readings are gone: no row, no marker line and no line about the pump's
+// state until selftestLoop() has ended it. Commands, the tank switch and the pump's protection go on.
+void selftestStart() {
+  if (!selftest_maybe_start(&selftest, ctrl_mode, ctrl.active ? 1 : 0, last_row.have_time, last_row.unix_s,
+                            tankLow() ? 1 : 0, last_row.bat_v, (pumpFault() || ctrl.flow_fault) ? 1 : 0,
+                            (HAS_FLOW && flow.ok()) ? 1 : 0, flowCount(), millis())) return;
+  saveSelfTest();
+  pvlog_event(&plog, "pump_selftest", "daily 2 s self-test started at 100 % duty");
+  pumpLog("daily self-test started (2 s at 100 %)");
+  selftest_last_seq = pump.readSeq;
+  selftest_begin_run(&selftest, flowCount(), millis());
+  if (pumpMayStart()) pump.request(1.0f);  // through normal pump driver: soft start + trips active
+  else selftest_abort(&selftest);          // pumpLoop() says why
+}
+
 // Every loop pass (ENABLE_PUMP && ENABLE_PUMP_SELFTEST): sample fresh INA226 current readings
 // and classify once the 2 s run finishes (or trips). Fail latches PUMP_FAULT until PUMP RESET.
 void selftestLoop() {
@@ -1228,7 +1233,7 @@ void pumpLoop() {
   }
   const pump_t &P = pump.P;
   const uint32_t now = P.state;  // a trip during the card write below is the next pass's news
-  if (now == state) return;
+  if (now == state || (selftest.active && now != PUMP_TRIP)) return;
   char text[144];
   if (now == PUMP_TRIP) {
     snprintf(text, sizeof(text), "TRIP: %s (last I %.3f A). Pump off until PUMP RESET%s",
@@ -1733,7 +1738,7 @@ void loop() {
   static uint32_t next = millis();
   static uint32_t n = 0;
   pollMarker();
-  if (mark_ms) logMarker();
+  if (mark_ms && !selftest.active) logMarker();
   readCommands();
   pvWifiConfirmOtaIfReady(millis());
   if (HAS_FLOAT) floatLoop();
@@ -1748,7 +1753,7 @@ void loop() {
     if (ENABLE_PUMP_SELFTEST) selftestLoop();
     at(AT_IDLE);
   }
-  if ((int32_t)(millis() - next) < 0) return;
+  if ((int32_t)(millis() - next) < 0 || selftest.active) return;
   next += SAMPLE_PERIOD_MS;                 // fixed grid: no drift from the sampling time
   if ((int32_t)(millis() - next) >= 0) {    // more than one period late: skip, don't burst
     Serial.println("# warning: sample period overrun, schedule resynchronised");
@@ -1756,6 +1761,7 @@ void loop() {
   }
   sample(n);
   if (n % RESYNC_EVERY == 0 || !anchor_s) syncRtcEdge();  // after the row: may block ~1 s
+  if (ENABLE_PUMP && ENABLE_PUMP_SELFTEST) selftestStart();
   at(AT_IDLE);
   n++;
 }

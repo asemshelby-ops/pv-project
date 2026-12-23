@@ -123,6 +123,34 @@ def test_a_self_test_fault_survives_a_reset(boot):
     assert starts(log) == 0 and log.said(STOPPED + "self-test fault")
 
 
+@pytest.mark.parametrize("card", [("set sd_ok 0", "set sd_mount_ms 300"), ("set sd_ok 0", "set sd_mount_ms 2000"),
+                                  ("set sd_ok 0", "set sd_mount_ms 8000"), ("set sd_ms 1000",), ("set sd_ms 2500",)],
+                         ids=["out", "out, slow", "out, until the next row", "slow", "very slow"])
+def test_a_slow_or_missing_card_does_not_disturb_the_self_test(exe, tmp_path, card):
+    """The pump runs its 2 s and passes, at whatever row the test starts (every sixth one finds the RTC edge)."""
+    def run(row):
+        log = pc_board.Board(exe["pump"], tmp_path / str(row)).power_on(
+            f"set utc0 {SIX - 300 - 10 * row}", *AUTO, *card, "run 420000")
+        return log.board("pump on"), log.board("pump off"), log.said("med_I=")
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for on, off, result in pool.map(run, range(7)):
+            assert len(on) == len(off) == 1 and 1900 < off[0] - on[0] < 2100, (on, off, result)
+            assert result and all("PASS" in t for t in result), result
+
+
+@pytest.mark.parametrize("ms", [0, 500, 1500])
+def test_a_marker_during_the_self_test_waits_for_its_end(boot, tmp_path, ms):
+    log = boot("pump", f"set utc0 {SIX - 300}", *AUTO, "run 420000")
+    start = log.board("pump on")[0]
+    for f in (tmp_path / "nvs").iterdir():
+        f.unlink()                                                       # the same morning again
+    log = boot("pump", f"set utc0 {SIX - 300}", *AUTO, "set sd_ms 2500", f"at {start + ms - log[0][0] - 3000} button 1",
+               f"at {start + ms - 2900} button 0", "run 420000")
+    on, off = log.board("pump on"), log.board("pump off")
+    assert len(on) == len(off) == 1 and 1900 < off[0] - on[0] < 2100, (on, off)
+    assert "PASS" in log.said("med_I=")[0] and len(log.said("# marker")) == 1
+
+
 def test_water_that_runs_out_during_a_spray_stops_the_pump(boot):
     log = boot("pump", *AUTO, "set alarm 1", "run 20000", "set water 0", "run 60000")
     on, off = log.board("pump on")[0], log.board("pump off")[0]

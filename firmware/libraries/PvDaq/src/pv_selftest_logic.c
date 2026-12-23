@@ -82,6 +82,11 @@ int selftest_maybe_start(selftest_t *S, int ctrl_mode, int ctrl_active, int have
   return 1;
 }
 
+void selftest_begin_run(selftest_t *S, uint32_t flow_pulses, uint32_t now_ms) {
+  S->start_ms = now_ms;
+  S->flow_start = flow_pulses;
+}
+
 void selftest_sample(selftest_t *S, uint32_t now_ms, float i_a, int ok) {
   if (!S->active || !ok || isnan(i_a) || isinf(i_a)) return;
   if ((uint32_t)(now_ms - S->start_ms) < S->cfg.settle_ms) return;

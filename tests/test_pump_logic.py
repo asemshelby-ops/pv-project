@@ -382,11 +382,11 @@ def test_the_pump_stays_off_by_default_and_starts_only_by_command_or_in_ctrl_aut
     assert "if (r == CTRL_STARTED) {" in auto and "pump.request(ctrl.duty)" in auto
     sched = ino.split("void ctrlScheduled(const pvlog_row_t &row, const sched_entry_t &se) {")[1].split("\n}\n")[0]
     assert "ctrl_scheduled(" in sched and "ENABLE_BLOCKS" in sched and "pump.request(ctrl.duty)" in sched
-    sample = ino.split("void sample(uint32_t n) {")[1].split("\n}\n")[0]
-    assert "selftest_maybe_start(" in sample and "pump.request(1.0f);" in sample
+    daily = ino.split("void selftestStart() {")[1].split("\n}\n")[0]
+    assert "if (!selftest_maybe_start(" in daily and "pump.request(1.0f);" in daily
     # Each of them first writes "running" to the flash, and does not start if that fails.
     assert "pumpMayStart()) pump.request(ctrl.duty)" in auto and "pumpMayStart()) pump.request(ctrl.duty)" in sched
-    assert "if (pumpMayStart()) pump.request(1.0f);" in sample
+    assert "if (pumpMayStart()) pump.request(1.0f);" in daily
     assert typed.index("d > 0.0f && !pumpMayStart()") < typed.index("pump.request(d);")
     assert "int ctrl_mode = CTRL_OFF;" in ino
     assert ino.split("void setup() {")[1].lstrip().startswith("pvOutputsOff();")

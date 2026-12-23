@@ -248,6 +248,7 @@ def lib():
     so.selftest_classify.argtypes, so.selftest_classify.restype = [STC, f32, f32, u32, u32], u32
     so.selftest_maybe_start.argtypes = [ST, ctypes.c_int, ctypes.c_int, ctypes.c_int, u32,
                                         ctypes.c_int, f32, ctypes.c_int, ctypes.c_int, u32, u32]
+    so.selftest_begin_run.argtypes = [ST, u32, u32]
     so.selftest_sample.argtypes = [ST, u32, f32, ctypes.c_int]
     so.selftest_service.argtypes = [ST, u32, u32, ctypes.c_int, u32, ctypes.c_int, STO]
     so.selftest_abort.argtypes = [ST]

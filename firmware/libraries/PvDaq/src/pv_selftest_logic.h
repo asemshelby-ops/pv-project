@@ -88,10 +88,14 @@ uint32_t selftest_classify(const selftest_cfg_t *cfg, float median_i_a, float fl
                            uint32_t pulses, uint32_t trip_reason);
 
 /* Check schedule & gates once per row or loop. Returns 1 if self-test started (caller must
- * request 100 % duty via the normal pump driver); 0 otherwise. */
+ * call selftest_begin_run and request 100 % duty via the normal pump driver); 0 otherwise. */
 int selftest_maybe_start(selftest_t *S, int ctrl_mode, int ctrl_active, int have_time,
                          uint32_t unix_s, int tank_low, float bat_v, int pump_fault, int flow_ok,
                          uint32_t flow_pulses, uint32_t now_ms);
+
+/* Right before the pump is asked to run: run_ms, settle_ms and the pulses count from here. The
+ * lines that report the start can take seconds on the card; they come before this. */
+void selftest_begin_run(selftest_t *S, uint32_t flow_pulses, uint32_t now_ms);
 
 /* Record one fresh INA226 current sample during an active self-test. */
 void selftest_sample(selftest_t *S, uint32_t now_ms, float i_a, int ok);
