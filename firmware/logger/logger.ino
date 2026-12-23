@@ -1297,7 +1297,7 @@ void pumpRow(bool have_time, const DateTime &t, uint32_t uptime_ms) {
 void emitLine(void *, const char *line) { Serial.println(line); }
 
 void romsCommand() {
-  if (ENABLE_PUMP && pump.P.d > 0.0f) {
+  if (ENABLE_PUMP && (pump.P.d > 0.0f || pump.P.d_req > 0.0f)) {
     Serial.println("# roms: refused while pump is running (PUMP OFF first)");
     return;
   }

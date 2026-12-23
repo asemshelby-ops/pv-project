@@ -151,6 +151,12 @@ def test_a_marker_during_the_self_test_waits_for_its_end(boot, tmp_path, ms):
     assert "PASS" in log.said("med_I=")[0] and len(log.said("# marker")) == 1
 
 
+def test_roms_typed_just_before_the_self_test_waits(boot):
+    log = boot("pump", f"set utc0 {SIX - 300}", *AUTO, "run 297900", "type ROMS", "run 60000")
+    on, off = log.board("pump on"), log.board("pump off")
+    assert log.said("# roms: refused") and 1900 < off[0] - on[0] < 2100, (on, off)
+
+
 def test_water_that_runs_out_during_a_spray_stops_the_pump(boot):
     log = boot("pump", *AUTO, "set alarm 1", "run 20000", "set water 0", "run 60000")
     on, off = log.board("pump on")[0], log.board("pump off")[0]
