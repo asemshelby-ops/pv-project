@@ -175,6 +175,9 @@ const char *pvlog_file_head(void);
 void pvlog_utc_text(uint32_t unix_s, char *out, int size);
 /* UTC estimate for an uptime from the last accepted RTC time: 1, or 0 if there is none. */
 int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s);
+/* Is an observed RTC second edge s0 -> s at uptime ms believable (in range, +1 s, and
+ * consistent with the logger's accepted time base)? 1 = yes, 0 = reject. */
+int pvlog_edge_ok(const pvlog_t *L, uint32_t s0, uint32_t s, uint32_t ms);
 
 /* Boot clock check (H2(d)): compare the RTC at boot against the last accepted UTC time
  * saved in NVS and queue one "rtc_boot" event with the signed offset. Never auto-corrects

@@ -706,3 +706,41 @@ def test_fix_d_boot_logs_rtc_drift_from_nvs_without_autocorrecting():
     assert "pvlog_nvs_take_save(" in sketch
     assert '"last_utc"' in sketch
     assert "rtc.set(" not in sketch and "rtc_.adjust(" not in sketch
+
+
+@needs_gcc
+def test_pvlog_edge_ok_boundaries():
+    """pvlog_edge_ok() requires an accepted time base, valid [2025..2100) range, an exact
+    +1 s edge, agreement within +-3 s, and base age < 24.8 days."""
+    ls = _load_logger_sim()
+    so = ls.lib()
+    sim = ls.Sim()
+    # No accepted time base yet -> rejected even for an in-range +1 s edge
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 1, ls.BOOT_MS + 1000) == 0
+
+    sim.run(1)  # base_valid = 1, base_unix = T0_UNIX, base_ms = BOOT_MS
+    ms1 = ls.BOOT_MS + 1000
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 1, ms1) == 1
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX + 3, ls.T0_UNIX + 4, ms1) == 1   # +3 s boundary
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX - 3, ls.T0_UNIX - 2, ms1) == 1   # -3 s boundary
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX + 4, ls.T0_UNIX + 5, ms1) == 0   # +4 s rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX - 4, ls.T0_UNIX - 3, ms1) == 0   # -4 s rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 2, ms1) == 0       # +2 s jump rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX, ms1) == 0           # unchanged rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX + 1, ls.T0_UNIX, ms1) == 0       # backward rejected
+    assert so.pvlog_edge_ok(sim.L, 946684800, 946684801, ms1) == 0             # year 2000 rejected
+    # Base older than 24.8 days (0x80000000 ms) -> rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 1, (ls.BOOT_MS + 0x80000000) & 0xFFFFFFFF) == 0
+
+    # Range boundaries: exact T_MIN_UNIX accepted; T_MAX_UNIX rejected
+    rig_min = ls.Rig()
+    rig_min.rtc_offset_s = 1735689600 - ls.T0_UNIX
+    sim_min = ls.Sim(rig_min)
+    sim_min.run(1)
+    assert so.pvlog_edge_ok(sim_min.L, 1735689600, 1735689601, ms1) == 1
+    assert so.pvlog_edge_ok(sim_min.L, 1735689599, 1735689600, ms1) == 0
+    rig_max = ls.Rig()
+    rig_max.rtc_offset_s = 4102444799 - ls.T0_UNIX
+    sim_max = ls.Sim(rig_max)
+    sim_max.run(1)
+    assert so.pvlog_edge_ok(sim_max.L, 4102444799, 4102444800, ms1) == 0

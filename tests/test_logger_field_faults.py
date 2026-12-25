@@ -998,6 +998,66 @@ def test_a_clock_chip_that_is_dead_for_two_months(exe, tmp_path):
     assert 20 * day < dated[-1][0] < 25 * day and log[-1][0] > 59 * day
 
 
+def test_sync_rtc_edge_rejects_bad_reads_and_keeps_good_anchor(exe, tmp_path):
+    """syncRtcEdge() must only move anchor_s/anchor_ms on a believable, confirmed +1 s edge
+    that agrees with plog's accepted time: out-of-range, invalid-mid-loop, jumped, unconfirmed,
+    and single-read +1 s glitches keep the older good anchor; a confirmed jump updates it."""
+    def marker_rows(folder):
+        return [t.split(",") for t in (folder / "sd/markers.csv").read_text().splitlines()[1:]]
+
+    def marker_err_s(row, base_utc):
+        utc = datetime.datetime.fromisoformat(f"{row[0]} {row[1]}+00:00").timestamp()
+        return utc - (base_utc + int(row[2]) / 1000.0)
+
+    # 1. Unset RTC (year 2000, OSF=0): must never anchor /markers.csv to 2000-01-01
+    d1 = tmp_path / "y2k"
+    pc_board.Board(exe, d1).power_on("set utc0 946684800", "set rtc_valid 1",
+                                     "at 15000 button 1", "at 15150 button 0", "run 25000")
+    m1 = marker_rows(d1)
+    assert len(m1) == 1 and m1[0][0] == "" and m1[0][1] == "", m1
+
+    # 2. rtc.timeValid drops mid-loop while RTC ticks +1 s early: old anchor must stay
+    d2 = tmp_path / "invalid_mid"
+    pc_board.Board(exe, d2).power_on(f"set utc0 {T0}",
+                                     "at 61400 rtc_valid 0", f"at 61450 utc0 {T0 + 1}",
+                                     f"at 63000 utc0 {T0}", "at 63000 rtc_valid 1",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m2 = marker_rows(d2)
+    assert len(m2) == 1 and abs(marker_err_s(m2[0], T0)) < 0.15, m2
+
+    # 3. Jump inside syncRtcEdge() poll loop while rtc_valid=1: old anchor must stay
+    d3 = tmp_path / "jump_mid"
+    pc_board.Board(exe, d3).power_on(f"set utc0 {T0}",
+                                     f"at 61400 utc0 {T0 + 3600}", f"at 63000 utc0 {T0}",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m3 = marker_rows(d3)
+    assert len(m3) == 1 and abs(marker_err_s(m3[0], T0)) < 0.15, m3
+
+    # 4. Unconfirmed +3600 s jump before row 6 (real +1 s edge at jumped time): old anchor stays
+    d4 = tmp_path / "unconfirmed"
+    pc_board.Board(exe, d4).power_on(f"set utc0 {T0}",
+                                     f"at 60000 utc0 {T0 + 3600}", f"at 64000 utc0 {T0}",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m4 = marker_rows(d4)
+    assert len(m4) == 1 and abs(marker_err_s(m4[0], T0)) < 0.15, m4
+
+    # 5. Single-read +1 s glitch mid-second inside syncRtcEdge(): old anchor must stay accurate
+    d5 = tmp_path / "glitch_1s"
+    pc_board.Board(exe, d5).power_on(f"set utc0 {T0}",
+                                     f"at 61400 utc0 {T0 + 1}", f"at 61400.54 utc0 {T0}",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m5 = marker_rows(d5)
+    assert len(m5) == 1 and abs(marker_err_s(m5[0], T0)) < 0.15, m5
+
+    # 6. Real confirmed +3600 s clock correction: anchor moves to confirmed time
+    d6 = tmp_path / "confirmed"
+    pc_board.Board(exe, d6).power_on(f"set utc0 {T0}",
+                                     f"at 25000 utc0 {T0 + 3600}",
+                                     "at 45000 button 1", "at 45150 button 0", "run 60000")
+    m6 = marker_rows(d6)
+    assert len(m6) == 1 and abs(marker_err_s(m6[0], T0 + 3600)) < 0.15, m6
+
+
 SENSORS = {"env_ok": {7: (20, 0.01)}, "pyr_ok": {9: (100, 0.2)}, "hub_ok": {10: (10, 0.002), 11: (1, 0.001)},
            "probes": {2: (30, 0.01), 6: (30.4, 0.01)}}       # column: (shift, scale) of the wave
 

@@ -180,6 +180,16 @@ int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s) {
   return 1;
 }
 
+int pvlog_edge_ok(const pvlog_t *L, uint32_t s0, uint32_t s, uint32_t ms) {
+  uint32_t est = 0;
+  if (!L->base_valid || (uint32_t)(ms - L->base_ms) >= 0x80000000u) return 0;
+  if (s0 < T_MIN_UNIX || s0 >= T_MAX_UNIX || s < T_MIN_UNIX || s >= T_MAX_UNIX) return 0;
+  if (s != s0 + 1u) return 0;
+  if (!pvlog_time_at(L, ms, &est)) return 0;
+  const int64_t diff = (int64_t)s - (int64_t)est;
+  return diff >= -RTC_CONFIRM_S && diff <= RTC_CONFIRM_S;
+}
+
 static void utc_space(uint32_t unix_s, char *out, int size) {
   pvlog_utc_text(unix_s, out, size);
   char *comma = strchr(out, ',');
