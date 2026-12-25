@@ -1536,6 +1536,7 @@ void setup() {
   memcpy(cfg.t_rom, T_ROM, sizeof(cfg.t_rom));
   cfg.fail_report_after = FAIL_REPORT_AFTER;
   cfg.scan_every = ROM_SCAN_EVERY;
+  cfg.event_budget_ms = EVENT_FLUSH_BUDGET_MS;
   pvlog_init(&plog, &cfg);
   bootEvent();
   // The load mode saved before the reset ('C' if none): one event per boot says which.

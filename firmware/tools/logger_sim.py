@@ -81,7 +81,7 @@ class StoreIo(ctypes.Structure):      # mirrors pvstore_io_t (pv_store_logic.h),
 
 class Cfg(ctypes.Structure):          # mirrors pvlog_cfg_t
     _fields_ = [("t_rom", (u8 * 8) * N_T), ("known_rom", (u8 * 8) * 2),
-                ("fail_report_after", u32), ("scan_every", u32)]
+                ("fail_report_after", u32), ("scan_every", u32), ("event_budget_ms", u32)]
 
 
 class Row(ctypes.Structure):          # mirrors pvlog_row_t
@@ -482,7 +482,8 @@ class Sim:
     Sim(rig=old.rig) after rig.reboot() is the next boot with the same card and flash.
     files: {path: [lines]} = what is on the fake SD card."""
 
-    def __init__(self, rig=None, t_rom=None, known=(), fail_report_after=3, scan_every=6):
+    def __init__(self, rig=None, t_rom=None, known=(), fail_report_after=3, scan_every=6,
+                 event_budget_ms=0):
         self.so = lib()
         self.rig = rig or Rig()
         cfg = Cfg()
@@ -492,6 +493,7 @@ class Sim:
         for k, r in enumerate(known):
             cfg.known_rom[k][:] = list(r)
         cfg.fail_report_after, cfg.scan_every = fail_report_after, scan_every
+        cfg.event_budget_ms = event_budget_ms
         self.L = ctypes.create_string_buffer(self.so.pvlog_sizeof())
         self.so.pvlog_init(self.L, ctypes.byref(cfg))
         self.io = self.rig.io()

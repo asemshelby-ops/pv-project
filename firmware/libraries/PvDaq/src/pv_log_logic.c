@@ -261,6 +261,7 @@ void pvlog_init(pvlog_t *L, const pvlog_cfg_t *cfg) {
   L->cfg = *cfg;
   if (L->cfg.fail_report_after == 0) L->cfg.fail_report_after = 3;
   if (L->cfg.scan_every == 0) L->cfg.scan_every = 6;
+  if (L->cfg.event_budget_ms == 0) L->cfg.event_budget_ms = PVLOG_EVENT_BUDGET_MS;
   snprintf(L->day_path, sizeof(L->day_path), "/nodate.csv");
   /* A ROM typed into two rows would put one probe in two columns: say so at boot. */
   for (int a = 0; a < PVLOG_N_T; a++) {
@@ -665,7 +666,8 @@ static int row_key_len(const char *line) {
 
 static void take_notices(pvlog_t *L, pvstore_t *S) {
   char event[24], detail[PVSTORE_NOTICE_MAX];
-  while (pvstore_next_notice(S, event, sizeof(event), detail, sizeof(detail))) {
+  while (L->ev_count < PVLOG_EVENT_QUEUE &&
+         pvstore_next_notice(S, event, sizeof(event), detail, sizeof(detail))) {
     pvlog_event(L, event, detail);
   }
 }
@@ -709,10 +711,20 @@ int pvlog_commit(pvlog_t *L, pvstore_t *S, const pvstore_io_t *sio, pvlog_row_t 
   if (where == PVSTORE_LOST) pvstore_lost(S, sio);
   L->prev_row_lost = where == PVSTORE_LOST;
 
+  const uint32_t budget = L->cfg.event_budget_ms ? L->cfg.event_budget_ms : PVLOG_EVENT_BUDGET_MS;
+  const uint32_t ev_start = sio->millis(sio->ctx);
+  uint32_t slowest = 0, drained = 0;
   take_notices(L, S);
-  while (pvlog_next_event(L, sio->millis(sio->ctx), text, PVLOG_LINE_MAX)) {
+  while (L->ev_count || L->ev_missed) {
+    const uint32_t t0 = sio->millis(sio->ctx);
+    const uint32_t used = t0 - ev_start;
+    if (drained > 0 && (used >= budget || used + slowest > budget)) break;
+    if (!pvlog_next_event(L, t0, text, PVLOG_LINE_MAX)) break;
     sio->log(sio->ctx, say);
     pvstore_put(S, sio, PVK_EVENT, PVLOG_EVENTS_PATH, text, 0);
+    drained++;
+    const uint32_t took = sio->millis(sio->ctx) - t0;
+    if (took > slowest) slowest = took;
     take_notices(L, S);  /* what storing that event caused is said in this row too */
   }
   pvlog_end_cycle(L, sio->millis(sio->ctx));

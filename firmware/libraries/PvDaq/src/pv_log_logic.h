@@ -49,6 +49,7 @@ extern "C" {
 #define PVLOG_EVENT_MAX 128    /* "event,detail" text of one event */
 #define PVLOG_EVENT_QUEUE 16   /* events waiting to be written (every sensor can fail in the
                                   same row); more than this in one row are counted, not kept */
+#define PVLOG_EVENT_BUDGET_MS 1000u  /* [ASSUMPTION] default ms per row for draining events */
 #define PVLOG_NVS_SAVE_INTERVAL_S 3600u  /* save last accepted RTC time to NVS at most once/h */
 
 /* The driver table. ctx is passed back unchanged. dev is a PV_SENSOR_* number
@@ -75,6 +76,7 @@ typedef struct {
   uint8_t known_rom[PVLOG_N_KNOWN][8];  /* expected on the bus but not a column */
   uint32_t fail_report_after;           /* N: failed rows in a row before the one report */
   uint32_t scan_every;                  /* bus scan for unknown ROMs every this many rows */
+  uint32_t event_budget_ms;             /* ms per row for event writes; 0 = PVLOG_EVENT_BUDGET_MS */
 } pvlog_cfg_t;
 
 /* One 10 s row. pvlog_read() fills the measured part; the caller adds the rest. */
@@ -160,8 +162,12 @@ void pvlog_end_cycle(pvlog_t *L, uint32_t now_ms);
  *   2. the row goes to the card, or to the LittleFS ring if the card is down or lines
  *      still wait there. Its status and sens_fail say which: ST_SD_RETRY = not at the
  *      first attempt, ST_SD_BUFFERED = through the ring, sensor bit `sd` with either;
- *   3. the events of this row (sensors, card, ring) go the same way, to /events.csv,
- *      and to Serial through sio->log;
+ *   3. queued events (sensors, card, ring) go the same way, to /events.csv and to Serial
+ *      through sio->log, bounded per row by cfg.event_budget_ms (at least one event starts
+ *      so a slow card still drains). Remaining events wait in L->events[] (RAM, FIFO order)
+ *      for later rows: if the 16-slot queue fills, newer events are counted in ev_missed and
+ *      reported as events_missed once drained; if power is cut while events still wait in
+ *      RAM, those unsaved events are lost;
  *   4. the cycle ends (pvlog_end_cycle).
  * line: the row as stored (size >= PVLOG_LINE_MAX). Returns PVSTORE_SD, PVSTORE_SD_RETRY,
  * PVSTORE_RING or PVSTORE_LOST. */

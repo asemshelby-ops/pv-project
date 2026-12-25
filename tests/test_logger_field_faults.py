@@ -1095,6 +1095,93 @@ def test_rtc_jump_then_freeze_reports_stopped_and_never_accepts(exe, tmp_path):
         assert abs(utc - (base + int(m[2]) / 1000.0)) < 0.2, (m, base)
 
 
+def test_slow_card_event_burst_does_not_trip_the_watchdog(exe, tmp_path):
+    """Real logger.ino on pc_board with 3 s card writes and 9 simultaneous sensor failures:
+    must not trip the 30 s watchdog; queued events drain in FIFO order across later rows."""
+    d_run = tmp_path / "burst"
+    log = pc_board.Board(exe, d_run).power_on(
+        f"set utc0 {T0}", "set sd_ms 3000",
+        "set probes 0", "set env_ok 0", "set pyr_ok 0", "set hub_ok 0", "set rtc_valid 0",
+        "run 220000",
+    )
+    assert not log.board("watchdog reset"), "slow event burst tripped the 30 s loop watchdog"
+    ev_lines = (d_run / "sd/events.csv").read_text().splitlines()[1:]
+    ev_pairs = [tuple(t.split(",")[3:5]) for t in ev_lines]
+    names = [e for e, _ in ev_pairs]
+    # All 6 boot events came first, in exact setup() order, followed by all 9 sensor_fail events
+    assert names[:6] == ["boot", "load_mode", "ctrl_design", "ctrl_mode", "rtc_boot", "water_guard"]
+    fail_sensors = [d.split()[0] for e, d in ev_pairs[6:] if e == "sensor_fail"]
+    assert fail_sensors == ["rtc", "pyr", "env", "hub", "T1", "T2", "T3", "T4", "T5"]
+
+    # Power cut while events still wait in RAM: only already-drained events are on the card,
+    # and the next boot starts cleanly without losing its own events.
+    # (At sd_ms=3000, setup() takes ~24 s for /rom_scan.txt, row 0 writes row + 1 event by ~31 s.)
+    d_cut = tmp_path / "cut"
+    b = pc_board.Board(exe, d_cut)
+    log1 = b.power_on(f"set utc0 {T0}", "set sd_ms 3000", "lose 33000", "run 45000")
+    assert log1.board("power lost") and not log1.board("watchdog reset")
+    first_boot_evs = [t.split(",")[3] for t in (d_cut / "sd/events.csv").read_text().splitlines()[1:]]
+    assert first_boot_evs == ["boot"]  # 1 drained before cut; remaining 5 waited in RAM and were lost
+    log2 = b.power_on(f"set utc0 {T0 + 60}", "set sd_ms 5", "run 15000")
+    assert not log2.board("watchdog reset")
+    all_evs = [t.split(",")[3] for t in (d_cut / "sd/events.csv").read_text().splitlines()[1:]]
+    assert all_evs == ["boot", "boot", "load_mode", "ctrl_design", "ctrl_mode", "rtc_boot", "water_guard"]
+
+
+def test_event_drain_is_bounded_per_row_and_keeps_order():
+    """pvlog_commit() bounds event writes per row so a 3 s slow card never approaches the 30 s
+    watchdog; waiting events drain in FIFO order on later rows, queue overflow reports
+    events_missed once drained, and pvstore notices are not lost when the queue is full."""
+    # Config limit exists in pv_config.h, tagged [ASSUMPTION], matching pv_log_logic.h default
+    cfg_text = (logger_sim.SRC / "pv_config.h").read_text(encoding="utf-8")
+    hdr_text = (logger_sim.SRC / "pv_log_logic.h").read_text(encoding="utf-8")
+    assert "constexpr uint32_t EVENT_FLUSH_BUDGET_MS = 1000;" in cfg_text
+    assert "[ASSUMPTION]" in cfg_text.split("EVENT_FLUSH_BUDGET_MS")[1].splitlines()[0]
+    assert "#define PVLOG_EVENT_BUDGET_MS 1000u" in hdr_text
+
+    # 1. Very slow card (3 s/write): 21 queued events (16 kept + 5 missed) drain 1 per row
+    rig = logger_sim.Rig()
+    rig.sd_write_ms = 3000
+    sim = logger_sim.Sim(rig)
+    for k in range(21):
+        sim.so.pvlog_event(sim.L, b"note", f"item {k}".encode())
+    sim.run(1)
+    assert sim.cycle_ms[0] < 10000  # sensors + 1 row (3 s) + 1 event (3 s), far below 30 s WDT
+    assert sim.get("events") == 15  # 15 still waiting in RAM
+    sim.run(17)
+    assert max(sim.cycle_ms) < 10000
+    assert sim.get("events") == 0
+    events = sim.events()
+    assert [d for e, d in events if e == "note"] == [f"item {k}" for k in range(16)]
+    assert events[-1] == ("events_missed", "5 events not listed (queue full)")
+
+    # 2. Moderately slow card (300 ms/write, 1000 ms budget): writes <= 3 events/row (<= 900 ms)
+    rig2 = logger_sim.Rig()
+    rig2.sd_write_ms = 300
+    sim2 = logger_sim.Sim(rig2)
+    for k in range(10):
+        sim2.so.pvlog_event(sim2.L, b"note", f"m{k}".encode())
+    sim2.run(1)
+    assert sim2.get("events") == 7  # 3 drained (900 ms <= 1000 ms); 4th (1200 ms) deferred
+    sim2.run(3)
+    assert sim2.get("events") == 0
+    assert [d for e, d in sim2.events() if e == "note"] == [f"m{k}" for k in range(10)]
+
+    # 3. Store notices wait in S->notice while L->events is full, instead of being dropped
+    rig3 = logger_sim.Rig()
+    rig3.card_in = False
+    sim3 = logger_sim.Sim(rig3)
+    sim3.run(1)  # triggers sd_lost and buffers row 0 + sd_lost (2 records in ring)
+    rig3.card_in = True
+    rig3.sd_write_ms = 300  # flush_chunk drains the 2 records in one row -> emits sd_back + ring_flushed
+    for k in range(16):
+        sim3.so.pvlog_event(sim3.L, b"pad", f"p{k}".encode())
+    sim3.run(8)
+    ev_names = [e for e, _ in sim3.events()]
+    assert "sd_back" in ev_names and "ring_flushed" in ev_names
+    assert "events_missed" not in ev_names
+
+
 SENSORS = {"env_ok": {7: (20, 0.01)}, "pyr_ok": {9: (100, 0.2)}, "hub_ok": {10: (10, 0.002), 11: (1, 0.001)},
            "probes": {2: (30, 0.01), 6: (30.4, 0.01)}}       # column: (shift, scale) of the wave
 
