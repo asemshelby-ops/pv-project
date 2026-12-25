@@ -2,6 +2,27 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-25 — RTC edge, jump+freeze, and slow-card event budget fixed before roof logging (`roof-group3`, from main `1c7ae73`)
+- `syncRtcEdge()` (`logger.ino`, new `pvlog_edge_ok()` in `pv_log_logic.c`): previously accepted any RTC second change
+  without range check, loop `rtc.timeValid` re-check, or agreement with `plog`'s accepted time (one bad read could
+  corrupt `/markers.csv` and `/pump_log.csv`). Now requires an accepted time base, `[2025..2100)`, exact `+1 s` edge
+  within `±3 s` of `plog`, `rtc.timeValid` inside the loop, and a back-to-back confirm read; otherwise the older good
+  anchor stays. A confirmed clock jump re-syncs the anchor immediately.
+- `accept_time()` (`pv_log_logic.c`): a jumped-then-frozen RTC cleared `cand_valid` on `stuck_cand`, making
+  `rtc_stopped_run` oscillate `0, 1, 0, 1` so `ST_RTC_STOPPED`/`rtc_stopped` never fired and a `+90 s` frozen time could
+  be accepted once uptime caught up. Keeping `cand_valid` on `stuck_cand` reports `ST_RTC_STOPPED` + `rtc_stopped`,
+  accepts no frozen time, and still accepts a real confirmed clock correction.
+- `pvlog_commit()` (`pv_log_logic.c`, new `EVENT_FLUSH_BUDGET_MS = 1000` `[ASSUMPTION]` in `pv_config.h`, default
+  `PVLOG_EVENT_BUDGET_MS = 1000u` in `pv_log_logic.h`): bounded per-row event writes (at least 1 event/row; stops once
+  elapsed + slowest write exceeds budget; store notices wait in `S->notice` while `L->events` is full). At 3 s/write a
+  9-sensor failure burst hit the 30 s watchdog before (`86.9 s` on fake board; `55.0 s` cycle in `logger_sim`); now no
+  watchdog reset and all events drain in FIFO order across later rows. Waiting events sit in RAM: if the 16-slot queue
+  fills, newer events increment `ev_missed` (`events_missed` once drained); if power is cut while waiting, unsaved RAM
+  events are lost.
+- Checked on the simulated board (`pc_board.py` + `tests/changed.py`: 720 passed, 6 skipped, 0 failed across 39 test
+  files) and compiled all 5 ESP32 logger builds with 0 own warnings (`logger`: `569,770 -> 570,274 B` flash, `+504 B`,
+  `38,320 -> 38,328 B` RAM, `+8 B`). Not yet run on a real board.
+
 ## 2026-12-24 — Pump faults fixed before a pump is connected (`pump-group2`, from main `6004bde`)
 - `PUMP OFF` with a space or tab around it was ignored and the pump kept running. Blanks no longer count, in any command.
 - With the two current wires of the pump's INA226 swapped, a blocked pump stopped after 13 s instead of 0.1 s. The
