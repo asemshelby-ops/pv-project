@@ -1058,6 +1058,43 @@ def test_sync_rtc_edge_rejects_bad_reads_and_keeps_good_anchor(exe, tmp_path):
     assert len(m6) == 1 and abs(marker_err_s(m6[0], T0 + 3600)) < 0.15, m6
 
 
+def test_rtc_jump_then_freeze_reports_stopped_and_never_accepts(exe, tmp_path):
+    """Real logger.ino on pc_board: RTC jumps +90 s and freezes for 15 rows -> no frozen row
+    is ever dated, ST_RTC_STOPPED and rtc_stopped appear, marker keeps old anchor, and a
+    subsequent real +3600 s clock correction is still confirmed and accepted."""
+    st_stopped = 1 << STATUS_BITS["RTC_STOPPED"]
+    st_invalid = 1 << STATUS_BITS["RTC_INVALID"]
+    frozen_utc = T0 + 10 + 90  # +90 s ahead of row 1 (T0+10)
+    # Hold board.utc() constant at frozen_utc from 18 s to 168 s (rows 2..16)
+    freeze_cmds = [f"at {ms} utc0 {frozen_utc - ms / 1000.0:.3f}" for ms in range(18000, 168500, 500)]
+    log = pc_board.Board(exe, tmp_path).power_on(
+        f"set utc0 {T0}",
+        *freeze_cmds,
+        "at 85000 button 1", "at 85150 button 0",
+        f"at 168500 utc0 {T0 + 3600}",  # real advancing clock correction (+3600 s)
+        "at 195000 button 1", "at 195150 button 0",
+        "run 210000",
+    )
+    all_rows = made(log)
+    frozen_rows = [f for f in all_rows if 20000 <= int(f[19]) <= 165000]
+    assert len(frozen_rows) >= 14
+    assert all(f[0] == "" and f[1] == "" for f in frozen_rows), frozen_rows
+    assert all(int(f[20]) & st_invalid for f in frozen_rows)
+    assert all(int(f[20]) & st_stopped for f in frozen_rows[2:])
+    events = [tuple(t.split(",")[3:5]) for t in (tmp_path / "sd/events.csv").read_text().splitlines()[1:]]
+    assert [e for e, _ in events if e == "rtc_stopped"] == ["rtc_stopped"]
+    assert any(e == "rtc_jump" for e, _ in events)
+    # After real +3600 s correction: confirmed by row 18 (~180 s) and clean thereafter
+    after = [f for f in all_rows if int(f[19]) >= 180000]
+    assert len(after) >= 2 and all(f[0] != "" and int(f[20]) == 0 for f in after), after
+    # Markers: first (during jump+freeze) kept old good anchor; second (after confirm) moved +3600 s
+    markers = [t.split(",") for t in (tmp_path / "sd/markers.csv").read_text().splitlines()[1:]]
+    assert len(markers) == 2, markers
+    for m, base in zip(markers, (T0, T0 + 3600)):
+        utc = datetime.datetime.fromisoformat(f"{m[0]} {m[1]}+00:00").timestamp()
+        assert abs(utc - (base + int(m[2]) / 1000.0)) < 0.2, (m, base)
+
+
 SENSORS = {"env_ok": {7: (20, 0.01)}, "pyr_ok": {9: (100, 0.2)}, "hub_ok": {10: (10, 0.002), 11: (1, 0.001)},
            "probes": {2: (30, 0.01), 6: (30.4, 0.01)}}       # column: (shift, scale) of the wave
 

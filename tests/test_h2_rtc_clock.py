@@ -463,6 +463,43 @@ def test_fix_b_stopped_rtc_respects_5s_uptime_threshold():
     assert any(",rtc_stopped," in ln for ln in ev_lines)
 
 
+@needs_gcc
+def test_fix_b_jump_then_freeze_reports_stopped_and_never_accepts_frozen_time():
+    """Jump then freeze (+90 s or -100 s): must set ST_RTC_STOPPED, log rtc_stopped once,
+    and never accept any frozen timestamp (even once elapsed uptime catches up to +90 s).
+    A real advancing clock correction must still be confirmed and accepted."""
+    ls = _load_logger_sim()
+    st_stopped = 1 << STATUS_BITS["RTC_STOPPED"]
+    st_invalid = 1 << STATUS_BITS["RTC_INVALID"]
+    sf_rtc = 1 << SENSOR_BITS["rtc"]
+
+    for jump_s in (90, -100):
+        sim = ls.Sim()
+        sim.run(2)  # rows 0..1: T0, T0+10 (base_unix = T0+10)
+        frozen_unix = ls.T0_UNIX + 10 + jump_s
+        restore = _freeze_rtc(sim, frozen_unix)
+        sim.run(20)  # rows 2..21: frozen at jumped time
+
+        frozen_rows = sim.rows[2:22]
+        assert all(r["date"] == "" and r["time"] == "" for r in frozen_rows), (jump_s, frozen_rows)
+        assert all(int(r["status"]) & st_invalid for r in frozen_rows), jump_s
+        assert all(int(r["sens_fail"]) & sf_rtc for r in frozen_rows), jump_s
+        # Row 2: 1st sighting (jump rejected); Row 3: 1st non-advancing; Row 4..21: ST_RTC_STOPPED
+        assert not (int(frozen_rows[0]["status"]) & st_stopped), jump_s
+        assert not (int(frozen_rows[1]["status"]) & st_stopped), jump_s
+        assert all(int(r["status"]) & st_stopped for r in frozen_rows[2:]), jump_s
+        assert [e for e, _ in sim.events() if e == "rtc_stopped"] == ["rtc_stopped"], jump_s
+
+        # Real advancing clock correction (+3600 s) after the frozen episode still confirms on 2nd row
+        restore()
+        sim.rig.rtc_offset_s = 3600
+        sim.run(3)
+        assert sim.rows[22]["time"] == ""
+        assert sim.rows[23]["time"] != "" and int(sim.rows[23]["status"]) == 0
+        assert sim.rows[24]["time"] != "" and int(sim.rows[24]["status"]) == 0
+        assert any(e == "rtc_jump" for e, _ in sim.events())
+
+
 # =============================================================================================
 # Fix (c): Failed RTC read with valid base time -> estimated time + ST_TIME_ESTIMATED
 # =============================================================================================

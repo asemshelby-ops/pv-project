@@ -401,7 +401,9 @@ static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **wh
                            ((int32_t)(ms - L->cand_ms) >= (int32_t)RTC_STOPPED_MS) &&
                            (unix_s == L->cand_unix);
     if (stuck_base || stuck_cand) {
-      L->cand_valid = 0;
+      /* Keep the stuck candidate alive so consecutive frozen reads after a jump keep
+       * matching stuck_cand instead of clearing it and resetting rtc_stopped_run. */
+      if (!stuck_cand) L->cand_valid = 0;
       if (L->rtc_stopped_run < 0xFFFFFFFFu) L->rtc_stopped_run++;
       if (L->rtc_stopped_run >= 2u) {
         *stopped = 1;
