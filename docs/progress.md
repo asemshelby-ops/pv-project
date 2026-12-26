@@ -2,6 +2,14 @@
 
 Short log, newest first. One short entry per finished job. Older details live in handover/.
 
+## 2026-12-27 — The rooftop page shows its 3D view sooner (`rooftop-fast-open`, from main `1c7ae73`)
+- `/rooftop` built its 15 shader programs one after another and stalled on each. They are built together now
+  (`compileAsync`), textures are drawn meanwhile, and one unused reflection map at start-up is gone. `/` was already fast.
+- On the laptop, plugged in, Chrome, navigation to the roof on screen, median: Chrome with an empty profile 1.17 → 0.95 s
+  (7 of 7 under 1 s); a new tab 0.78 → 0.72 s (one of 10 at 1.004 s). The 2.6 s camera fly-in after it is kept.
+- Same page text and same 3D pixels as before (`?intro=0`). At low battery both versions were slower, often over 1 s.
+- The browser tests of `/rooftop` need Node Playwright, and `PYTHONUTF8=1` on Windows (their output is read as cp1252).
+
 ## 2026-12-24 — Pump faults fixed before a pump is connected (`pump-group2`, from main `6004bde`)
 - `PUMP OFF` with a space or tab around it was ignored and the pump kept running. Blanks no longer count, in any command.
 - With the two current wires of the pump's INA226 swapped, a blocked pump stopped after 13 s instead of 0.1 s. The

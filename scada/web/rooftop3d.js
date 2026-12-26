@@ -62,8 +62,9 @@ const V = {                                   // the view's state; window.roof3d
 let renderer, scene, camera, controls, roof, realObj, raycaster, pickables = [];
 let sky, skyMat, envScene, pmrem, envRT, sunLight, hemi;
 let pending = false, insideFrame = false, chained = false, dirty = true, lastFrame = 0, lastRender = 0;
+let linking = true;                           // no frame until the roof is built and its shaders linked
 const perf = { intervals: [], cpu: [] };
-const TEX = {};
+const TEX = {}, paint = [];                   // paint: texture drawings not done yet
 
 // ---- small helpers ---------------------------------------------------------------------------
 function mat(kind, cssVar, extra = {}) {
@@ -95,7 +96,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 // ---- textures, drawn once on canvases (no image files, works offline) ------------------------
 function canvasTex(w, h, draw, srgb = true) {
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
-  draw(cv.getContext("2d"), w, h);
+  paint.push(() => draw(cv.getContext("2d"), w, h));
   const t = new THREE.CanvasTexture(cv);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -273,7 +274,7 @@ function applySun() {
     sunLight.position.copy(c).addScaledVector(dir, 45);
   }
   const key = `${Math.round(s.el / 4)}|${Math.round(s.az / 20)}`;      // the reflections follow the sky
-  if (key !== V.envKey) {
+  if (roof && key !== V.envKey) {             // not before the first state: its sun differs
     V.envKey = key;
     const old = envRT;
     envRT = pmrem.fromScene(envScene, 0.02, 0.1, 400);
@@ -654,7 +655,7 @@ function stepTween(now) {
 // ---- rendering on demand ---------------------------------------------------------------------
 function requestRender() {
   dirty = true;
-  if (!renderer || pending) return;
+  if (!renderer || pending || linking) return;
   if (!V.visible) return;                      // off screen: drawn again when it comes back
   pending = true;
   if (insideFrame) chained = true;
@@ -859,8 +860,14 @@ function init() {
       const v = views(), intro = params.get("intro") !== "0";
       controls.target.copy(v.overview.target);
       camera.position.copy(intro ? v.intro.pos : v.overview.pos); controls.update();
-      if (intro) { V.intro = V.introPlayed = true; flyTo(params.get("view") === "presentation" ? "presentation" : "overview", 2600); }
-      else flyTo(params.get("view") === "presentation" ? "presentation" : "overview", 0);
+      if (intro) V.intro = V.introPlayed = true;
+      // Build all shaders at once, off the main thread (the first frame would build them one
+      // by one and freeze the page); the flight starts with the first frame.
+      renderer.compileAsync(scene, camera).finally(() => {
+        linking = false;
+        flyTo(params.get("view") === "presentation" ? "presentation" : "overview", intro ? 2600 : 0);
+      });
+      paint.splice(0).forEach((f) => f());     // drawn while the shaders build, before any frame
     }
   });
   if (R.last) window.dispatchEvent(new CustomEvent("roof:state", { detail: R.last }));
