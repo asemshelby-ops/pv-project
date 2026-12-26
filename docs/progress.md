@@ -5,8 +5,11 @@ Short log, newest first. One short entry per finished job. Older details live in
 ## 2026-12-27 — The rooftop page shows its 3D view sooner (`rooftop-fast-open`, from main `1c7ae73`)
 - `/rooftop` built its 15 shader programs one after another and stalled on each. They are built together now
   (`compileAsync`), textures are drawn meanwhile, and one unused reflection map at start-up is gone. `/` was already fast.
-- On the laptop, plugged in, Chrome, navigation to the roof on screen, median: Chrome with an empty profile 1.17 → 0.95 s
-  (7 of 7 under 1 s); a new tab 0.78 → 0.72 s (one of 10 at 1.004 s). The 2.6 s camera fly-in after it is kept.
+- On the laptop, plugged in, Chrome, right after a fresh start, navigation to the roof on screen, old → new, median
+  (worst), 10 paired runs: new tab 0.49 (0.80) → 0.45 (0.52) s; restarted Chrome 0.95 (1.06) → 0.87 (1.00) s; Chrome that
+  never saw the page 1.31 (1.99) → 0.92 (1.42) s, 8 of 10 under 1 s. The 2.6 s camera fly-in after it is kept.
+- `start-scada.bat` retries every 0.2 s, not 1 s: the browser opens 2.6 s after the double-click, not 3.4 s. The server
+  alone takes 2.2 s to start, so under 1 s from the double-click needs a server that is already running.
 - Same page text and same 3D pixels as before (`?intro=0`). At low battery both versions were slower, often over 1 s.
 - The browser tests of `/rooftop` need Node Playwright, and `PYTHONUTF8=1` on Windows (their output is read as cp1252).
 

@@ -61,7 +61,7 @@ set "REAL_NOTE=REPLAY demo of synthetic logger files at 600x (create scada-live.
 
 :start
 rem --- open the dashboard as soon as the server answers (waits up to 3 min, in the background) --
-start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command "$u='%URL%'; for($i=0; $i -lt 180; $i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $u | Out-Null; Start-Process $u; exit } catch { Start-Sleep -Seconds 1 } }"
+start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command "$u='%URL%'; for($i=0; $i -lt 180; $i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $u | Out-Null; Start-Process $u; exit } catch { Start-Sleep -Milliseconds 200 } }"
 
 echo.
 echo ============================================================================

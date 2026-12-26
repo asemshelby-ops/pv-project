@@ -3,6 +3,11 @@
 Open problems only; remove an item when it is fixed and name the commit.
 Sources: docs/STATUS.md §6, handover/06-neon-fixes.md.
 
+## Tests
+- On the Windows laptop two tests fail when Node Playwright is installed, unless `PYTHONUTF8=1` is set:
+  `test_scada_together.py` and `test_scada_rooftop3d.py` read the browser check's UTF-8 output as cp1252. Without
+  Playwright the page test is skipped and the other leaves out its browser part (found 2026-12-27).
+
 ## Hardware / firmware (STATUS §6)
 - Values still assumed until the bucket test: PUMP_D_MIN 0.50, PUMP_I_DRY_A 0.20 A
   (the dry-current threshold is above the twin pump's ≈ 0.17 A at 30 %, a simulation value).
