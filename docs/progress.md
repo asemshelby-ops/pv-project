@@ -16,12 +16,15 @@ Short log, newest first. One short entry per finished job. Older details live in
   `PVLOG_EVENT_BUDGET_MS = 1000u` in `pv_log_logic.h`): bounded per-row event writes (at least 1 event/row; stops once
   elapsed + slowest write exceeds budget; store notices wait in `S->notice` while `L->events` is full). At 3 s/write a
   9-sensor failure burst hit the 30 s watchdog before (`86.9 s` on fake board; `55.0 s` cycle in `logger_sim`); now no
-  watchdog reset and all events drain in FIFO order across later rows. Waiting events sit in RAM: if the 16-slot queue
-  fills, newer events increment `ev_missed` (`events_missed` once drained); if power is cut while waiting, unsaved RAM
-  events are lost.
-- Checked on the simulated board (`pc_board.py` + `tests/changed.py`: 720 passed, 6 skipped, 0 failed across 39 test
-  files) and compiled all 5 ESP32 logger builds with 0 own warnings (`logger`: `569,770 -> 570,274 B` flash, `+504 B`,
-  `38,320 -> 38,328 B` RAM, `+8 B`). Not yet run on a real board.
+  watchdog reset and all events drain in FIFO order across later rows. Deferred events keep the uptime (`ev_ms` /
+  `ev_has_ms` per slot) and UTC date/time of the row they came from instead of the later write time (including `millis()
+  == 0` and reused slots; boot events still get Row 0's date). Waiting events sit in RAM: if the 16-slot queue fills,
+  newer events increment `ev_missed` (`events_missed` once drained); if power is cut while waiting, unsaved RAM events
+  are lost.
+- Checked on the simulated board (`pc_board.py` + `tests/changed.py`: 723 passed, 6 skipped, 0 failed across 39 test
+  files, after re-running the known Windows SQLite flake in `test_scada_together.py`) and compiled all 5 ESP32 logger
+  builds with 0 own warnings (`logger`: `569,770 -> 570,410 B` flash, `+640 B`, `38,320 -> 38,408 B` RAM, `+88 B`). Not
+  yet run on a real board.
 
 ## 2026-12-24 — Pump faults fixed before a pump is connected (`pump-group2`, from main `6004bde`)
 - `PUMP OFF` with a space or tab around it was ignored and the pump kept running. Blanks no longer count, in any command.

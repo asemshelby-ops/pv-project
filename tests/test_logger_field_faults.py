@@ -1182,6 +1182,79 @@ def test_event_drain_is_bounded_per_row_and_keeps_order():
     assert "events_missed" not in ev_names
 
 
+@pytest.mark.parametrize("sd_ms", [400, 3000])
+def test_waiting_events_keep_the_time_of_the_row_they_came_from(exe, tmp_path, sd_ms):
+    """Events deferred to later rows on a slow card keep the uptime and UTC date/time of the
+    row they came from (within 2 s), in unchanged FIFO order; boot events still get a date."""
+    log = pc_board.Board(exe, tmp_path / f"sd_{sd_ms}").power_on(
+        f"set utc0 {T0}",
+        f"at 60500 sd_ms {sd_ms}",
+        "at 60500 probes 0", "at 60500 env_ok 0", "at 60500 pyr_ok 0", "at 60500 hub_ok 0",
+        "run 220000",
+    )
+    assert not log.board("watchdog reset")
+    # Map each sensor to the commit start (~uptime + 800 ms sensors + sd_ms row write) of the
+    # 3rd consecutive row where it failed (FAIL_REPORT_AFTER=3):
+    # T1..T5 first fail at row 6 (during ds_convert after 60.5 s) -> reported at row 8;
+    # pyr, env, hub first fail at row 7 -> reported at row 9.
+    row_up = [int(f[19]) for f in made(log)]
+    ev_row8, ev_row9 = row_up[8] + 800 + sd_ms, row_up[9] + 800 + sd_ms
+    expected_row = {"T1": ev_row8, "T2": ev_row8, "T3": ev_row8, "T4": ev_row8, "T5": ev_row8,
+                    "pyr": ev_row9, "env": ev_row9, "hub": ev_row9}
+    ev_rows = [t.split(",", 4) for t in (tmp_path / f"sd_{sd_ms}" / "sd/events.csv").read_text().splitlines()[1:]]
+    # Boot events all have a valid UTC date/time
+    for ev in ev_rows[:6]:
+        assert ev[0] == "2026-12-19" and ev[1] != "", ev
+    fails = [ev for ev in ev_rows if ev[3] == "sensor_fail"]
+    got_order = [ev[4].split()[0] for ev in fails]
+    assert got_order == ["T1", "T2", "T3", "T4", "T5", "pyr", "env", "hub"]
+    for ev in fails:
+        sensor = ev[4].split()[0]
+        ev_ms = int(ev[2])
+        assert abs(ev_ms - expected_row[sensor]) <= 2000, (sd_ms, sensor, ev_ms, expected_row[sensor], ev)
+        ev_utc = datetime.datetime.fromisoformat(f"{ev[0]} {ev[1]}+00:00").timestamp()
+        assert abs(ev_utc - (T0 + ev_ms / 1000.0)) < 2.0, (sd_ms, sensor, ev)
+
+
+def test_waiting_event_time_handles_millis_zero_and_reused_slots():
+    """millis() == 0 is preserved as a valid deferred uptime (not overwritten by a later row),
+    and a reused queue slot does not inherit the old slot's deferred timestamp."""
+    rig = logger_sim.Rig()
+    rig.convert_ms = 0
+    rig.sd_write_ms = 3000
+    sim = logger_sim.Sim(rig, scan_every=10 ** 6)
+    sim.run(1)  # establish base_valid at BOOT_MS
+    # Queue 2 events and run a commit where ev_start == 0 (49.7-day millis() rollover)
+    sim.so.pvlog_event(sim.L, b"zero", b"first")
+    sim.so.pvlog_event(sim.L, b"zero", b"second")
+    rig.ms = (1 << 32) - rig.sd_write_ms  # after 3000 ms row write, ev_start wraps to 0
+    row = logger_sim.Row()
+    row.uptime_ms = rig.ms & 0xFFFFFFFF
+    row.have_time, row.unix_s = 1, logger_sim.T0_UNIX + 10
+    line = ctypes.create_string_buffer(400)
+    sim.so.pvlog_commit(sim.L, sim.S, ctypes.byref(sim.sio), ctypes.byref(row), line, 400)
+    assert sim.get("events") == 1  # "second" waited with ev_start == 0
+    # Drain "second" 20 s later: must keep uptime_ms == 0, NOT 20000
+    rig.ms = 20000
+    row.uptime_ms = 20000
+    sim.so.pvlog_commit(sim.L, sim.S, ctypes.byref(sim.sio), ctypes.byref(row), line, 400)
+    zero_lines = [l.split(",", 4) for l in rig.card_lines("/events.csv")[1:] if ",zero," in l]
+    assert [l[4] for l in zero_lines] == ["first", "second"]
+    assert zero_lines[0][2] == "0" and zero_lines[1][2] == "0", zero_lines
+
+    # Reuse all 16 slots on a fast card: a fresh event in a reused slot uses its own row's time
+    rig.sd_write_ms = 5
+    for k in range(18):
+        sim.so.pvlog_event(sim.L, b"reuse", f"r{k}".encode())
+        rig.ms = 50000 + k * 10000
+        row.uptime_ms = rig.ms
+        sim.so.pvlog_commit(sim.L, sim.S, ctypes.byref(sim.sio), ctypes.byref(row), line, 400)
+    reuse_lines = [l.split(",", 4) for l in rig.card_lines("/events.csv")[1:] if ",reuse," in l]
+    assert len(reuse_lines) == 18
+    for k, l in enumerate(reuse_lines):
+        assert abs(int(l[2]) - (50000 + k * 10000)) < 100, (k, l)
+
+
 SENSORS = {"env_ok": {7: (20, 0.01)}, "pyr_ok": {9: (100, 0.2)}, "hub_ok": {10: (10, 0.002), 11: (1, 0.001)},
            "probes": {2: (30, 0.01), 6: (30.4, 0.01)}}       # column: (shift, scale) of the wave
 

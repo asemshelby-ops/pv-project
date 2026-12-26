@@ -126,6 +126,8 @@ typedef struct {
   uint8_t prev_row_lost;                   /* the row before reached neither card nor flash */
   uint32_t cycle_start_ms, cycle_ms;       /* cycle_ms: what the row before this one took */
   char events[PVLOG_EVENT_QUEUE][PVLOG_EVENT_MAX];
+  uint32_t ev_ms[PVLOG_EVENT_QUEUE];       /* uptime of the row a deferred event came from */
+  uint8_t ev_has_ms[PVLOG_EVENT_QUEUE];    /* 1 = ev_ms[i] is set (0 is a valid uptime) */
   uint32_t ev_head, ev_count, ev_missed;
 } pvlog_t;
 

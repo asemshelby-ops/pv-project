@@ -282,7 +282,8 @@ void pvlog_event(pvlog_t *L, const char *event, const char *detail) {
     L->ev_missed++;
     return;
   }
-  char *slot = L->events[(L->ev_head + L->ev_count) % PVLOG_EVENT_QUEUE];
+  const uint32_t idx = (L->ev_head + L->ev_count) % PVLOG_EVENT_QUEUE;
+  char *slot = L->events[idx];
   int n = snprintf(slot, PVLOG_EVENT_MAX, "%s,", event);
   if (n < 0 || n >= PVLOG_EVENT_MAX) n = PVLOG_EVENT_MAX - 1;
   for (const char *c = detail ? detail : ""; *c && n < PVLOG_EVENT_MAX - 1; c++) {
@@ -290,6 +291,7 @@ void pvlog_event(pvlog_t *L, const char *event, const char *detail) {
     slot[n++] = *c == ',' ? ';' : ((unsigned char)*c < 0x20 ? ' ' : *c);
   }
   slot[n] = 0;
+  L->ev_has_ms[idx] = 0;
   L->ev_count++;
 }
 
@@ -303,9 +305,12 @@ int pvlog_next_event(pvlog_t *L, uint32_t now_ms, char *line, int size) {
     pvlog_event(L, "events_missed", text);
   }
   if (L->ev_count == 0) return 0;
-  if (pvlog_time_at(L, now_ms, &unix_s)) pvlog_utc_text(unix_s, when, sizeof(when));
-  snprintf(line, (size_t)size, "%s,%lu,%s", when, (unsigned long)now_ms, L->events[L->ev_head]);
-  L->ev_head = (L->ev_head + 1) % PVLOG_EVENT_QUEUE;
+  const uint32_t idx = L->ev_head;
+  const uint32_t ev_ms = L->ev_has_ms[idx] ? L->ev_ms[idx] : now_ms;
+  L->ev_has_ms[idx] = 0;
+  if (pvlog_time_at(L, ev_ms, &unix_s)) pvlog_utc_text(unix_s, when, sizeof(when));
+  snprintf(line, (size_t)size, "%s,%lu,%s", when, (unsigned long)ev_ms, L->events[idx]);
+  L->ev_head = (idx + 1) % PVLOG_EVENT_QUEUE;
   L->ev_count--;
   return 1;
 }
@@ -726,6 +731,14 @@ int pvlog_commit(pvlog_t *L, pvstore_t *S, const pvstore_io_t *sio, pvlog_row_t 
     const uint32_t took = sio->millis(sio->ctx) - t0;
     if (took > slowest) slowest = took;
     take_notices(L, S);  /* what storing that event caused is said in this row too */
+  }
+  /* Events that wait for a later row keep this row's uptime (and date/time from it). */
+  for (uint32_t k = 0; k < L->ev_count; k++) {
+    const uint32_t idx = (L->ev_head + k) % PVLOG_EVENT_QUEUE;
+    if (!L->ev_has_ms[idx]) {
+      L->ev_ms[idx] = ev_start;
+      L->ev_has_ms[idx] = 1;
+    }
   }
   pvlog_end_cycle(L, sio->millis(sio->ctx));
   return where;
