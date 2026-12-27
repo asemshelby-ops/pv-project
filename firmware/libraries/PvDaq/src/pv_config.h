@@ -263,3 +263,7 @@ constexpr uint32_t FLOW_GLITCH_NS = 10000;     // PCNT ignores pulses shorter th
 
 // ---- Logging -------------------------------------------------------------------------
 constexpr uint32_t SAMPLE_PERIOD_MS = 10000;   // one CSV row every 10 s (CLAUDE.md)
+constexpr uint32_t EVENT_FLUSH_BUDGET_MS = 1000;  // [ASSUMPTION] max ms per row for writing
+                                                  // queued events in pvlog_commit(); matches
+                                                  // PVSTORE_FLUSH_BUDGET_MS. Remaining events
+                                                  // wait in RAM for later rows, in order.

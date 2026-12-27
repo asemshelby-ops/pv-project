@@ -49,6 +49,7 @@ extern "C" {
 #define PVLOG_EVENT_MAX 128    /* "event,detail" text of one event */
 #define PVLOG_EVENT_QUEUE 16   /* events waiting to be written (every sensor can fail in the
                                   same row); more than this in one row are counted, not kept */
+#define PVLOG_EVENT_BUDGET_MS 1000u  /* [ASSUMPTION] default ms per row for draining events */
 #define PVLOG_NVS_SAVE_INTERVAL_S 3600u  /* save last accepted RTC time to NVS at most once/h */
 
 /* The driver table. ctx is passed back unchanged. dev is a PV_SENSOR_* number
@@ -75,6 +76,7 @@ typedef struct {
   uint8_t known_rom[PVLOG_N_KNOWN][8];  /* expected on the bus but not a column */
   uint32_t fail_report_after;           /* N: failed rows in a row before the one report */
   uint32_t scan_every;                  /* bus scan for unknown ROMs every this many rows */
+  uint32_t event_budget_ms;             /* ms per row for event writes; 0 = PVLOG_EVENT_BUDGET_MS */
 } pvlog_cfg_t;
 
 /* One 10 s row. pvlog_read() fills the measured part; the caller adds the rest. */
@@ -124,6 +126,8 @@ typedef struct {
   uint8_t prev_row_lost;                   /* the row before reached neither card nor flash */
   uint32_t cycle_start_ms, cycle_ms;       /* cycle_ms: what the row before this one took */
   char events[PVLOG_EVENT_QUEUE][PVLOG_EVENT_MAX];
+  uint32_t ev_ms[PVLOG_EVENT_QUEUE];       /* uptime of the row a deferred event came from */
+  uint8_t ev_has_ms[PVLOG_EVENT_QUEUE];    /* 1 = ev_ms[i] is set (0 is a valid uptime) */
   uint32_t ev_head, ev_count, ev_missed;
 } pvlog_t;
 
@@ -160,8 +164,12 @@ void pvlog_end_cycle(pvlog_t *L, uint32_t now_ms);
  *   2. the row goes to the card, or to the LittleFS ring if the card is down or lines
  *      still wait there. Its status and sens_fail say which: ST_SD_RETRY = not at the
  *      first attempt, ST_SD_BUFFERED = through the ring, sensor bit `sd` with either;
- *   3. the events of this row (sensors, card, ring) go the same way, to /events.csv,
- *      and to Serial through sio->log;
+ *   3. queued events (sensors, card, ring) go the same way, to /events.csv and to Serial
+ *      through sio->log, bounded per row by cfg.event_budget_ms (at least one event starts
+ *      so a slow card still drains). Remaining events wait in L->events[] (RAM, FIFO order)
+ *      for later rows: if the 16-slot queue fills, newer events are counted in ev_missed and
+ *      reported as events_missed once drained; if power is cut while events still wait in
+ *      RAM, those unsaved events are lost;
  *   4. the cycle ends (pvlog_end_cycle).
  * line: the row as stored (size >= PVLOG_LINE_MAX). Returns PVSTORE_SD, PVSTORE_SD_RETRY,
  * PVSTORE_RING or PVSTORE_LOST. */
@@ -175,6 +183,9 @@ const char *pvlog_file_head(void);
 void pvlog_utc_text(uint32_t unix_s, char *out, int size);
 /* UTC estimate for an uptime from the last accepted RTC time: 1, or 0 if there is none. */
 int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s);
+/* Is an observed RTC second edge s0 -> s at uptime ms believable (in range, +1 s, and
+ * consistent with the logger's accepted time base)? 1 = yes, 0 = reject. */
+int pvlog_edge_ok(const pvlog_t *L, uint32_t s0, uint32_t s, uint32_t ms);
 
 /* Boot clock check (H2(d)): compare the RTC at boot against the last accepted UTC time
  * saved in NVS and queue one "rtc_boot" event with the signed offset. Never auto-corrects

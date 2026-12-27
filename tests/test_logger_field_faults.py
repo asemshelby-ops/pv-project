@@ -998,6 +998,263 @@ def test_a_clock_chip_that_is_dead_for_two_months(exe, tmp_path):
     assert 20 * day < dated[-1][0] < 25 * day and log[-1][0] > 59 * day
 
 
+def test_sync_rtc_edge_rejects_bad_reads_and_keeps_good_anchor(exe, tmp_path):
+    """syncRtcEdge() must only move anchor_s/anchor_ms on a believable, confirmed +1 s edge
+    that agrees with plog's accepted time: out-of-range, invalid-mid-loop, jumped, unconfirmed,
+    and single-read +1 s glitches keep the older good anchor; a confirmed jump updates it."""
+    def marker_rows(folder):
+        return [t.split(",") for t in (folder / "sd/markers.csv").read_text().splitlines()[1:]]
+
+    def marker_err_s(row, base_utc):
+        utc = datetime.datetime.fromisoformat(f"{row[0]} {row[1]}+00:00").timestamp()
+        return utc - (base_utc + int(row[2]) / 1000.0)
+
+    # 1. Unset RTC (year 2000, OSF=0): must never anchor /markers.csv to 2000-01-01
+    d1 = tmp_path / "y2k"
+    pc_board.Board(exe, d1).power_on("set utc0 946684800", "set rtc_valid 1",
+                                     "at 15000 button 1", "at 15150 button 0", "run 25000")
+    m1 = marker_rows(d1)
+    assert len(m1) == 1 and m1[0][0] == "" and m1[0][1] == "", m1
+
+    # 2. rtc.timeValid drops mid-loop while RTC ticks +1 s early: old anchor must stay
+    d2 = tmp_path / "invalid_mid"
+    pc_board.Board(exe, d2).power_on(f"set utc0 {T0}",
+                                     "at 61400 rtc_valid 0", f"at 61450 utc0 {T0 + 1}",
+                                     f"at 63000 utc0 {T0}", "at 63000 rtc_valid 1",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m2 = marker_rows(d2)
+    assert len(m2) == 1 and abs(marker_err_s(m2[0], T0)) < 0.15, m2
+
+    # 3. Jump inside syncRtcEdge() poll loop while rtc_valid=1: old anchor must stay
+    d3 = tmp_path / "jump_mid"
+    pc_board.Board(exe, d3).power_on(f"set utc0 {T0}",
+                                     f"at 61400 utc0 {T0 + 3600}", f"at 63000 utc0 {T0}",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m3 = marker_rows(d3)
+    assert len(m3) == 1 and abs(marker_err_s(m3[0], T0)) < 0.15, m3
+
+    # 4. Unconfirmed +3600 s jump before row 6 (real +1 s edge at jumped time): old anchor stays
+    d4 = tmp_path / "unconfirmed"
+    pc_board.Board(exe, d4).power_on(f"set utc0 {T0}",
+                                     f"at 60000 utc0 {T0 + 3600}", f"at 64000 utc0 {T0}",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m4 = marker_rows(d4)
+    assert len(m4) == 1 and abs(marker_err_s(m4[0], T0)) < 0.15, m4
+
+    # 5. Single-read +1 s glitch mid-second inside syncRtcEdge(): old anchor must stay accurate
+    d5 = tmp_path / "glitch_1s"
+    pc_board.Board(exe, d5).power_on(f"set utc0 {T0}",
+                                     f"at 61400 utc0 {T0 + 1}", f"at 61400.54 utc0 {T0}",
+                                     "at 65000 button 1", "at 65150 button 0", "run 75000")
+    m5 = marker_rows(d5)
+    assert len(m5) == 1 and abs(marker_err_s(m5[0], T0)) < 0.15, m5
+
+    # 6. Real confirmed +3600 s clock correction: anchor moves to confirmed time
+    d6 = tmp_path / "confirmed"
+    pc_board.Board(exe, d6).power_on(f"set utc0 {T0}",
+                                     f"at 25000 utc0 {T0 + 3600}",
+                                     "at 45000 button 1", "at 45150 button 0", "run 60000")
+    m6 = marker_rows(d6)
+    assert len(m6) == 1 and abs(marker_err_s(m6[0], T0 + 3600)) < 0.15, m6
+
+
+def test_rtc_jump_then_freeze_reports_stopped_and_never_accepts(exe, tmp_path):
+    """Real logger.ino on pc_board: RTC jumps +90 s and freezes for 15 rows -> no frozen row
+    is ever dated, ST_RTC_STOPPED and rtc_stopped appear, marker keeps old anchor, and a
+    subsequent real +3600 s clock correction is still confirmed and accepted."""
+    st_stopped = 1 << STATUS_BITS["RTC_STOPPED"]
+    st_invalid = 1 << STATUS_BITS["RTC_INVALID"]
+    frozen_utc = T0 + 10 + 90  # +90 s ahead of row 1 (T0+10)
+    # Hold board.utc() constant at frozen_utc from 18 s to 168 s (rows 2..16)
+    freeze_cmds = [f"at {ms} utc0 {frozen_utc - ms / 1000.0:.3f}" for ms in range(18000, 168500, 500)]
+    log = pc_board.Board(exe, tmp_path).power_on(
+        f"set utc0 {T0}",
+        *freeze_cmds,
+        "at 85000 button 1", "at 85150 button 0",
+        f"at 168500 utc0 {T0 + 3600}",  # real advancing clock correction (+3600 s)
+        "at 195000 button 1", "at 195150 button 0",
+        "run 210000",
+    )
+    all_rows = made(log)
+    frozen_rows = [f for f in all_rows if 20000 <= int(f[19]) <= 165000]
+    assert len(frozen_rows) >= 14
+    assert all(f[0] == "" and f[1] == "" for f in frozen_rows), frozen_rows
+    assert all(int(f[20]) & st_invalid for f in frozen_rows)
+    assert all(int(f[20]) & st_stopped for f in frozen_rows[2:])
+    events = [tuple(t.split(",")[3:5]) for t in (tmp_path / "sd/events.csv").read_text().splitlines()[1:]]
+    assert [e for e, _ in events if e == "rtc_stopped"] == ["rtc_stopped"]
+    assert any(e == "rtc_jump" for e, _ in events)
+    # After real +3600 s correction: confirmed by row 18 (~180 s) and clean thereafter
+    after = [f for f in all_rows if int(f[19]) >= 180000]
+    assert len(after) >= 2 and all(f[0] != "" and int(f[20]) == 0 for f in after), after
+    # Markers: first (during jump+freeze) kept old good anchor; second (after confirm) moved +3600 s
+    markers = [t.split(",") for t in (tmp_path / "sd/markers.csv").read_text().splitlines()[1:]]
+    assert len(markers) == 2, markers
+    for m, base in zip(markers, (T0, T0 + 3600)):
+        utc = datetime.datetime.fromisoformat(f"{m[0]} {m[1]}+00:00").timestamp()
+        assert abs(utc - (base + int(m[2]) / 1000.0)) < 0.2, (m, base)
+
+
+def test_slow_card_event_burst_does_not_trip_the_watchdog(exe, tmp_path):
+    """Real logger.ino on pc_board with 3 s card writes and 9 simultaneous sensor failures:
+    must not trip the 30 s watchdog; queued events drain in FIFO order across later rows."""
+    d_run = tmp_path / "burst"
+    log = pc_board.Board(exe, d_run).power_on(
+        f"set utc0 {T0}", "set sd_ms 3000",
+        "set probes 0", "set env_ok 0", "set pyr_ok 0", "set hub_ok 0", "set rtc_valid 0",
+        "run 220000",
+    )
+    assert not log.board("watchdog reset"), "slow event burst tripped the 30 s loop watchdog"
+    ev_lines = (d_run / "sd/events.csv").read_text().splitlines()[1:]
+    ev_pairs = [tuple(t.split(",")[3:5]) for t in ev_lines]
+    names = [e for e, _ in ev_pairs]
+    # All 6 boot events came first, in exact setup() order, followed by all 9 sensor_fail events
+    assert names[:6] == ["boot", "load_mode", "ctrl_design", "ctrl_mode", "rtc_boot", "water_guard"]
+    fail_sensors = [d.split()[0] for e, d in ev_pairs[6:] if e == "sensor_fail"]
+    assert fail_sensors == ["rtc", "pyr", "env", "hub", "T1", "T2", "T3", "T4", "T5"]
+
+    # Power cut while events still wait in RAM: only already-drained events are on the card,
+    # and the next boot starts cleanly without losing its own events.
+    # (At sd_ms=3000, setup() takes ~24 s for /rom_scan.txt, row 0 writes row + 1 event by ~31 s.)
+    d_cut = tmp_path / "cut"
+    b = pc_board.Board(exe, d_cut)
+    log1 = b.power_on(f"set utc0 {T0}", "set sd_ms 3000", "lose 33000", "run 45000")
+    assert log1.board("power lost") and not log1.board("watchdog reset")
+    first_boot_evs = [t.split(",")[3] for t in (d_cut / "sd/events.csv").read_text().splitlines()[1:]]
+    assert first_boot_evs == ["boot"]  # 1 drained before cut; remaining 5 waited in RAM and were lost
+    log2 = b.power_on(f"set utc0 {T0 + 60}", "set sd_ms 5", "run 15000")
+    assert not log2.board("watchdog reset")
+    all_evs = [t.split(",")[3] for t in (d_cut / "sd/events.csv").read_text().splitlines()[1:]]
+    assert all_evs == ["boot", "boot", "load_mode", "ctrl_design", "ctrl_mode", "rtc_boot", "water_guard"]
+
+
+def test_event_drain_is_bounded_per_row_and_keeps_order():
+    """pvlog_commit() bounds event writes per row so a 3 s slow card never approaches the 30 s
+    watchdog; waiting events drain in FIFO order on later rows, queue overflow reports
+    events_missed once drained, and pvstore notices are not lost when the queue is full."""
+    # Config limit exists in pv_config.h, tagged [ASSUMPTION], matching pv_log_logic.h default
+    cfg_text = (logger_sim.SRC / "pv_config.h").read_text(encoding="utf-8")
+    hdr_text = (logger_sim.SRC / "pv_log_logic.h").read_text(encoding="utf-8")
+    assert "constexpr uint32_t EVENT_FLUSH_BUDGET_MS = 1000;" in cfg_text
+    assert "[ASSUMPTION]" in cfg_text.split("EVENT_FLUSH_BUDGET_MS")[1].splitlines()[0]
+    assert "#define PVLOG_EVENT_BUDGET_MS 1000u" in hdr_text
+
+    # 1. Very slow card (3 s/write): 21 queued events (16 kept + 5 missed) drain 1 per row
+    rig = logger_sim.Rig()
+    rig.sd_write_ms = 3000
+    sim = logger_sim.Sim(rig)
+    for k in range(21):
+        sim.so.pvlog_event(sim.L, b"note", f"item {k}".encode())
+    sim.run(1)
+    assert sim.cycle_ms[0] < 10000  # sensors + 1 row (3 s) + 1 event (3 s), far below 30 s WDT
+    assert sim.get("events") == 15  # 15 still waiting in RAM
+    sim.run(17)
+    assert max(sim.cycle_ms) < 10000
+    assert sim.get("events") == 0
+    events = sim.events()
+    assert [d for e, d in events if e == "note"] == [f"item {k}" for k in range(16)]
+    assert events[-1] == ("events_missed", "5 events not listed (queue full)")
+
+    # 2. Moderately slow card (300 ms/write, 1000 ms budget): writes <= 3 events/row (<= 900 ms)
+    rig2 = logger_sim.Rig()
+    rig2.sd_write_ms = 300
+    sim2 = logger_sim.Sim(rig2)
+    for k in range(10):
+        sim2.so.pvlog_event(sim2.L, b"note", f"m{k}".encode())
+    sim2.run(1)
+    assert sim2.get("events") == 7  # 3 drained (900 ms <= 1000 ms); 4th (1200 ms) deferred
+    sim2.run(3)
+    assert sim2.get("events") == 0
+    assert [d for e, d in sim2.events() if e == "note"] == [f"m{k}" for k in range(10)]
+
+    # 3. Store notices wait in S->notice while L->events is full, instead of being dropped
+    rig3 = logger_sim.Rig()
+    rig3.card_in = False
+    sim3 = logger_sim.Sim(rig3)
+    sim3.run(1)  # triggers sd_lost and buffers row 0 + sd_lost (2 records in ring)
+    rig3.card_in = True
+    rig3.sd_write_ms = 300  # flush_chunk drains the 2 records in one row -> emits sd_back + ring_flushed
+    for k in range(16):
+        sim3.so.pvlog_event(sim3.L, b"pad", f"p{k}".encode())
+    sim3.run(8)
+    ev_names = [e for e, _ in sim3.events()]
+    assert "sd_back" in ev_names and "ring_flushed" in ev_names
+    assert "events_missed" not in ev_names
+
+
+@pytest.mark.parametrize("sd_ms", [400, 3000])
+def test_waiting_events_keep_the_time_of_the_row_they_came_from(exe, tmp_path, sd_ms):
+    """Events deferred to later rows on a slow card keep the uptime and UTC date/time of the
+    row they came from (within 2 s), in unchanged FIFO order; boot events still get a date."""
+    log = pc_board.Board(exe, tmp_path / f"sd_{sd_ms}").power_on(
+        f"set utc0 {T0}",
+        f"at 60500 sd_ms {sd_ms}",
+        "at 60500 probes 0", "at 60500 env_ok 0", "at 60500 pyr_ok 0", "at 60500 hub_ok 0",
+        "run 220000",
+    )
+    assert not log.board("watchdog reset")
+    # Map each sensor to the commit start (~uptime + 800 ms sensors + sd_ms row write) of the
+    # 3rd consecutive row where it failed (FAIL_REPORT_AFTER=3):
+    # T1..T5 first fail at row 6 (during ds_convert after 60.5 s) -> reported at row 8;
+    # pyr, env, hub first fail at row 7 -> reported at row 9.
+    row_up = [int(f[19]) for f in made(log)]
+    ev_row8, ev_row9 = row_up[8] + 800 + sd_ms, row_up[9] + 800 + sd_ms
+    expected_row = {"T1": ev_row8, "T2": ev_row8, "T3": ev_row8, "T4": ev_row8, "T5": ev_row8,
+                    "pyr": ev_row9, "env": ev_row9, "hub": ev_row9}
+    ev_rows = [t.split(",", 4) for t in (tmp_path / f"sd_{sd_ms}" / "sd/events.csv").read_text().splitlines()[1:]]
+    # Boot events all have a valid UTC date/time
+    for ev in ev_rows[:6]:
+        assert ev[0] == "2026-12-19" and ev[1] != "", ev
+    fails = [ev for ev in ev_rows if ev[3] == "sensor_fail"]
+    got_order = [ev[4].split()[0] for ev in fails]
+    assert got_order == ["T1", "T2", "T3", "T4", "T5", "pyr", "env", "hub"]
+    for ev in fails:
+        sensor = ev[4].split()[0]
+        ev_ms = int(ev[2])
+        assert abs(ev_ms - expected_row[sensor]) <= 2000, (sd_ms, sensor, ev_ms, expected_row[sensor], ev)
+        ev_utc = datetime.datetime.fromisoformat(f"{ev[0]} {ev[1]}+00:00").timestamp()
+        assert abs(ev_utc - (T0 + ev_ms / 1000.0)) < 2.0, (sd_ms, sensor, ev)
+
+
+def test_waiting_event_time_handles_millis_zero_and_reused_slots():
+    """millis() == 0 is preserved as a valid deferred uptime (not overwritten by a later row),
+    and a reused queue slot does not inherit the old slot's deferred timestamp."""
+    rig = logger_sim.Rig()
+    rig.convert_ms = 0
+    rig.sd_write_ms = 3000
+    sim = logger_sim.Sim(rig, scan_every=10 ** 6)
+    sim.run(1)  # establish base_valid at BOOT_MS
+    # Queue 2 events and run a commit where ev_start == 0 (49.7-day millis() rollover)
+    sim.so.pvlog_event(sim.L, b"zero", b"first")
+    sim.so.pvlog_event(sim.L, b"zero", b"second")
+    rig.ms = (1 << 32) - rig.sd_write_ms  # after 3000 ms row write, ev_start wraps to 0
+    row = logger_sim.Row()
+    row.uptime_ms = rig.ms & 0xFFFFFFFF
+    row.have_time, row.unix_s = 1, logger_sim.T0_UNIX + 10
+    line = ctypes.create_string_buffer(400)
+    sim.so.pvlog_commit(sim.L, sim.S, ctypes.byref(sim.sio), ctypes.byref(row), line, 400)
+    assert sim.get("events") == 1  # "second" waited with ev_start == 0
+    # Drain "second" 20 s later: must keep uptime_ms == 0, NOT 20000
+    rig.ms = 20000
+    row.uptime_ms = 20000
+    sim.so.pvlog_commit(sim.L, sim.S, ctypes.byref(sim.sio), ctypes.byref(row), line, 400)
+    zero_lines = [l.split(",", 4) for l in rig.card_lines("/events.csv")[1:] if ",zero," in l]
+    assert [l[4] for l in zero_lines] == ["first", "second"]
+    assert zero_lines[0][2] == "0" and zero_lines[1][2] == "0", zero_lines
+
+    # Reuse all 16 slots on a fast card: a fresh event in a reused slot uses its own row's time
+    rig.sd_write_ms = 5
+    for k in range(18):
+        sim.so.pvlog_event(sim.L, b"reuse", f"r{k}".encode())
+        rig.ms = 50000 + k * 10000
+        row.uptime_ms = rig.ms
+        sim.so.pvlog_commit(sim.L, sim.S, ctypes.byref(sim.sio), ctypes.byref(row), line, 400)
+    reuse_lines = [l.split(",", 4) for l in rig.card_lines("/events.csv")[1:] if ",reuse," in l]
+    assert len(reuse_lines) == 18
+    for k, l in enumerate(reuse_lines):
+        assert abs(int(l[2]) - (50000 + k * 10000)) < 100, (k, l)
+
+
 SENSORS = {"env_ok": {7: (20, 0.01)}, "pyr_ok": {9: (100, 0.2)}, "hub_ok": {10: (10, 0.002), 11: (1, 0.001)},
            "probes": {2: (30, 0.01), 6: (30.4, 0.01)}}       # column: (shift, scale) of the wave
 

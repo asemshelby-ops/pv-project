@@ -463,6 +463,43 @@ def test_fix_b_stopped_rtc_respects_5s_uptime_threshold():
     assert any(",rtc_stopped," in ln for ln in ev_lines)
 
 
+@needs_gcc
+def test_fix_b_jump_then_freeze_reports_stopped_and_never_accepts_frozen_time():
+    """Jump then freeze (+90 s or -100 s): must set ST_RTC_STOPPED, log rtc_stopped once,
+    and never accept any frozen timestamp (even once elapsed uptime catches up to +90 s).
+    A real advancing clock correction must still be confirmed and accepted."""
+    ls = _load_logger_sim()
+    st_stopped = 1 << STATUS_BITS["RTC_STOPPED"]
+    st_invalid = 1 << STATUS_BITS["RTC_INVALID"]
+    sf_rtc = 1 << SENSOR_BITS["rtc"]
+
+    for jump_s in (90, -100):
+        sim = ls.Sim()
+        sim.run(2)  # rows 0..1: T0, T0+10 (base_unix = T0+10)
+        frozen_unix = ls.T0_UNIX + 10 + jump_s
+        restore = _freeze_rtc(sim, frozen_unix)
+        sim.run(20)  # rows 2..21: frozen at jumped time
+
+        frozen_rows = sim.rows[2:22]
+        assert all(r["date"] == "" and r["time"] == "" for r in frozen_rows), (jump_s, frozen_rows)
+        assert all(int(r["status"]) & st_invalid for r in frozen_rows), jump_s
+        assert all(int(r["sens_fail"]) & sf_rtc for r in frozen_rows), jump_s
+        # Row 2: 1st sighting (jump rejected); Row 3: 1st non-advancing; Row 4..21: ST_RTC_STOPPED
+        assert not (int(frozen_rows[0]["status"]) & st_stopped), jump_s
+        assert not (int(frozen_rows[1]["status"]) & st_stopped), jump_s
+        assert all(int(r["status"]) & st_stopped for r in frozen_rows[2:]), jump_s
+        assert [e for e, _ in sim.events() if e == "rtc_stopped"] == ["rtc_stopped"], jump_s
+
+        # Real advancing clock correction (+3600 s) after the frozen episode still confirms on 2nd row
+        restore()
+        sim.rig.rtc_offset_s = 3600
+        sim.run(3)
+        assert sim.rows[22]["time"] == ""
+        assert sim.rows[23]["time"] != "" and int(sim.rows[23]["status"]) == 0
+        assert sim.rows[24]["time"] != "" and int(sim.rows[24]["status"]) == 0
+        assert any(e == "rtc_jump" for e, _ in sim.events())
+
+
 # =============================================================================================
 # Fix (c): Failed RTC read with valid base time -> estimated time + ST_TIME_ESTIMATED
 # =============================================================================================
@@ -706,3 +743,41 @@ def test_fix_d_boot_logs_rtc_drift_from_nvs_without_autocorrecting():
     assert "pvlog_nvs_take_save(" in sketch
     assert '"last_utc"' in sketch
     assert "rtc.set(" not in sketch and "rtc_.adjust(" not in sketch
+
+
+@needs_gcc
+def test_pvlog_edge_ok_boundaries():
+    """pvlog_edge_ok() requires an accepted time base, valid [2025..2100) range, an exact
+    +1 s edge, agreement within +-3 s, and base age < 24.8 days."""
+    ls = _load_logger_sim()
+    so = ls.lib()
+    sim = ls.Sim()
+    # No accepted time base yet -> rejected even for an in-range +1 s edge
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 1, ls.BOOT_MS + 1000) == 0
+
+    sim.run(1)  # base_valid = 1, base_unix = T0_UNIX, base_ms = BOOT_MS
+    ms1 = ls.BOOT_MS + 1000
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 1, ms1) == 1
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX + 3, ls.T0_UNIX + 4, ms1) == 1   # +3 s boundary
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX - 3, ls.T0_UNIX - 2, ms1) == 1   # -3 s boundary
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX + 4, ls.T0_UNIX + 5, ms1) == 0   # +4 s rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX - 4, ls.T0_UNIX - 3, ms1) == 0   # -4 s rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 2, ms1) == 0       # +2 s jump rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX, ms1) == 0           # unchanged rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX + 1, ls.T0_UNIX, ms1) == 0       # backward rejected
+    assert so.pvlog_edge_ok(sim.L, 946684800, 946684801, ms1) == 0             # year 2000 rejected
+    # Base older than 24.8 days (0x80000000 ms) -> rejected
+    assert so.pvlog_edge_ok(sim.L, ls.T0_UNIX, ls.T0_UNIX + 1, (ls.BOOT_MS + 0x80000000) & 0xFFFFFFFF) == 0
+
+    # Range boundaries: exact T_MIN_UNIX accepted; T_MAX_UNIX rejected
+    rig_min = ls.Rig()
+    rig_min.rtc_offset_s = 1735689600 - ls.T0_UNIX
+    sim_min = ls.Sim(rig_min)
+    sim_min.run(1)
+    assert so.pvlog_edge_ok(sim_min.L, 1735689600, 1735689601, ms1) == 1
+    assert so.pvlog_edge_ok(sim_min.L, 1735689599, 1735689600, ms1) == 0
+    rig_max = ls.Rig()
+    rig_max.rtc_offset_s = 4102444799 - ls.T0_UNIX
+    sim_max = ls.Sim(rig_max)
+    sim_max.run(1)
+    assert so.pvlog_edge_ok(sim_max.L, 4102444799, 4102444800, ms1) == 0

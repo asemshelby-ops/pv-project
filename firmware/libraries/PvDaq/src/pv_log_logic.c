@@ -180,6 +180,16 @@ int pvlog_time_at(const pvlog_t *L, uint32_t ms, uint32_t *unix_s) {
   return 1;
 }
 
+int pvlog_edge_ok(const pvlog_t *L, uint32_t s0, uint32_t s, uint32_t ms) {
+  uint32_t est = 0;
+  if (!L->base_valid || (uint32_t)(ms - L->base_ms) >= 0x80000000u) return 0;
+  if (s0 < T_MIN_UNIX || s0 >= T_MAX_UNIX || s < T_MIN_UNIX || s >= T_MAX_UNIX) return 0;
+  if (s != s0 + 1u) return 0;
+  if (!pvlog_time_at(L, ms, &est)) return 0;
+  const int64_t diff = (int64_t)s - (int64_t)est;
+  return diff >= -RTC_CONFIRM_S && diff <= RTC_CONFIRM_S;
+}
+
 static void utc_space(uint32_t unix_s, char *out, int size) {
   pvlog_utc_text(unix_s, out, size);
   char *comma = strchr(out, ',');
@@ -251,6 +261,7 @@ void pvlog_init(pvlog_t *L, const pvlog_cfg_t *cfg) {
   L->cfg = *cfg;
   if (L->cfg.fail_report_after == 0) L->cfg.fail_report_after = 3;
   if (L->cfg.scan_every == 0) L->cfg.scan_every = 6;
+  if (L->cfg.event_budget_ms == 0) L->cfg.event_budget_ms = PVLOG_EVENT_BUDGET_MS;
   snprintf(L->day_path, sizeof(L->day_path), "/nodate.csv");
   /* A ROM typed into two rows would put one probe in two columns: say so at boot. */
   for (int a = 0; a < PVLOG_N_T; a++) {
@@ -271,7 +282,8 @@ void pvlog_event(pvlog_t *L, const char *event, const char *detail) {
     L->ev_missed++;
     return;
   }
-  char *slot = L->events[(L->ev_head + L->ev_count) % PVLOG_EVENT_QUEUE];
+  const uint32_t idx = (L->ev_head + L->ev_count) % PVLOG_EVENT_QUEUE;
+  char *slot = L->events[idx];
   int n = snprintf(slot, PVLOG_EVENT_MAX, "%s,", event);
   if (n < 0 || n >= PVLOG_EVENT_MAX) n = PVLOG_EVENT_MAX - 1;
   for (const char *c = detail ? detail : ""; *c && n < PVLOG_EVENT_MAX - 1; c++) {
@@ -279,6 +291,7 @@ void pvlog_event(pvlog_t *L, const char *event, const char *detail) {
     slot[n++] = *c == ',' ? ';' : ((unsigned char)*c < 0x20 ? ' ' : *c);
   }
   slot[n] = 0;
+  L->ev_has_ms[idx] = 0;
   L->ev_count++;
 }
 
@@ -292,9 +305,12 @@ int pvlog_next_event(pvlog_t *L, uint32_t now_ms, char *line, int size) {
     pvlog_event(L, "events_missed", text);
   }
   if (L->ev_count == 0) return 0;
-  if (pvlog_time_at(L, now_ms, &unix_s)) pvlog_utc_text(unix_s, when, sizeof(when));
-  snprintf(line, (size_t)size, "%s,%lu,%s", when, (unsigned long)now_ms, L->events[L->ev_head]);
-  L->ev_head = (L->ev_head + 1) % PVLOG_EVENT_QUEUE;
+  const uint32_t idx = L->ev_head;
+  const uint32_t ev_ms = L->ev_has_ms[idx] ? L->ev_ms[idx] : now_ms;
+  L->ev_has_ms[idx] = 0;
+  if (pvlog_time_at(L, ev_ms, &unix_s)) pvlog_utc_text(unix_s, when, sizeof(when));
+  snprintf(line, (size_t)size, "%s,%lu,%s", when, (unsigned long)ev_ms, L->events[idx]);
+  L->ev_head = (idx + 1) % PVLOG_EVENT_QUEUE;
   L->ev_count--;
   return 1;
 }
@@ -391,7 +407,9 @@ static int accept_time(pvlog_t *L, uint32_t unix_s, uint32_t ms, const char **wh
                            ((int32_t)(ms - L->cand_ms) >= (int32_t)RTC_STOPPED_MS) &&
                            (unix_s == L->cand_unix);
     if (stuck_base || stuck_cand) {
-      L->cand_valid = 0;
+      /* Keep the stuck candidate alive so consecutive frozen reads after a jump keep
+       * matching stuck_cand instead of clearing it and resetting rtc_stopped_run. */
+      if (!stuck_cand) L->cand_valid = 0;
       if (L->rtc_stopped_run < 0xFFFFFFFFu) L->rtc_stopped_run++;
       if (L->rtc_stopped_run >= 2u) {
         *stopped = 1;
@@ -653,7 +671,8 @@ static int row_key_len(const char *line) {
 
 static void take_notices(pvlog_t *L, pvstore_t *S) {
   char event[24], detail[PVSTORE_NOTICE_MAX];
-  while (pvstore_next_notice(S, event, sizeof(event), detail, sizeof(detail))) {
+  while (L->ev_count < PVLOG_EVENT_QUEUE &&
+         pvstore_next_notice(S, event, sizeof(event), detail, sizeof(detail))) {
     pvlog_event(L, event, detail);
   }
 }
@@ -697,11 +716,29 @@ int pvlog_commit(pvlog_t *L, pvstore_t *S, const pvstore_io_t *sio, pvlog_row_t 
   if (where == PVSTORE_LOST) pvstore_lost(S, sio);
   L->prev_row_lost = where == PVSTORE_LOST;
 
+  const uint32_t budget = L->cfg.event_budget_ms ? L->cfg.event_budget_ms : PVLOG_EVENT_BUDGET_MS;
+  const uint32_t ev_start = sio->millis(sio->ctx);
+  uint32_t slowest = 0, drained = 0;
   take_notices(L, S);
-  while (pvlog_next_event(L, sio->millis(sio->ctx), text, PVLOG_LINE_MAX)) {
+  while (L->ev_count || L->ev_missed) {
+    const uint32_t t0 = sio->millis(sio->ctx);
+    const uint32_t used = t0 - ev_start;
+    if (drained > 0 && (used >= budget || used + slowest > budget)) break;
+    if (!pvlog_next_event(L, t0, text, PVLOG_LINE_MAX)) break;
     sio->log(sio->ctx, say);
     pvstore_put(S, sio, PVK_EVENT, PVLOG_EVENTS_PATH, text, 0);
+    drained++;
+    const uint32_t took = sio->millis(sio->ctx) - t0;
+    if (took > slowest) slowest = took;
     take_notices(L, S);  /* what storing that event caused is said in this row too */
+  }
+  /* Events that wait for a later row keep this row's uptime (and date/time from it). */
+  for (uint32_t k = 0; k < L->ev_count; k++) {
+    const uint32_t idx = (L->ev_head + k) % PVLOG_EVENT_QUEUE;
+    if (!L->ev_has_ms[idx]) {
+      L->ev_ms[idx] = ev_start;
+      L->ev_has_ms[idx] = 1;
+    }
   }
   pvlog_end_cycle(L, sio->millis(sio->ctx));
   return where;

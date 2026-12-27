@@ -771,7 +771,7 @@ void sample(uint32_t n) {
 // Polls the RTC until its second changes and records that edge (blocks up to ~1.1 s).
 // The edge is found to within one RTC read over I2C, a few ms [EST: check on the bench].
 // Repeated every RESYNC_EVERY samples so the ESP32 crystal drift between edges stays small. If the
-// clock does not answer then, the older edge still serves: a marker keeps its time.
+// clock does not answer or gives an unbelievable read, the older good edge stays.
 void syncRtcEdge() {
   at(AT_RTC_EDGE);
   const uint32_t days = (millis() - anchor_ms) / 86400000u;
@@ -779,15 +779,20 @@ void syncRtcEdge() {
     anchor_s += days * 86400u;
     anchor_ms += days * 86400000u;
   }
-  if (!rtc.ok() || !rtc.read() || !rtc.timeValid) return;
+  if (!plog.base_valid || !rtc.ok() || !rtc.read() || !rtc.timeValid) return;
   const uint32_t s0 = rtc.time().unixtime();
   const uint32_t start = millis();
+  if (!pvlog_edge_ok(&plog, s0, s0 + 1u, start + 1000u)) return;
   while (millis() - start < 1100) {
     background();  // the hold loop and the pump protection go on meanwhile
-    if (!rtc.read()) return;
+    if (!rtc.read() || !rtc.timeValid) return;
     const uint32_t s = rtc.time().unixtime();
     if (s != s0) {
-      anchor_ms = millis();
+      const uint32_t edge_ms = millis();
+      if (!pvlog_edge_ok(&plog, s0, s, edge_ms)) return;
+      // Confirm the new second persists on a second read (rejects a single +1 s glitch).
+      if (!rtc.read() || !rtc.timeValid || rtc.time().unixtime() != s) return;
+      anchor_ms = edge_ms;
       anchor_s = s;
       return;
     }
@@ -1531,6 +1536,7 @@ void setup() {
   memcpy(cfg.t_rom, T_ROM, sizeof(cfg.t_rom));
   cfg.fail_report_after = FAIL_REPORT_AFTER;
   cfg.scan_every = ROM_SCAN_EVERY;
+  cfg.event_budget_ms = EVENT_FLUSH_BUDGET_MS;
   pvlog_init(&plog, &cfg);
   bootEvent();
   // The load mode saved before the reset ('C' if none): one event per boot says which.
@@ -1759,8 +1765,18 @@ void loop() {
     Serial.println("# warning: sample period overrun, schedule resynchronised");
     next = millis() + SAMPLE_PERIOD_MS;
   }
+  const uint32_t base_before = plog.base_ms;
   sample(n);
-  if (n % RESYNC_EVERY == 0 || !anchor_s) syncRtcEdge();  // after the row: may block ~1 s
+  bool anchor_off = false;
+  if (anchor_s && plog.base_valid && plog.base_ms != base_before) {
+    uint32_t au = 0, eu = 0;
+    unsigned am = 0;
+    if (utcOf(millis(), au, am) && pvlog_time_at(&plog, millis(), &eu)) {
+      const int64_t d = (int64_t)au - (int64_t)eu;
+      anchor_off = d > 3 || d < -3;
+    }
+  }
+  if (n % RESYNC_EVERY == 0 || !anchor_s || anchor_off) syncRtcEdge();  // after the row: may block ~1 s
   if (ENABLE_PUMP && ENABLE_PUMP_SELFTEST) selftestStart();
   at(AT_IDLE);
   n++;
